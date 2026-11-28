@@ -2713,7 +2713,7 @@ Common options are documented under [Global options](#global-options).
     Initialize the project even if the git repo at \[PATH\] has uncommitted changes
 
 * `--git`
-    Also initialize a git repository at the given path, and set up an appropriate `.gitignore` file
+    Also initialize a git repository at the given path
 
 
 ## `bsmr deps`
@@ -3225,7 +3225,7 @@ Common options are documented under [Global options](#global-options).
 
 ## `bsmr root`
 
-Find a Bessemer cell, project, or package root
+Find a Bessemer cell, project, daemon, or output root
 
 **Usage**: `bsmr root [OPTIONS]`
 
@@ -3242,6 +3242,7 @@ Common options are documented under [Global options](#global-options).
         * `cell`
         * `project`
         * `daemon`
+        * `output`
 * `--dir <PATH>`
     determine the root for a specific directory (if not provided, finds the root for the current directory)
 
@@ -5907,7 +5908,7 @@ Common options are documented under [Global options](#global-options).
 
 Display the values and origins of external configs for a selected command.
 
-Bsmrconfigs are computed by joining together values from various inputs (repo, well-known directories, CLI flags). Each of these is logged in the given order, with later components overriding earlier ones. For config files originating from the repo (i.e. project-relative paths), except .bsmr.local, we log the path, not the actual values.
+Bsmrconfigs are computed by joining together values from various inputs (repo `.bsmr`, CLI flags). Each of these is logged in the given order, with later components overriding earlier ones. For config files originating from the repo (i.e. project-relative paths), we log the path, not the actual values.
 
 **Usage**: `bsmr log external-configs [OPTIONS] [PATH]`
 
