@@ -124,7 +124,7 @@ async function crossTargets(program: string) {
 	const directory = join(root, "cross");
 	mkdirSync(directory);
 	workspaces.push(directory);
-	for (const name of ["go.mod", "cmd", "platform", ".bsmr-go-toolchain.json", ".bsmr-go-sdk", ".bsmr-go-tools"])
+	for (const name of ["go.mod", "cmd", "platform"])
 		cpSync(join(cwd, name), join(directory, name), { recursive: true });
 	const context = { ...options, cwd: directory };
 	await run(executable, ["init"], context);
@@ -222,8 +222,6 @@ try {
 	assert.ok(automatic.local.filter(({ identity }) => identity.includes("(go_link ")).length === 2);
 	assert.equal(automatic.cached.filter(({ identity }) => identity.includes("(go_link ")).length, 0);
 	// The system phases run the locked SDK from outside the source tree, which never holds a copy.
-	const os = process.platform === "darwin" ? "darwin" : "linux";
-	const arch = process.arch === "arm64" ? "arm64" : "amd64";
 	const archive = await run(executable, ["build", "toolchains//:go_sdk_archive", "--show-full-json-output", "--console", "none"], { ...options, cwd: second });
 	const sdkRoot = join(root, "sdk");
 	cpSync(Object.values(JSON.parse(archive.stdout) as Record<string, string>)[0] ?? "", sdkRoot, { recursive: true, verbatimSymlinks: true });
