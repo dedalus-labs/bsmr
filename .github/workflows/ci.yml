@@ -266,6 +266,11 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: cargo build --locked --bin bsmr
         shell: bash
+      - name: Verify materializer presence checks
+        env:
+          BSMR_BINARY: target/debug/bsmr
+        run: pipx run --spec uv==0.13.4 uv run --python 3.12 --with pytest==9.0.2 pytest -q test/materializer/test_presence.py
+        shell: bash
       - name: Install Cargo planner compiler
         run: rustup toolchain install 1.98.0 --profile minimal --component llvm-tools-preview --no-self-update
         shell: bash
@@ -331,6 +336,14 @@ jobs:
         shell: bash
       - name: Verify stale daemon records
         run: python3 test/daemon/stale.py target/debug/bsmr
+        shell: bash
+      - name: Verify file watcher overflow
+        run: python3 test/watcher/overflow.py target/debug/bsmr
+        shell: bash
+      - name: Verify output root queries
+        env:
+          BSMR_BINARY: target/debug/bsmr
+        run: pipx run --spec pytest==9.0.2 pytest -q test/output/test_root.py
         shell: bash
       - name: Verify external Rust dependencies
         run: node test/rust/dependencies.ts target/debug/bsmr 1.98.0
