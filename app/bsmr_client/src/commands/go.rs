@@ -26,6 +26,7 @@ use bsmr_common::argv::Argv;
 use bsmr_common::argv::SanitizedArgv;
 use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
 use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use bsmr_common::native_toolchains::go_sdk_metadata_directory;
 use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
 
@@ -54,11 +55,11 @@ enum GoSubcommand {
 /// Options controlling exact official Go SDK selection.
 #[derive(Debug, clap::Parser)]
 struct GoToolchainCommand {
-    /// Exact stable release to select and acquire.
+    /// Require this version to match the exact Go pin in go.mod or go.work.
     #[clap(long)]
     version: Option<String>,
 
-    /// Update an existing lock to the latest stable release from go.dev.
+    /// Rejected: edit the Go pin in go.mod or go.work instead.
     #[clap(long, conflicts_with_all = ["check", "version"])]
     update: bool,
 
@@ -164,34 +165,41 @@ impl GoCommand {
     }
 }
 
-/// Pins or verifies the SDK lock and the acquisition beside the `toolchains//` package.
+/// Records or verifies the pinned SDK's metadata; recording also materializes the archive.
+///
+/// Every flag check runs before the checkout changes, so a rejected request leaves
+/// earlier generated files in place.
 async fn configure_toolchain(
     command: GoToolchainCommand,
     ctx: &ClientCommandContext<'_>,
 ) -> bsmr_error::Result<()> {
+    let working_dir = ctx.working_dir.path().as_path();
+    if command.update {
+        return Err(
+            go_toolchain::GoToolchainError::ImplicitUpdate(go_toolchain::pin_file_name(
+                working_dir,
+            ))
+            .into(),
+        );
+    }
+    let pinned = go_toolchain::module_pin(working_dir)?;
+    if let Some(requested) = command.version.as_deref() {
+        go_toolchain::require_pin(&pinned, requested)?;
+    }
     let project_root = ctx.paths()?.project_root();
     let root = project_root.root().as_path();
     let toolchains = toolchains_directory(project_root).await?;
-    if command.check {
+    let lock = if command.check {
         go_toolchain::reject_leftovers(root, &toolchains)?;
+        go_toolchain::require_metadata(&go_sdk_metadata_directory()?, pinned.version())?
     } else {
+        let lock =
+            go_toolchain::select_metadata(&go_sdk_metadata_directory()?, pinned.version()).await?;
         go_toolchain::remove_leftovers(root, &toolchains)?;
-    }
-    let lock = go_toolchain::configure(
-        root,
-        command.version.as_deref(),
-        command.update,
-        command.check,
-    )
-    .await?;
-    if command.check {
-        go_toolchain::acquired_go(&toolchains, &lock)?;
-    } else {
-        go_toolchain::validate_acquisition_owners(&toolchains)?;
         go_toolchain::create_toolchains_package(&toolchains)?;
-        let sdk = materialize_sdk_archive(root)?;
-        go_toolchain::install_sdk(&toolchains, &sdk, &lock)?;
-    }
+        go_toolchain::sdk_go(&materialize_sdk_archive(root)?, &lock)?;
+        lock
+    };
     bsmr_client_ctx::println!(
         "Go SDK {}: {}",
         if command.check { "verified" } else { "pinned" },
@@ -215,15 +223,17 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
         return Err(GoCommandError::NoModule(root).into());
     }
     let project_root = ctx.paths()?.project_root();
+    let pinned = go_toolchain::module_pin(&root)?;
     let toolchains = futures::executor::block_on(toolchains_directory(project_root))?;
     go_toolchain::reject_leftovers(project_root.root().as_path(), &toolchains)?;
-    let lock = go_toolchain::read_lock(project_root.root().as_path())?;
+    let lock = go_toolchain::require_metadata(&go_sdk_metadata_directory()?, pinned.version())?;
     let host_target = GoTarget::host()?;
     let target = command.target.unwrap_or(host_target);
     if command.cgo && target != host_target {
         return Err(GoCommandError::CrossCgoTarget.into());
     }
-    let go = go_toolchain::acquired_go(&toolchains, &lock)?;
+    let sdk = materialize_sdk_archive(project_root.root().as_path())?;
+    let go = go_toolchain::sdk_go(&sdk, &lock)?;
     let mut patterns = discover_patterns(&root)?;
     // Tool directives are part of the module's graph, so their packages are roots even
     // when they live only in the vendor tree that directory discovery skips.
@@ -263,9 +273,9 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
 
 /// Resolves the directory of the package `toolchains//` names in the project configuration.
 ///
-/// The locked Go toolchain targets join that package when it is evaluated and read the SDK and
-/// bootstrap wrapper from these package-relative directories. `bsmr init` aliases `toolchains`
-/// to the root cell, so this is the project root unless a project declares its own cell.
+/// The locked Go toolchain targets join that package when it is evaluated, and earlier releases
+/// acquired the SDK beside them. `bsmr init` aliases `toolchains` to the root cell, so this is
+/// the project root unless a project declares its own cell.
 pub(super) async fn toolchains_directory(
     project_root: &ProjectRoot,
 ) -> bsmr_error::Result<PathBuf> {
@@ -419,7 +429,7 @@ fn run_go_list(
     Ok(output.stdout)
 }
 
-/// Materializes the selected official archive during the explicit acquisition command.
+/// Materializes the locked official archive, which the build verifies against the lock.
 fn materialize_sdk_archive(root: &Path) -> Result<PathBuf, GoCommandError> {
     let executable =
         std::env::current_exe().map_err(|error| GoCommandError::CurrentExecutable {

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -28,6 +28,7 @@ const env: NodeJS.ProcessEnv = { ...process.env, BSMR_LOCAL_CACHE_DIR: join(root
 const options = { cwd, env, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 };
 const workspaces = [cwd];
 cpSync(join(fixtures, "workspace"), cwd, { recursive: true });
+writeFileSync(join(cwd, "go.mod"), `${readFileSync(join(cwd, "go.mod"), "utf8")}toolchain go${version}\n`);
 
 /** Build Go beside the Cargo and pnpm manifests that already define the root `toolchains//` package. */
 async function monorepo() {
@@ -36,7 +37,7 @@ async function monorepo() {
 	cpSync(resolve(import.meta.dirname, "fixtures/go-tools"), directory, { recursive: true });
 	cpSync(join(fixtures, "monorepo"), directory, { recursive: true });
 	const module = join(directory, "go.mod");
-	writeFileSync(module, readFileSync(module, "utf8").replace("module example.com/tools", "module example.com/monorepo"));
+	writeFileSync(module, readFileSync(module, "utf8").replace("module example.com/tools", "module example.com/monorepo") + `\ntoolchain go${version}\n`);
 	const context = { ...options, cwd: directory };
 	await run(executable, ["init"], context);
 	await run(executable, ["go", "toolchain", "--version", version], context);
@@ -91,7 +92,7 @@ async function crossTargets(program: string) {
 	const directory = join(root, "cross");
 	mkdirSync(directory);
 	workspaces.push(directory);
-	for (const name of ["go.mod", "cmd", "platform", ".bsmr-go-toolchain.json", ".bsmr-go-sdk", ".bsmr-go-tools"])
+	for (const name of ["go.mod", "cmd", "platform"])
 		cpSync(join(cwd, name), join(directory, name), { recursive: true });
 	const context = { ...options, cwd: directory };
 	await run(executable, ["init"], context);
@@ -186,8 +187,11 @@ try {
 	const compiled = await build(second, "compiled-source", "compiled:original\n");
 	assert.ok(compiled.local.some(({ identity }) => identity.includes("go_compile") && identity.includes("cmd/probe")));
 	assert.notEqual(compiled.digest, cold.digest);
-	const sdkSource = join(second, ".bsmr-go-sdk/src/fmt/print.go");
-	writeFileSync(sdkSource, `${readFileSync(sdkSource, "utf8")}\n// changed SDK input\n`);
+	const nextVersion = version === "1.26.1" ? "1.26.2" : "1.26.1";
+	const module = join(second, "go.mod");
+	writeFileSync(module, readFileSync(module, "utf8").replace(`toolchain go${version}`, `toolchain go${nextVersion}`));
+	await run(executable, ["go", "toolchain"], { ...options, cwd: second });
+	await run(executable, ["go", "sync"], { ...options, cwd: second });
 	await clean(second);
 	const sdk = await build(second, "sdk-input", "compiled:original\n");
 	assert.ok(sdk.local.some(({ identity }) => identity.includes("go_bootstrap_binary")));
@@ -195,17 +199,27 @@ try {
 	const automatic = await build(second, "automatic-link", "compiled:original\n", { internal: false });
 	assert.ok(automatic.local.filter(({ identity }) => identity.includes("(go_link ")).length === 2);
 	assert.equal(automatic.cached.filter(({ identity }) => identity.includes("(go_link ")).length, 0);
-	// Without the lock, the root build file alone declares the toolchains the system phases select.
-	rmSync(join(second, ".bsmr-go-toolchain.json"));
+	// The system phases run the locked SDK from outside the source tree, which never holds a copy.
+	const archive = await run(executable, ["build", "toolchains//:go_sdk_archive", "--show-full-json-output", "--console", "none"], { ...options, cwd: second });
+	const sdkRoot = join(root, "sdk");
+	cpSync(Object.values(JSON.parse(archive.stdout) as Record<string, string>)[0] ?? "", sdkRoot, { recursive: true, verbatimSymlinks: true });
+	assert.equal(existsSync(join(second, ".bsmr-go-sdk")), false);
+	assert.equal(existsSync(join(second, ".bsmr-go-toolchain.json")), false);
+	const record = join(homedir(), ".bsmr/bootstrap/go", `go${nextVersion}.json`);
+	const host = (JSON.parse(readFileSync(record, "utf8")) as { archives: { os: string; arch: string; filename: string; sha256: string }[] }).archives.find((entry) => entry.os === os && entry.arch === arch);
+	assert.ok(host);
+	// Without an exact pin, the root build file alone declares the toolchains the system phases select.
+	writeFileSync(module, readFileSync(module, "utf8").replace(`go 1.26.0\ntoolchain go${nextVersion}\n`, "go 1.26\n"));
 	cpSync(join(fixtures, "system-go/BUILD.bsmr"), join(second, "BUILD.bsmr"));
-	env["PATH"] = `${join(second, ".bsmr-go-sdk/bin")}${delimiter}${process.env["PATH"]}`;
+	env["PATH"] = `${join(sdkRoot, "bin")}${delimiter}${process.env["PATH"]}`;
 	await systemBootstrap(second, "system-go");
 	writeFileSync(join(second, "BUILD.bsmr"), readFileSync(join(fixtures, "system-python/BUILD.bsmr.in"), "utf8")
-		.replaceAll("@OS@", os).replaceAll("@ARCH@", arch));
+		.replaceAll("@OS@", os).replaceAll("@ARCH@", arch).replaceAll("@FILENAME@", host.filename).replaceAll("@SHA256@", host.sha256));
 	await systemBootstrap(second, "system-python");
 	// A module whose only packages come from `tool` directives must still sync its tool binaries.
 	const tools = join(cwd, "tools");
 	cpSync(resolve(import.meta.dirname, "fixtures/go-tools"), tools, { recursive: true });
+	writeFileSync(join(tools, "go.mod"), readFileSync(join(tools, "go.mod"), "utf8") + `\ntoolchain go${version}\n`);
 	await run(executable, ["go", "sync"], { ...options, cwd: tools });
 	// The tool prints its debug.BuildInfo, which must match `go build -trimpath` for the same
 	// vendored graph, less VCS stamps and DefaultGODEBUG that Bessemer does not record. The
