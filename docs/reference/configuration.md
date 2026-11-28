@@ -58,7 +58,7 @@ Run `bsmr root --kind output` to print the absolute output directory for the act
 
 ## Watch source changes on Linux
 
-The native watcher monitors the project tree without observing checkout outputs under `~/.bsmr/checkouts`. It discards its incremental dependency graph when the operating system reports lost events, or asks for a rescan without a path or of a source path. A rescan confined to ignored paths keeps the graph. After a discard, the next build rereads source state before reusing results.
+The native watcher monitors the project tree without observing checkout outputs under `~/.bsmr/checkouts`. It discards its incremental dependency graph when the operating system reports lost events, or asks for a rescan without a path or of a source path. A rescan confined to ignored paths keeps the graph. After a discard, the next build rereads source state before reusing results. A build that is already waiting for the watcher when events are lost rereads source state too, so a lost synchronization event can't stall it.
 
 For projects that prefer Watchman, install [Watchman](https://facebook.github.io/watchman/docs/install) and make its CLI available on `PATH`.
 
