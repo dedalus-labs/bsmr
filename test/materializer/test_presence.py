@@ -49,7 +49,15 @@ class Project:
 
     def tree(self) -> Path:
         """Return the materialized directory artifact."""
-        (tree,) = (self.root / "bsmr-out" / ISOLATION / "art").glob("root/*/__tree__/tree")
+        result = subprocess.run(
+            self.command("root", "--kind", "output"),
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        (tree,) = (Path(result.stdout.strip()) / "art").glob("root/*/__tree__/tree")
         return tree
 
 
