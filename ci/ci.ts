@@ -235,6 +235,11 @@ const buildEngine = (save: boolean | typeof saveRustCache) =>
 			run: command({ file: "cargo", args: ["build", "--locked", "--bin", "bsmr"] }),
 		},
 		{
+			name: "Verify materializer presence checks",
+			env: { BSMR_BINARY: "target/debug/bsmr" },
+			run: command({ file: "pipx", args: ["run", "--spec", "uv==0.13.4", "uv", "run", "--python", "3.12", "--with", "pytest==9.0.2", "pytest", "-q", "test/materializer/test_presence.py"] }),
+		},
+		{
 			name: "Install Cargo planner compiler",
 			run: command({ file: "rustup", args: ["toolchain", "install", "1.98.0", "--profile", "minimal", "--component", "llvm-tools-preview", "--no-self-update"] }),
 		},
@@ -498,6 +503,10 @@ export const ci = workflow({
 				{
 					name: "Verify stale daemon records",
 					run: command({ file: "python3", args: ["test/daemon/stale.py", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify file watcher overflow",
+					run: command({ file: "python3", args: ["test/watcher/overflow.py", "target/debug/bsmr"] }),
 				},
 				{
 					name: "Verify external Rust dependencies",
