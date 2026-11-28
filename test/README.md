@@ -105,12 +105,26 @@ dev features, the newly built binary, package-relative files and test failures.
 `python3 -B -m unittest discover -s prelude/git/tools/tests -p '*_test.py'` checks
 that ambient Git filters and checkout hooks cannot change pinned sources.
 
+## Temporary files
+
+Run `BSMR_BINARY=target/debug/bsmr uv run --with pytest==9.0.2 pytest -q test/daemon/test_temp.py`.
+It plants an aged directory under an isolated `TMPDIR` and runs a real daemon
+lifecycle. The daemon must leave files it did not create untouched.
+
 ## Daemon records
 
 Run `python3 test/daemon/stale.py /path/to/bsmr` as a non-root Linux user. It
 kills the daemon without cleanup and points its record at a live process: one
 owned by this user, then one owned by another user. `bsmr build` must start a
 new daemon and `bsmr kill` must succeed without signalling either process.
+
+## Directory artifact presence
+
+Run `BSMR_BINARY=/path/to/bsmr python3 -m pytest test/materializer` on Linux with
+`strace` installed. Sixteen actions consume one 2,000-file directory artifact.
+One command must not stat each file once per consumer. A file deleted between
+commands must be restored, on the same daemon and after a restart, and a
+directory in place of a file must fail.
 
 ## File watcher overflow
 
