@@ -14,8 +14,8 @@ Use short operation names under a subject directory for new local actions.
 
 To test rule edits with an installed binary, pass the source prelude as the
 second argument: `node test/typescript/cache.ts /path/to/bsmr prelude`.
-The harness copies it into its temporary workspace and selects it through
-`.bsmr.local`. Omit that argument to test the binary's bundled rules.
+The harness copies it into its temporary workspace and selects it in `.bsmr`.
+Omit that argument to test the binary's bundled rules.
 
 The fixture compiles with a frozen pnpm install, restores deleted outputs,
 checks cached bytes survive output mutation, and rebuilds changed source.
@@ -105,6 +105,42 @@ dev features, the newly built binary, package-relative files and test failures.
 `python3 -B -m unittest discover -s prelude/git/tools/tests -p '*_test.py'` checks
 that ambient Git filters and checkout hooks cannot change pinned sources.
 
+## Temporary files
+
+Run `BSMR_BINARY=target/debug/bsmr uv run --with pytest==9.0.2 pytest -q test/daemon/test_temp.py`.
+It plants an aged directory under an isolated `TMPDIR` and runs a real daemon
+lifecycle. The daemon must leave files it did not create untouched.
+
+## Output-root discovery
+
+Run `BSMR_BINARY=target/debug/bsmr uv run --with pytest==9.0.2 pytest -q test/output/test_root.py`
+from the repository root. The real CLI must resolve the selected isolation from
+nested paths, symlink aliases and `--dir` without creating output or daemon state.
+
+Run `BSMR_BINARY=target/debug/bsmr uv run --with pytest==9.0.2 pytest -q test/output/test_clean_checkout.py`
+with `bsmr-cargo` beside the binary and Rust 1.98.0 installed. `bsmr build`,
+`bsmr test`, `bsmr run`, and `bsmr clean` must leave a fresh Git checkout clean
+under `git status --ignored --porcelain`.
+
+## Shared stores
+
+Run `BSMR_BINARY=target/debug/bsmr uv run --with pytest==9.0.2 pytest -q test/stores/test_user.py`
+to exercise verified HTTP acquisition and a real copy action with isolated HOME
+and XDG cache directories. Both stores must live under `~/.bsmr` and survive
+clean. The download restores with its server stopped, and the copy restores
+without another command execution.
+
+Run `BSMR_BINARY=target/debug/bsmr uv run --with pytest==9.0.2 pytest -q test/stores/test_cargo.py`
+with `bsmr-cargo` beside the binary and Rust 1.98.0 installed. A native build
+acquires its locked registry crate under `~/.bsmr/cargo/0.98.0`. A fresh plan
+after clean reuses that archive without rewriting it.
+
+## Worker logs
+
+Run `BSMR_BINARY=target/debug/bsmr uv run --python 3.12 --with pytest==9.0.2 --with grpcio==1.76.0 --with grpcio-tools==1.76.0 pytest -q test/stores/test_workers.py`.
+It generates the worker protocol modules, then builds through a real Python
+persistent worker. The worker's logs must live under `~/.bsmr/workers`.
+
 ## Daemon records
 
 Run `python3 test/daemon/stale.py /path/to/bsmr` as a non-root Linux user. It
@@ -119,3 +155,11 @@ Run `BSMR_BINARY=/path/to/bsmr python3 -m pytest test/materializer` on Linux wit
 One command must not stat each file once per consumer. A file deleted between
 commands must be restored, on the same daemon and after a restart, and a
 directory in place of a file must fail.
+
+## File watcher overflow
+
+Run `python3 test/watcher/overflow.py /path/to/bsmr` on Linux as a user who may
+ptrace the daemon. It pauses the daemon's inotify thread, overflows its queue,
+and edits a source file before the next build. That build must succeed and read
+the edit, even though the kernel dropped its synchronization marker.
+
