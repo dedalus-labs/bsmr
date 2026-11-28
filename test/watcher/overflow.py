@@ -142,7 +142,9 @@ def qualify(project: Project) -> None:
     project.run("build", "//:data")
     notify = NotifyThread(project.daemon_pid())
     event_log = project.root.parent / "overflow.json-lines"
-    observer = watch_creates(project.root / "bsmr-out")
+    # Barrier markers live beside the checkout's outputs, outside the project tree.
+    output = Path(project.run("root", "--kind", "output").stdout.strip())
+    observer = watch_creates(output.parent / ".notify-barrier")
     try:
         notify.pause()
         project.flood(project.root / "bsmr-out" / "flood")
