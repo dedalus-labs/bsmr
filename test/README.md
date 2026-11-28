@@ -162,4 +162,3 @@ Run `python3 test/watcher/overflow.py /path/to/bsmr` on Linux as a user who may
 ptrace the daemon. It pauses the daemon's inotify thread, overflows its queue,
 and edits a source file before the next build. That build must succeed and read
 the edit, even though the kernel dropped its synchronization marker.
-
