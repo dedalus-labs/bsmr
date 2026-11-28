@@ -6,24 +6,37 @@
 // Retires the toolchain package that earlier releases generated under `toolchains/`.
 
 //! Earlier releases wrote a generated `toolchains/BUILD.bsmr`, its `bsmr_go_toolchain.bzl`,
-//! and the SDK acquisition under `<root>/toolchains/`, whatever `toolchains//` named. The Go
-//! toolchain now joins the `toolchains//` package from the lock, so those files either sit in a
-//! directory no cell uses or declare `go` a second time. Only files that carry the generator's
-//! exact ownership marker are ever touched.
+//! and the SDK acquisition under `<root>/toolchains/`, whatever `toolchains//` named. Later ones
+//! copied the SDK beside the `toolchains//` package. The Go toolchain now joins that package from
+//! the user-root record and builds from the archive action output, so those files and the project
+//! lock either sit unused or declare `go` a second time. Only files that carry the generator's
+//! exact ownership marker are touched.
 
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
+use bsmr_common::native_toolchains::GO_SDK_DIRECTORY;
+use serde::Deserialize;
+
+use super::GENERATED_BY;
 use super::GoToolchainError;
-use super::acquisition::SDK_DIRECTORY;
-use super::acquisition::TOOLS_DIRECTORY;
-use super::acquisition::owns_acquisition;
 
 /// The directory earlier releases wrote regardless of the configured `toolchains` cell.
 const LEGACY_DIRECTORY: &str = "toolchains";
 const LEGACY_MANIFEST: &str = "BUILD.bsmr";
 const LEGACY_DEFINITION: &str = "bsmr_go_toolchain.bzl";
+/// The project lock earlier releases committed before the SDK record moved to the user root.
+const LEGACY_LOCK: &str = ".bsmr-go-toolchain.json";
+/// The directory earlier releases compiled the bootstrap wrapper into, before it was an action.
+const LEGACY_TOOLS_DIRECTORY: &str = ".bsmr-go-tools";
+
+/// The ownership field earlier releases wrote into each lock and acquisition marker.
+#[derive(Deserialize)]
+struct AcquisitionMarker {
+    /// Distinguishes a generated acquisition from a user directory with the same name.
+    generated_by: String,
+}
 
 /// The exact manifest earlier releases generated; any other content belongs to the user.
 pub(crate) const GENERATED_MANIFEST: &str = r#"# ===----------------------------------------------------------------------===
@@ -95,8 +108,8 @@ pub(crate) fn remove_leftovers(root: &Path, toolchains: &Path) -> Result<(), GoT
     Ok(())
 }
 
-/// Lists the generator-owned files under `<root>/toolchains` that the current layout no longer
-/// uses. The acquisitions there stay when `toolchains//` still names that directory.
+/// Lists the generator-owned project lock, files under `<root>/toolchains`, and acquisition
+/// directories beside the `toolchains//` package, none of which the current layout uses.
 fn find_leftovers(root: &Path, toolchains: &Path) -> Result<Vec<PathBuf>, GoToolchainError> {
     let legacy = root.join(LEGACY_DIRECTORY);
     let mut leftovers = Vec::new();
@@ -110,15 +123,31 @@ fn find_leftovers(root: &Path, toolchains: &Path) -> Result<Vec<PathBuf>, GoTool
     {
         leftovers.push(definition);
     }
+    let lock = root.join(LEGACY_LOCK);
+    if lock.is_file() && carries_marker(&lock) {
+        leftovers.push(lock);
+    }
+    let mut directories = vec![toolchains];
     if legacy != toolchains {
-        for name in [SDK_DIRECTORY, TOOLS_DIRECTORY] {
-            let path = legacy.join(name);
-            if path.is_dir() && owns_acquisition(&path) {
+        directories.push(&legacy);
+    }
+    for directory in directories {
+        for name in [GO_SDK_DIRECTORY, LEGACY_TOOLS_DIRECTORY] {
+            let path = directory.join(name);
+            if path.is_dir() && carries_marker(&path.join(".bsmr-metadata.json")) {
                 leftovers.push(path);
             }
         }
     }
     Ok(leftovers)
+}
+
+/// Reports whether a JSON file carries Bessemer's exact ownership field.
+fn carries_marker(path: &Path) -> bool {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<AcquisitionMarker>(&bytes).ok())
+        .is_some_and(|marker| marker.generated_by == GENERATED_BY)
 }
 
 /// Reads a file that may be absent.

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
@@ -43,8 +43,9 @@ if (resumed === undefined) {
 }
 if (resumed !== undefined) {
 	assert.match(readFileSync(join(cwd, "go.mod"), "utf8"), /^module example\.com\/oci-probe\n/);
-	assert.ok(existsSync(join(cwd, ".bsmr-go-toolchain.json")) && existsSync(join(cwd, ".bsmr-go-sdk")) && existsSync(join(root, "cache")));
-	if (values["bundled-prelude"]) assert.equal(existsSync(join(cwd, ".bsmr.local")), false, "bundled qualification must not resume a source overlay");
+	assert.ok(existsSync(join(root, "cache")));
+	assert.ok(readFileSync(join(cwd, "go.mod"), "utf8").includes(`toolchain go${goVersion}`), "resume skips acquisition, so it must keep the fixture's Go SDK");
+	if (values["bundled-prelude"]) assert.equal(readFileSync(join(cwd, ".bsmr"), "utf8").includes("prelude = disabled"), false, "bundled qualification must not resume a source overlay");
 }
 const workspaces: string[] = [];
 const env = { ...process.env, BSMR_LOCAL_CACHE_DIR: join(root, "cache") };
@@ -96,7 +97,9 @@ async function build(directory: string, phase: string, target = "layout") {
 		cpSync(report, join(evidence, `${phase}-build.json`));
 		writeFileSync(join(evidence, `${phase}-actions.json`), JSON.stringify(actions, null, 2) + "\n");
 	}
-	const image = await verify(resolve(directory, output));
+	const outputRoot = (await run(executable, ["root", "--kind=output"], context)).stdout.trim();
+	const outputPath = output.startsWith("bsmr-out/") ? join(dirname(outputRoot), output.slice("bsmr-out/".length)) : resolve(directory, output);
+	const image = await verify(outputPath);
 	if (evidence !== undefined) {
 		writeFileSync(join(evidence, `${phase}-image.json`), JSON.stringify(image, null, 2) + "\n");
 	}
@@ -116,7 +119,7 @@ async function build(directory: string, phase: string, target = "layout") {
 	assert.equal(current.target, "probe");
 	process.stdout.write(`${JSON.stringify({ phase, trace: result.trace_id, local: local.length, cached: cached.length,
 		digest: image.digest, localActions: local.map(({ identity }) => identity) })}\n`);
-	return { image, actions, local, cached, ociLocal, output: resolve(directory, output) };
+	return { image, actions, local, cached, ociLocal, output: outputPath };
 }
 
 /** Restart a workspace without dropping its independent persistent cache. */
@@ -169,7 +172,7 @@ function equivalent(native: Image, external: Image) {
 try {
 	assert.equal((await run(executable, ["--version"], { env })).stdout.trim(), `bsmr ${values["engine-version"]}`);
 	mkdirSync(join(cwd, "cmd/probe"), { recursive: true });
-	writeFileSync(join(cwd, "go.mod"), "module example.com/oci-probe\n\ngo 1.26.0\n");
+	writeFileSync(join(cwd, "go.mod"), `module example.com/oci-probe\n\ngo 1.26.0\ntoolchain go${goVersion}\n`);
 	writeFileSync(join(cwd, "cmd/probe/main.go"), `package main
 import ("fmt"; "os"; "strings")
 const version = "v1"
@@ -192,7 +195,7 @@ func main() {
 	await run(executable, ["kill"], options);
 	if (!values["bundled-prelude"]) {
 		cpSync(resolve(prelude), join(cwd, "prelude"), { recursive: true });
-		writeFileSync(join(cwd, ".bsmr.local"), "[external_cells]\nprelude = disabled\n");
+		writeFileSync(join(cwd, ".bsmr"), readFileSync(join(cwd, ".bsmr"), "utf8") + "\n[external_cells]\nprelude = disabled\n");
 	}
 	mkdirSync(join(cwd, "tools"), { recursive: true });
 	cpSync(resolve(img), join(cwd, "tools/img"));
