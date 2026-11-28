@@ -397,6 +397,16 @@ export const ci = workflow({
 					run: command({ file: "cargo", args: ["build", "--locked", "--bin", "bsmr"] }),
 				},
 				{
+					name: "Verify materializer presence checks",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "pipx", args: ["run", "--spec", "uv==0.13.4", "uv", "run", "--python", "3.12", "--with", "pytest==9.0.2", "pytest", "-q", "test/materializer/test_presence.py"] }),
+				},
+				{
+					name: "Verify shared user stores",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/stores/test_user.py"] }),
+				},
+				{
 					name: "Install Cargo planner compiler",
 					run: command({ file: "rustup", args: ["toolchain", "install", "1.98.0", "--profile", "minimal", "--component", "llvm-tools-preview", "--no-self-update"] }),
 				},
@@ -418,6 +428,11 @@ export const ci = workflow({
 				{
 					name: "Install Cargo planner",
 					run: command({ file: "cp", args: ["tools/cargo/target/debug/bsmr-cargo", "target/debug/bsmr-cargo"] }),
+				},
+				{
+					name: "Verify Cargo user store",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/stores/test_cargo.py"] }),
 				},
 				setupNode,
 				{
@@ -475,6 +490,15 @@ export const ci = workflow({
 				{
 					name: "Verify stale daemon records",
 					run: command({ file: "python3", args: ["test/daemon/stale.py", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify file watcher overflow",
+					run: command({ file: "python3", args: ["test/watcher/overflow.py", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify output root queries",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_root.py"] }),
 				},
 				{
 					name: "Verify external Rust dependencies",
