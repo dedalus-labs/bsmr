@@ -36,6 +36,7 @@ pub mod external_symlink;
 pub mod fbinit;
 pub mod file_ops;
 pub mod find_buildfile;
+pub mod go_manifests;
 pub mod http;
 pub mod ignores;
 pub mod init;

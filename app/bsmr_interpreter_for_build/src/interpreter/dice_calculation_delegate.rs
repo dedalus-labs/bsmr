@@ -330,6 +330,21 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 self.prepare_generated_build_file(&build_file_path, source)
                     .await?
             }
+            PackageBuildSource::GoManifest => {
+                let manifests = bsmr_common::go_manifests::get_go_manifests(self.ctx).await?;
+                let mut source = manifests
+                    .get(&package)
+                    .ok_or_else(|| {
+                        internal_error!("missing state-root Go manifest for `{package}`")
+                    })?
+                    .to_string();
+                source.push('\n');
+                source.push_str(
+                    &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
+                );
+                self.prepare_generated_build_file(&build_file_path, source)
+                    .await?
+            }
             PackageBuildSource::Native => {
                 let mut source = String::new();
                 let files: Vec<_> = listing
@@ -390,6 +405,14 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                     {
                         source.push_str(&python);
                     }
+                }
+                if let Some(go_manifest) = bsmr_common::go_manifests::get_go_manifests(self.ctx)
+                    .await?
+                    .get(&package)
+                {
+                    source.push('\n');
+                    source.push_str(go_manifest);
+                    source.push('\n');
                 }
                 source.push_str(
                     &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
