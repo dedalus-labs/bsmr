@@ -36,7 +36,7 @@ workspace root has none, because its dependencies are shared workspace tooling.
 BSMR runs the package-local `vitest run` over the frozen install and the
 declared sources. The vitest exit status decides the result, so a failing test
 or a suite without test files fails `bsmr test`. A package that does not
-declare vitest has no test target, and `bsmr test` reports that no tests ran.
+declare vitest has no test target, and `bsmr test` fails because no tests ran.
 A package without `tsdown.config.ts` has no package target, so name its test
 target directly: `bsmr test apps/api:test`.
 

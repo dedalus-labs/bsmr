@@ -69,11 +69,11 @@ try {
 	assert.match(empty.output, /No test files found/, empty.output);
 
 	const plain = await test("plain");
-	assert.equal(plain.code, 0, plain.output);
+	assert.notEqual(plain.code, 0, "a package without a test runner must fail when no tests run:\n" + plain.output);
 	assert.match(plain.output, /NO TESTS RAN/, "a package without a test runner has no tests:\n" + plain.output);
 
 	const root = await test("//:");
-	assert.equal(root.code, 0, root.output);
+	assert.notEqual(root.code, 0, "a workspace root without a test target must fail when no tests run:\n" + root.output);
 	assert.doesNotMatch(root.output, /root\/\/:test\b/, "the workspace root's vitest is shared tooling:\n" + root.output);
 
 	const named = await test("test:test");
