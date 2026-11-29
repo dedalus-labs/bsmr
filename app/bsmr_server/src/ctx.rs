@@ -965,22 +965,17 @@ impl DiceCommandUpdater<'_, '_> {
                     )
                 }
                 "namespace" => {
-                    let manifest = root_config
-                        .get(BsmrconfigKeyRef {
-                            section: "sandbox",
-                            property: "runtime",
-                        })
-                        .ok_or_else(|| {
-                            bsmr_error::bsmr_error!(
-                                bsmr_error::ErrorTag::Input,
-                                "namespace execution requires [sandbox] runtime"
-                            )
-                        })?;
-                    let manifest = PathBuf::from(manifest);
                     let cache = self.cmd_ctx.base_context.daemon.namespace_cache.clone();
-                    let executor =
-                        tokio::task::spawn_blocking(move || cache.load(&manifest)).await??;
-                    LocalExecutionBackend::Namespace(Arc::new(executor))
+                    let executor = if let Some(manifest) = root_config.get(BsmrconfigKeyRef {
+                        section: "sandbox",
+                        property: "runtime",
+                    }) {
+                        let manifest = PathBuf::from(manifest);
+                        Arc::new(tokio::task::spawn_blocking(move || cache.load(&manifest)).await??)
+                    } else {
+                        tokio::task::spawn_blocking(move || cache.load_host()).await??
+                    };
+                    LocalExecutionBackend::Namespace(executor)
                 }
                 "firecracker" => {
                     let bundle = PathBuf::from(
@@ -1017,6 +1012,13 @@ impl DiceCommandUpdater<'_, '_> {
             let cache = self.cmd_ctx.base_context.daemon.seatbelt_cache.clone();
             match tokio::task::spawn_blocking(move || cache.load()).await {
                 Ok(Ok(executor)) => Ok(LocalExecutionBackend::Seatbelt(executor)),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            }
+        } else if cfg!(target_os = "linux") {
+            let cache = self.cmd_ctx.base_context.daemon.namespace_cache.clone();
+            match tokio::task::spawn_blocking(move || cache.load_host()).await {
+                Ok(Ok(executor)) => Ok(LocalExecutionBackend::Namespace(executor)),
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(error) => Err(error.to_string()),
             }

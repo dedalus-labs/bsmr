@@ -136,14 +136,15 @@ try {
 	await assert.rejects(run(binary, ["build", "both:lib"], options), /binary target name `lib` is reserved/);
 	writeFileSync(join(cwd, "both/Cargo.toml"), bothManifest);
 	rmSync(join(cwd, "recipe"), { recursive: true });
-	if (process.platform === "darwin") {
+	const hasIsolation = process.platform === "darwin" || await run("bwrap", ["--unshare-user", "--ro-bind", "/", "/", "/usr/bin/true"]).then(() => true, () => false);
+	if (hasIsolation) {
 		writeFileSync(join(cwd, "app/build.rs"), 'fn main() { println!("cargo:rustc-env=FROM_BUILD_SCRIPT=isolated"); }\n');
 		writeFileSync(join(cwd, "app/src/main.rs"), 'fn main() { println!("{}:{}", renamed::value(), env!("FROM_BUILD_SCRIPT")); }\n');
 		await build("buildScript", "9:isolated");
 		writeFileSync(join(cwd, "app/build.rs"), `fn main() { std::fs::read_to_string(${JSON.stringify(outside)}).expect("read outside"); }\n`);
-		await assert.rejects(run(binary, ["build", "app"], options), /read outside|Operation not permitted|Permission denied/, "isolated build script must not read undeclared host files");
+		await assert.rejects(run(binary, ["build", "app"], options), /read outside|Operation not permitted|No such file|Permission denied/, "isolated build script must not read undeclared host files");
 		writeFileSync(join(cwd, "app/build.rs"), `fn main() { std::fs::write(${JSON.stringify(outside)}, "escape").expect("write outside"); }\n`);
-		await assert.rejects(run(binary, ["build", "app"], options), /write outside|Operation not permitted|Permission denied/, "isolated build script must not write outside declared outputs");
+		await assert.rejects(run(binary, ["build", "app"], options), /write outside|Operation not permitted|No such file|Read-only|Permission denied/, "isolated build script must not write outside declared outputs");
 		assert.equal(readFileSync(outside, "utf8"), "outside", "denied write must leave undeclared host file intact");
 	} else {
 		writeFileSync(join(cwd, "app/build.rs"), 'fn main() { panic!("must not execute without verified isolation"); }\n');
