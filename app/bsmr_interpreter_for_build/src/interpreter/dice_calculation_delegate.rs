@@ -331,71 +331,85 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                     .await?
             }
             PackageBuildSource::Native => {
-                let mut source = String::new();
-                let files: Vec<_> = listing
-                    .files()
-                    .files()
-                    .filter(|file| !excluded_from_checkout(file.as_str()))
-                    .map(|file| file.as_str())
-                    .collect();
-                let directories: Vec<_> = listing
-                    .empty_directories()
-                    .filter(|path| !excluded_from_checkout(path.as_str()))
-                    .map(|path| path.as_str())
-                    .collect();
-                source.push_str(&format!(
-                    "load(\"@prelude//rust:checkout.bzl\", \"checkout_files\")\n\
-                     checkout_files(name = \"__bsmr_checkout_sources\", srcs = {}, directories = {}, visibility = [\"PUBLIC\"])\n",
-                    serde_json::to_string(&files)?,
-                    serde_json::to_string(&directories)?,
-                ));
-                if listing
-                    .get_file(PackageRelativePath::new("package.json")?)
-                    .is_some()
-                    && self.root_is_pnpm_workspace(package).await?
-                {
-                    let graph = self
-                        .ctx
-                        .get_pnpm_workspace_graph(package.cell_name())
-                        .await?;
-                    if let Some(typescript) = render_typescript_build_file(
-                        &graph,
-                        package.as_cell_path().path().to_owned(),
-                        listing,
-                    )? {
-                        source.push_str(&typescript);
-                    }
-                }
                 if listing
                     .get_file(PackageRelativePath::new("Cargo.toml")?)
                     .is_some()
+                    && listing
+                        .get_file(PackageRelativePath::new("reindeer.toml")?)
+                        .is_some()
                 {
-                    source.push_str(
-                        &bsmr_common::rust_graph::dice::build_file(self.ctx, package).await?,
-                    );
-                    if package.cell_relative_path().is_empty() {
-                        source.push_str(
-                            &bsmr_common::rust_graph::checkout::render(self.ctx, package).await?,
-                        );
-                    }
-                }
-                if listing
-                    .get_file(PackageRelativePath::new("pyproject.toml")?)
-                    .is_some()
-                {
-                    let manifest = self.read_package_file(package, "pyproject.toml").await?;
-                    if let Some(python) = self
-                        .render_native_python(package, listing, &manifest)
+                    let source =
+                        bsmr_common::rust_third_party::build_file(self.ctx, package).await?;
+                    self.prepare_generated_build_file(&build_file_path, source)
                         .await?
+                } else {
+                    let mut source = String::new();
+                    let files: Vec<_> = listing
+                        .files()
+                        .files()
+                        .filter(|file| !excluded_from_checkout(file.as_str()))
+                        .map(|file| file.as_str())
+                        .collect();
+                    let directories: Vec<_> = listing
+                        .empty_directories()
+                        .filter(|path| !excluded_from_checkout(path.as_str()))
+                        .map(|path| path.as_str())
+                        .collect();
+                    source.push_str(&format!(
+                        "load(\"@prelude//rust:checkout.bzl\", \"checkout_files\")\n\
+                         checkout_files(name = \"__bsmr_checkout_sources\", srcs = {}, directories = {}, visibility = [\"PUBLIC\"])\n",
+                        serde_json::to_string(&files)?,
+                        serde_json::to_string(&directories)?,
+                    ));
+                    if listing
+                        .get_file(PackageRelativePath::new("package.json")?)
+                        .is_some()
+                        && self.root_is_pnpm_workspace(package).await?
                     {
-                        source.push_str(&python);
+                        let graph = self
+                            .ctx
+                            .get_pnpm_workspace_graph(package.cell_name())
+                            .await?;
+                        if let Some(typescript) = render_typescript_build_file(
+                            &graph,
+                            package.as_cell_path().path().to_owned(),
+                            listing,
+                        )? {
+                            source.push_str(&typescript);
+                        }
                     }
+                    if listing
+                        .get_file(PackageRelativePath::new("Cargo.toml")?)
+                        .is_some()
+                    {
+                        source.push_str(
+                            &bsmr_common::rust_graph::dice::build_file(self.ctx, package).await?,
+                        );
+                        if package.cell_relative_path().is_empty() {
+                            source.push_str(
+                                &bsmr_common::rust_graph::checkout::render(self.ctx, package)
+                                    .await?,
+                            );
+                        }
+                    }
+                    if listing
+                        .get_file(PackageRelativePath::new("pyproject.toml")?)
+                        .is_some()
+                    {
+                        let manifest = self.read_package_file(package, "pyproject.toml").await?;
+                        if let Some(python) = self
+                            .render_native_python(package, listing, &manifest)
+                            .await?
+                        {
+                            source.push_str(&python);
+                        }
+                    }
+                    source.push_str(
+                        &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
+                    );
+                    self.prepare_generated_build_file(&build_file_path, source)
+                        .await?
                 }
-                source.push_str(
-                    &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
-                );
-                self.prepare_generated_build_file(&build_file_path, source)
-                    .await?
             }
         };
         Ok((build_file_path, ast, deps))

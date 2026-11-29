@@ -36,15 +36,11 @@ const linuxPlatforms = [
 		architecture: "x64",
 		testRunner: "blacksmith-16vcpu-ubuntu-2404",
 		selfHostRunner: "blacksmith-8vcpu-ubuntu-2404",
-		dotSlashArchive: "dotslash-linux-musl.x86_64.v0.5.9.tar.gz",
-		dotSlashSha256: "4c75c6eb7890ae35993b962073f6d9bbe78b42b81a5691303ad70f63bfbf7196",
 	},
 	{
 		architecture: "arm64",
 		testRunner: "blacksmith-16vcpu-ubuntu-2404-arm",
 		selfHostRunner: "blacksmith-8vcpu-ubuntu-2404-arm",
-		dotSlashArchive: "dotslash-linux-musl.aarch64.tar.gz",
-		dotSlashSha256: "11323ef72fac5885d7c54bff70d666486bd800a8d908d0acd3bd838fd8a9b0db",
 	},
 ];
 const firecrackerVersion = "1.16.1";
@@ -128,13 +124,7 @@ const rustResultsAccepted = and(
 const runnerTemp = expr<string>("runner.temp");
 const osvScannerPath = format("{0}/osv-scanner", runnerTemp);
 const osvReportPath = format("{0}/osv.json", runnerTemp);
-const dotSlashArchivePath = format("{0}/dotslash.tar.gz", runnerTemp);
 const imgPath = format("{0}/oci-img", runnerTemp);
-const addPathProgram = String.raw`const fs = require("node:fs");
-const path = process.argv[1];
-const output = process.env.GITHUB_PATH;
-if (!path || !output) throw new Error("path and GITHUB_PATH are required");
-fs.appendFileSync(output, path + "\n");`;
 const installOsvScanner = [
 	{
 		name: "Download pinned OSV Scanner",
@@ -178,38 +168,6 @@ const installImg = [
 	{
 		name: "Make OCI encoder executable",
 		run: command({ file: "chmod", args: ["500", imgPath] }),
-	},
-] as const;
-const installDotSlash = [
-	{
-		name: "Download pinned DotSlash",
-		run: command({
-			file: "curl",
-			args: [
-				"--proto",
-				"=https",
-				"--tlsv1.2",
-				"--fail",
-				"--location",
-				"--silent",
-				"--show-error",
-				format("https://github.com/facebook/dotslash/releases/download/v0.5.9/{0}", expr<string>("matrix.dotSlashArchive")),
-				"--output",
-				dotSlashArchivePath,
-			],
-		}),
-	},
-	uses(verifySha256Action, {
-		name: "Verify DotSlash",
-		with: { path: dotSlashArchivePath, expected: expr<string>("matrix.dotSlashSha256") },
-	}),
-	{
-		name: "Extract DotSlash",
-		run: command({ file: "tar", args: ["-xzf", dotSlashArchivePath, "-C", runnerTemp] }),
-	},
-	{
-		name: "Add DotSlash to PATH",
-		run: command({ file: "node", args: ["-e", addPathProgram, runnerTemp] }),
 	},
 ] as const;
 
@@ -533,11 +491,6 @@ export const ci = workflow({
 					if: eq(expr<string>("matrix.architecture"), "x64"),
 					with: { binary: "target/debug/bsmr", img: imgPath, platform: "linux/amd64" },
 				}),
-				...installDotSlash,
-				{
-					name: "Generate Rust build dependencies",
-					run: command({ file: "node", args: ["ci/rust-build-dependencies.mjs"] }),
-				},
 				{
 					name: "Check Starlark",
 					run: command({
