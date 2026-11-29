@@ -49,7 +49,8 @@ class Io:
         shutil.copytree(FIXTURE, self.project, dirs_exist_ok=True)
         if prelude is not None:
             shutil.copytree(prelude, self.project / "prelude")
-            (self.project / ".bsmr.local").write_text("[external_cells]\nprelude = disabled\n")
+            config = self.project / ".bsmr"
+            config.write_text(config.read_text() + "\n[external_cells]\nprelude = disabled\n")
 
     def build(self, channel: str) -> dict[str, str]:
         """Build with one rustup channel and return each compile's executor."""
