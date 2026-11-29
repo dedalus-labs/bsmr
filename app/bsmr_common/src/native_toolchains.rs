@@ -290,7 +290,8 @@ pub enum GoSdkMetadataError {
 }
 
 /// Declares `cxx`, `python_bootstrap`, `genrule`, `test`, and `remote_test_execution`.
-const NATIVE_TOOLS: &str = "load(\"@prelude//toolchains:native.bzl\", __bsmr_native_tools = \"native_tools\")\n__bsmr_native_tools()\n";
+const NATIVE_TOOLS_LOAD: &str =
+    "load(\"@prelude//toolchains:native.bzl\", __bsmr_native_tools = \"native_tools\")\n";
 
 /// Renders the targets native frontends append to `package`.
 ///
@@ -322,7 +323,17 @@ pub async fn render(
                 .get_file(PackageRelativePath::new("go.mod")?)
                 .is_some());
     if cargo_root || go_tools_here {
-        source.push_str(NATIVE_TOOLS);
+        source.push_str(NATIVE_TOOLS_LOAD);
+        let native_python_root = listing.build_source() == PackageBuildSource::Native
+            && listing
+                .get_file(PackageRelativePath::new("pyproject.toml")?)
+                .is_some()
+            && crate::python_project::is_native_python_workspace(listing);
+        if native_python_root {
+            source.push_str("__bsmr_native_tools(python_bootstrap = False)\n");
+        } else {
+            source.push_str("__bsmr_native_tools()\n");
+        }
     }
     source.push_str(&go);
     Ok(source)

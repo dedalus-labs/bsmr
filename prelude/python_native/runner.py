@@ -838,7 +838,7 @@ def _install_wheel(wheel: Path, output: Path) -> None:
         version = metadata.get("Version")
         distribution, _ = _wheel_release_identity(wheel, dist_info, name, version)
         wheel_version = wheel_metadata.get("Wheel-Version", "")
-        root_is_purelib = wheel_metadata.get("Root-Is-Purelib", "")
+        root_is_purelib = wheel_metadata.get("Root-Is-Purelib", "").strip().lower()
         if not wheel_version.startswith("1.") or root_is_purelib not in {
             "true",
             "false",

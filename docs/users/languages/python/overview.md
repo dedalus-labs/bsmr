@@ -123,8 +123,11 @@ bsmr run :acme-api
 ```
 
 An installable project gets a wheel target named after its normalized PEP 621
-distribution name. BSMR also creates Ruff `lint`, ty `typecheck`, pytest
-targets for every test lock, and runnable PEP 621 console scripts.
+distribution name. When a nested project's directory name differs from that
+distribution name, BSMR also aliases the directory name to the wheel target so
+`bsmr build <dir>` and `bsmr test <dir>` select it directly. BSMR also creates
+Ruff `lint`, ty `typecheck`, pytest targets for every test lock, and runnable
+PEP 621 console scripts.
 
 For uv workspaces, `[tool.uv.workspace].members` and `exclude` select native
 members. `[tool.uv] package = false` creates checks and tests without a wheel.
