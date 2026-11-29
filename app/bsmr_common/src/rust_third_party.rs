@@ -11,6 +11,7 @@ use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
 
 use allocative::Allocative;
 use async_trait::async_trait;
@@ -28,6 +29,7 @@ use pagable::Pagable;
 use pagable::pagable_typetag;
 
 use crate::file_ops::dice::DiceFileComputations;
+use crate::file_ops::error::FileReadErrorContext;
 use crate::http::HasHttpClient;
 use crate::invocation_roots::home_bsmr_dir;
 
@@ -71,14 +73,14 @@ struct RustThirdPartyBuildFileKey(PackageLabel);
 
 #[async_trait]
 impl Key for RustThirdPartyBuildFileKey {
-    type Value = bsmr_error::Result<String>;
+    type Value = bsmr_error::Result<Arc<String>>;
 
     async fn compute(
         &self,
         ctx: &mut DiceComputations,
         _cancellation: &CancellationContext,
     ) -> Self::Value {
-        generate_build_file(ctx, self.0.dupe()).await
+        generate_build_file(ctx, self.0.dupe()).await.map(Arc::new)
     }
 
     fn equality(x: &Self::Value, y: &Self::Value) -> bool {
@@ -102,7 +104,7 @@ pub async fn build_file(
     ctx: &mut DiceComputations<'_>,
     package: PackageLabel,
 ) -> bsmr_error::Result<String> {
-    ctx.compute(&RustThirdPartyBuildFileKey(package)).await?
+    Ok((*ctx.compute(&RustThirdPartyBuildFileKey(package)).await??).clone())
 }
 
 /// Select the pinned Reindeer release archive for the current host platform.
@@ -280,7 +282,9 @@ async fn generate_build_file(
                 let file_path = package
                     .to_cell_path()
                     .join(ForwardRelativePath::new(&child)?);
-                let contents = DiceFileComputations::read_file(ctx, file_path.as_ref()).await?;
+                let contents = DiceFileComputations::read_file(ctx, file_path.as_ref())
+                    .await
+                    .with_package_context_information(file_path.to_string())?;
                 files.push((child, contents));
             }
         }
