@@ -30,6 +30,8 @@ use bsmr_fs::paths::abs_path::AbsPathBuf;
 use bsmr_fs::paths::file_name::FileName;
 use bsmr_fs::paths::file_name::FileNameBuf;
 use bsmr_fs::working_dir::AbsWorkingDir;
+use sha2::Digest;
+use sha2::Sha256;
 
 use crate::invocation_paths::InvocationPaths;
 use crate::invocation_paths_result::InvocationPathsResult;
@@ -37,7 +39,7 @@ use crate::invocation_paths_result::InvocationPathsResult;
 #[derive(Debug, bsmr_error::Error)]
 enum BsmrCliError {
     #[error(
-        "Couldn't find a Bessemer project root for directory `{}`. Expected to find a .bsmr file.", _0.path().display()
+        "Couldn't find a Bessemer project root for directory `{}`. Expected .bsmr or Cargo.toml.", _0.path().display()
     )]
     #[bsmr(tag = NoBsmrRoot)]
     NoBsmrRoot(AbsWorkingDir),
@@ -72,12 +74,14 @@ impl InvocationRoots {
 /// The nearest `.bsmr` with `[project] root = .` is both config and root marker.
 fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>> {
     let home_dir = dirs::home_dir();
+    let mut cargo = false;
     for curr in from.path().ancestors() {
         // Never treat a user's home-level configuration as a project.
         if home_dir.as_ref().is_some_and(|home| home == curr.as_path()) {
             break;
         }
         let project_file = curr.join(FileName::unchecked_new(".bsmr"));
+        cargo |= fs_util::try_exists(curr.join(FileName::unchecked_new("Cargo.toml")))?;
         if fs_util::try_exists(&project_file)?
             && has_project_marker(&fs_util::read_to_string(&project_file).categorize_internal()?)
         {
@@ -86,11 +90,22 @@ fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>
                 .strip_prefix(curr)
                 .expect("ancestor must prefix working directory")
                 .into_owned();
+            let output_root = checkout_output_root(curr)?;
             return Ok(Some(InvocationRoots {
-                project_root: ProjectRoot::new_unchecked(curr.to_owned()),
+                project_root: ProjectRoot::new_unchecked(curr.to_owned())
+                    .with_output_root(output_root),
                 cwd: rel_cwd.into(),
             }));
         }
+    }
+    if cargo {
+        let root = AbsNormPathBuf::new(crate::rust_graph::project::root(from.path().as_path())?)?;
+        let cwd = from.path().strip_prefix(&root)?.into_owned().into();
+        let output_root = checkout_output_root(&root)?;
+        return Ok(Some(InvocationRoots {
+            project_root: ProjectRoot::new_unchecked(root).with_output_root(output_root),
+            cwd,
+        }));
     }
     Ok(None)
 }
@@ -132,7 +147,7 @@ pub fn get_invocation_paths_result(
     }
 }
 
-/// `~/.bsmr`.
+/// Returns the absolute per-user state root `~/.bsmr` without creating it.
 /// TODO(cjhopman): We currently place all bsmrd info into a directory owned by the user.
 /// This is broken when multiple users try to share the same checkout.
 ///
@@ -150,18 +165,49 @@ pub fn get_invocation_paths_result(
 ///
 /// 2. Keep user-owned .bsmrd directory, use some other mechanism to move ownership of
 ///    output directories between different bsmrd instances.
-pub(crate) fn home_bsmr_dir() -> bsmr_error::Result<&'static AbsNormPath> {
+pub fn home_bsmr_dir() -> bsmr_error::Result<&'static AbsNormPath> {
     fn find_dir() -> bsmr_error::Result<AbsNormPathBuf> {
         let home = dirs::home_dir()
             .ok_or_else(|| internal_error!("Expected a HOME directory to be available"))?;
         let home =
             AbsNormPathBuf::new(home).bsmr_error_context("Expected an absolute HOME directory")?;
+        let home = if fs_util::try_exists(&home)? {
+            fs_util::canonicalize(&home).categorize_internal()?
+        } else {
+            home
+        };
         Ok(home.join(FileName::new(".bsmr")?))
     }
 
     static DIR: LazyLock<bsmr_error::Result<AbsNormPathBuf>> = LazyLock::new(find_dir);
 
     Ok(LazyLock::force(&DIR).as_ref().map_err(dupe::Dupe::dupe)?)
+}
+
+/// Returns a deterministic 32-hex-character key identifying a canonical project root.
+pub fn project_state_key(project_root: &AbsNormPath) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(project_root.as_path().as_os_str().as_encoded_bytes());
+    let digest = hex::encode(hasher.finalize());
+    digest[..32].to_owned()
+}
+
+/// Returns the user-root directory backing `bsmr-out` for `project_root` without creating it.
+pub fn checkout_output_root(project_root: &AbsNormPath) -> bsmr_error::Result<AbsNormPathBuf> {
+    let key = project_state_key(project_root);
+    Ok(home_bsmr_dir()?
+        .join(FileName::unchecked_new("checkouts"))
+        .join(FileName::unchecked_new(&key)))
+}
+
+/// Returns the per-isolation execution view directory for local host actions in `project_root`.
+pub fn checkout_exec_root(
+    project_root: &AbsNormPath,
+    isolation: &FileName,
+) -> bsmr_error::Result<AbsNormPathBuf> {
+    Ok(checkout_output_root(project_root)?
+        .join(FileName::unchecked_new(".execroot"))
+        .join(isolation))
 }
 
 #[cfg(test)]
