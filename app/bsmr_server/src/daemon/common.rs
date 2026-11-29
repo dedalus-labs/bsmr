@@ -15,7 +15,6 @@
  */
 
 use std::sync::Arc;
-use std::sync::OnceLock;
 
 use bsmr_build_api::actions::execute::dice_data::CommandExecutorResponse;
 use bsmr_build_api::actions::execute::dice_data::HasCommandExecutor;
@@ -284,28 +283,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 ),
                 platform: self.backend.platform(),
                 declared_inputs_platform: None,
-                action_cache_checker,
-                remote_dep_file_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
-                cache_uploader,
-                output_trees_download_config: self.output_trees_download_config.dupe(),
-            });
-        }
-
-        if !bsmr_core::is_open_source() && !cfg!(fbcode_build) {
-            static WARN: OnceLock<()> = OnceLock::new();
-            WARN.get_or_init(|| {
-                tracing::warn!("Cargo build detected: disabling remote execution and caching!")
-            });
-
-            if self.strategy.ban_local() {
-                return Err(ExecutorCompatibilityError::LocalIncompatible(self.strategy).into());
-            }
-
-            let (action_cache_checker, cache_uploader) = local_cache_new()?;
-            return Ok(CommandExecutorResponse {
-                executor: Arc::new(local_executor_new(&LocalExecutorOptions::default())),
-                platform: Default::default(),
-                declared_inputs_platform,
                 action_cache_checker,
                 remote_dep_file_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
                 cache_uploader,

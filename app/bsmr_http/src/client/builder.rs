@@ -18,11 +18,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bsmr_certs::certs::find_internal_cert;
-use bsmr_certs::certs::supports_vpnless;
 use bsmr_certs::certs::tls_config_with_single_cert;
 use bsmr_certs::certs::tls_config_with_system_roots;
-use bsmr_error::internal_error;
 use hyper::Uri;
 use hyper_http_proxy::Proxy;
 use hyper_http_proxy::ProxyConnector;
@@ -41,7 +38,6 @@ use super::HttpClient;
 use super::RequestClient;
 use crate::proxy;
 use crate::stats::HttpNetworkStats;
-use crate::x2p;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TimeoutConfig {
@@ -85,20 +81,10 @@ impl HttpClientBuilder {
         Ok(builder)
     }
 
-    /// Builds an http client compatible with internal Meta usage.
+    /// Builds an http client using system roots.
     pub async fn internal() -> bsmr_error::Result<Self> {
-        let mut builder = Self::https_with_system_roots().await?;
-        if supports_vpnless() {
-            tracing::debug!("Using vpnless client");
-            let proxy = x2p::find_proxy()?.ok_or_else(|| internal_error!("Expected unix domain socket or http proxy port for x2p client but did not find either"))?;
-            builder.with_x2p_proxy(proxy);
-        } else if let Some(cert_path) = find_internal_cert() {
-            tracing::debug!("Using internal https client");
-            builder.with_client_auth_cert(cert_path).await?;
-        } else {
-            tracing::debug!("Using default https client");
-        }
-
+        let builder = Self::https_with_system_roots().await?;
+        tracing::debug!("Using default https client");
         Ok(builder)
     }
 

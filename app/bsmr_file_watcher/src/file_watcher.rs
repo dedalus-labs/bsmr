@@ -25,16 +25,12 @@ use bsmr_core::bsmr_env;
 use bsmr_core::cells::CellResolver;
 use bsmr_core::cells::name::CellName;
 use bsmr_core::fs::project::ProjectRoot;
-#[cfg(fbcode_build)]
-use bsmr_core::soft_error;
 use bsmr_error::BsmrErrorContext;
 use bsmr_error::ErrorTag;
 use bsmr_error::bsmr_error;
 use bsmr_hash::StdBsmrHashMap;
 use dice::DiceTransactionUpdater;
 
-#[cfg(fbcode_build)]
-use crate::edenfs::interface::EdenFsFileWatcher;
 use crate::fs_hash_crawler::FsHashCrawler;
 use crate::mergebase::Mergebase;
 use crate::notify::NotifyFileWatcher;
@@ -88,14 +84,6 @@ impl dyn FileWatcher {
             ));
         }
 
-        #[cfg(fbcode_build)]
-        let default = if detect_eden::is_eden(project_root.root().to_path_buf())? {
-            "edenfs"
-        } else {
-            "watchman"
-        };
-
-        #[cfg(not(fbcode_build))]
         let default = "notify";
 
         let _allow_unused = fb;
@@ -108,23 +96,6 @@ impl dyn FileWatcher {
             .unwrap_or(default);
 
         let watcher_conf = if let "edenfs" = watcher_conf {
-            #[cfg(fbcode_build)]
-            match EdenFsFileWatcher::new(
-                fb,
-                project_root,
-                root_config,
-                cells.clone(),
-                ignore_specs.clone(),
-            ) {
-                Ok(edenfs) => return Ok(Arc::new(edenfs)),
-                Err(e) if e.has_tag(ErrorTag::IoNotConnected) => {
-                    soft_error!("edenfs_watcher_creation_failure", e)?;
-                    // fallback to watchman if failed to create edenfs watcher
-                    "watchman"
-                }
-                Err(e) => return Err(e),
-            }
-            #[cfg(not(fbcode_build))]
             default
         } else {
             watcher_conf

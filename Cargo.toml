@@ -487,4 +487,4 @@ yaml-rust2 = { version = "0.10.4", default-features = false }
 zstd = { version = "0.13.3", features = ["experimental", "zstdmt"] }
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "allow", check-cfg = ["cfg(fbcode_build)", "cfg(bsmr_build)", "cfg(client_only)", "cfg(tokio_unstable)", "cfg(bsmr_memfrag)"]}
+unexpected_cfgs = { level = "allow", check-cfg = ["cfg(bsmr_build)", "cfg(client_only)", "cfg(tokio_unstable)", "cfg(bsmr_memfrag)"]}

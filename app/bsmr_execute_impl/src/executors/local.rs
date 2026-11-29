@@ -2184,37 +2184,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(fbcode_build)]
-    #[tokio::test]
-    async fn test_exec_cmd_timeout() -> bsmr_error::Result<()> {
-        let (executor, _, _tmpdir) = test_executor()?;
-
-        let interpreter = if cfg!(windows) { "powershell" } else { "sh" };
-        let command = if cfg!(windows) {
-            "Start-Sleep -Seconds 2"
-        } else {
-            "sleep 2"
-        };
-        let CommandResult { status, .. } = executor
-            .exec(
-                interpreter,
-                ["-c", command],
-                &StdBsmrHashMap::<String, String>::default(),
-                ProjectRelativePath::empty(),
-                Some(Duration::from_secs(1)),
-                None,
-                NoopLivelinessObserver::create(),
-                false,
-                None,
-                futures::stream::pending(),
-                None,
-            )
-            .await?;
-        assert_matches!(status, GatherOutputStatus::TimedOut ( duration ) if duration == Duration::from_secs(1));
-
-        Ok(())
-    }
-
     #[cfg(unix)] // TODO: something similar on Windows: T123279320
     #[tokio::test]
     async fn test_exec_cmd_environment_filtering() -> bsmr_error::Result<()> {

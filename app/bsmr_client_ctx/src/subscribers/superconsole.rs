@@ -1271,11 +1271,7 @@ mod tests {
         };
 
         // Verify we have the right output on intermediate frames
-        if cfg!(fbcode_build) {
-            assert_frame_contains(&frame, "Bsmr UI:");
-        } else {
-            assert_frame_contains(&frame, "Build ID:");
-        }
+        assert_frame_contains(&frame, "Build ID:");
         assert_frame_contains(&frame, "Network:");
         assert_frame_contains(&frame, "(reSessionID-123)");
         assert_frame_contains(&frame, "Remaining");

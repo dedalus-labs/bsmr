@@ -648,11 +648,6 @@ impl DaemonState {
                 ),
                 format!("paranoid:{}", paranoid.is_some()),
                 format!("remote-dep-files:{}", remote_dep_files_enabled),
-                #[cfg(fbcode_build)]
-                format!(
-                    "respect-file-symlinks:{}",
-                    static_metadata.respect_file_symlinks
-                ),
                 format!(
                     "disable-eager-write-dispatch-v2:{}",
                     disable_eager_write_dispatch,
@@ -838,55 +833,6 @@ impl DaemonState {
     }
 
     pub fn validate_output_mount(&self) -> bsmr_error::Result<()> {
-        #[cfg(fbcode_build)]
-        {
-            use bsmr_core::soft_error;
-            use bsmr_fs::error::IoResultExt;
-            use bsmr_fs::fs_util;
-
-            let project_root = self.paths.project_root().root();
-            if !detect_eden::is_eden(project_root.to_path_buf())? {
-                return Ok(());
-            }
-
-            let output_root = project_root.join(InvocationPaths::output_dir_prefix());
-
-            if let Some(output_root_meta) = fs_util::symlink_metadata_if_exists(output_root)? {
-                // If bsmr-out is a symlink, we'll be happy with that.
-                if output_root_meta.is_symlink() {
-                    return Ok(());
-                }
-
-                // If we are on UNIX, then bsmr-out could also be on a different device from the repo.
-                // We don't check which kind of device, we just assume it's not mounted completely
-                // wrong.
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-
-                    let project_device = fs_util::symlink_metadata(project_root)
-                        .categorize_internal()?
-                        .dev();
-                    let output_device = output_root_meta.dev();
-
-                    if project_device != output_device {
-                        return Ok(());
-                    }
-                }
-            }
-
-            soft_error!(
-                "eden_output",
-                bsmr_error::bsmr_error!(
-                    bsmr_error::ErrorTag::Environment,
-                    "Bsmr is running in an Eden repository, but `bsmr-out` is not redirected. \
-                     This will likely lead to failed or slow builds. \
-                     To remediate, run `eden redirect fixup`."
-                ),
-                quiet:false
-            )?;
-        }
-
         Ok(())
     }
 }
@@ -897,21 +843,11 @@ fn convert_algorithm_kind(kind: DigestAlgorithmFamily) -> bsmr_error::Result<Dig
         DigestAlgorithmFamily::Sha256 => DigestAlgorithm::Sha256,
         DigestAlgorithmFamily::Blake3 => DigestAlgorithm::Blake3,
         DigestAlgorithmFamily::Blake3Keyed => {
-            #[cfg(fbcode_build)]
-            {
-                DigestAlgorithm::Blake3Keyed
-            }
-
-            #[cfg(not(fbcode_build))]
-            {
-                // We probably should just add it as a separate bsmrconfig, there is
-                // zero reason not to.
-                return Err(bsmr_error::bsmr_error!(
-                    bsmr_error::ErrorTag::Input,
-                    "{} is not supported in the open source build",
-                    kind
-                ));
-            }
+            return Err(bsmr_error::bsmr_error!(
+                bsmr_error::ErrorTag::Input,
+                "{} is not supported in the open source build",
+                kind
+            ));
         }
     })
 }
@@ -976,10 +912,7 @@ mod tests {
         let builder =
             http_client_from_startup_config(&DaemonStartupConfig::testing_empty()).await?;
         assert_eq!(DEFAULT_MAX_REDIRECTS, builder.max_redirects().unwrap());
-        assert_eq!(
-            builder.supports_vpnless(),
-            bsmr_certs::certs::supports_vpnless()
-        );
+        assert!(!builder.supports_vpnless());
         assert_eq!(
             Some(Duration::from_millis(DEFAULT_CONNECT_TIMEOUT_MS)),
             builder.connect_timeout()

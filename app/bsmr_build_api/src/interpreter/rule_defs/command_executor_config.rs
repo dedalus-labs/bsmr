@@ -28,8 +28,6 @@ use bsmr_core::execution_types::executor_config::ImagePackageIdentifier;
 use bsmr_core::execution_types::executor_config::LocalExecutorOptions;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
 use bsmr_core::execution_types::executor_config::PathSeparatorKind;
-use bsmr_core::execution_types::executor_config::ReGang;
-use bsmr_core::execution_types::executor_config::ReGangLocality;
 use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RePlatformFields;
 use bsmr_core::execution_types::executor_config::RemoteEnabledExecutor;
@@ -58,7 +56,6 @@ use starlark::values::list::UnpackList;
 use starlark::values::none::NoneOr;
 use starlark::values::none::NoneType;
 use starlark::values::starlark_value;
-use starlark_map::sorted_map::SortedMap;
 
 #[derive(Debug, bsmr_error::Error)]
 #[bsmr(tag = Input)]
@@ -75,18 +72,6 @@ enum CommandExecutorConfigErrors {
     ReCafFbpkgsNotAList(String, String),
     #[error("expected an dict, got `{0}` (type `{1}`)")]
     ReCafFbpkgNotADict(String, String),
-    #[error("`remote_execution_gang` and `remote_execution_gang_workers` are mutually exclusive")]
-    GangAndGangWorkersExclusive,
-    #[error(
-        "expected a dict for `capabilities` in `remote_execution_gang`, got `{0}` (type `{1}`)"
-    )]
-    ReGangCapabilitiesNotADict(String, String),
-    #[error("expected an integer for `num_of_workers` in `remote_execution_gang`, got `{0}`")]
-    ReGangNumOfWorkersNotAnInt(String),
-    #[error("expected an integer for `num_sub_groups` in `remote_execution_gang`, got `{0}`")]
-    ReGangNumSubGroupsNotAnInt(String),
-    #[error("expected an integer for `resource_units` in `remote_execution_gang`, got `{0}`")]
-    ReGangResourceUnitsNotAnInt(String),
 }
 
 #[derive(
@@ -142,11 +127,6 @@ pub fn register_command_executor_config(builder: &mut GlobalsBuilder) {
     ///   Supports the following keys:
     ///   - `remote_execution_policy`: Policy settings for remote execution
     ///   - `remote_execution_caf_fbpkgs`: CAF fbpkgs configuration
-    ///   - `remote_execution_gang`: Constrained gang for gang scheduling in remote execution. A dict with keys:
-    ///     - `capabilities`: A dict of capability key-value pairs (required)
-    ///     - `num_of_workers`: Number of workers in the gang (required, integer)
-    ///     - `locality`: Optional locality constraint ("region", "datacenter", or "network_domain")
-    ///     Note: mutually exclusive with `remote_execution_gang_workers`
     /// * `priority`: The priority for remote execution requests. The exact interpretation is up
     ///   to the RE server. See the Bazel Remote Execution API for recommended interpretation:
     ///   https://github.com/bazelbuild/remote-apis/blob/main/build/bazel/remote/execution/v2/remote_execution.proto#L1499
@@ -237,13 +217,6 @@ pub fn register_command_executor_config(builder: &mut GlobalsBuilder) {
 
             let extra_params =
                 parse_meta_internal_extra_params(meta_internal_extra_params.into_option())?;
-
-            if extra_params.gang.is_some() && !re_gang_workers.is_empty() {
-                return Err(bsmr_error::Error::from(
-                    CommandExecutorConfigErrors::GangAndGangWorkersExclusive,
-                )
-                .into());
-            }
 
             let priority = priority.into_option();
 
@@ -578,13 +551,6 @@ pub fn parse_meta_internal_extra_params<'v>(
         return Ok(MetaInternalExtraParams::default_arc());
     };
 
-    let gang = params
-        .get_str("remote_execution_gang")
-        .and_then(DictRef::from_value)
-        .map(|dict| parse_remote_execution_gang(Some(dict)))
-        .transpose()?
-        .flatten();
-
     let allow_unsandboxed_action_cache_uploads = params
         .get_str("allow_unsandboxed_action_cache_uploads")
         .and_then(|v| v.unpack_bool())
@@ -597,7 +563,6 @@ pub fn parse_meta_internal_extra_params<'v>(
         remote_execution_caf_fbpkgs: parse_remote_execution_caf_fbpkgs(
             params.get_str("remote_execution_caf_fbpkgs"),
         )?,
-        gang,
         allow_unsandboxed_action_cache_uploads,
     };
 
@@ -606,76 +571,4 @@ pub fn parse_meta_internal_extra_params<'v>(
     } else {
         Ok(Arc::new(result))
     }
-}
-fn parse_remote_execution_gang<'v>(
-    gang: Option<DictRef<'v>>,
-) -> bsmr_error::Result<Option<ReGang>> {
-    let Some(gang) = gang else {
-        return Ok(None);
-    };
-
-    // Parse capabilities as a nested dict
-    let capabilities_value = gang
-        .get_str("capabilities")
-        .ok_or(CommandExecutorConfigErrors::MissingField("capabilities"))?;
-    let capabilities_dict = DictRef::from_value(capabilities_value).ok_or_else(|| {
-        bsmr_error::Error::from(CommandExecutorConfigErrors::ReGangCapabilitiesNotADict(
-            capabilities_value.to_repr(),
-            capabilities_value.get_type().to_owned(),
-        ))
-    })?;
-
-    let capabilities: SortedMap<String, String> = capabilities_dict
-        .iter()
-        .map(|(k, v)| (k.to_str(), v.to_str()))
-        .collect();
-
-    if capabilities.is_empty() {
-        return Err(CommandExecutorConfigErrors::MissingField("capabilities").into());
-    }
-
-    let num_of_workers_value = gang
-        .get_str("num_of_workers")
-        .ok_or(CommandExecutorConfigErrors::MissingField("num_of_workers"))?;
-    let num_of_workers: i32 = num_of_workers_value.unpack_i32().ok_or_else(|| {
-        bsmr_error::Error::from(CommandExecutorConfigErrors::ReGangNumOfWorkersNotAnInt(
-            num_of_workers_value.to_repr(),
-        ))
-    })?;
-
-    let locality = gang
-        .get_str("locality")
-        .and_then(|v| v.unpack_str())
-        .map(ReGangLocality::parse)
-        .transpose()?;
-
-    let num_sub_groups = gang
-        .get_str("num_sub_groups")
-        .map(|v| {
-            v.unpack_i32().ok_or_else(|| {
-                bsmr_error::Error::from(CommandExecutorConfigErrors::ReGangNumSubGroupsNotAnInt(
-                    v.to_repr(),
-                ))
-            })
-        })
-        .transpose()?;
-
-    let resource_units = gang
-        .get_str("resource_units")
-        .map(|v| {
-            v.unpack_i32().map(i64::from).ok_or_else(|| {
-                bsmr_error::Error::from(CommandExecutorConfigErrors::ReGangResourceUnitsNotAnInt(
-                    v.to_repr(),
-                ))
-            })
-        })
-        .transpose()?;
-
-    Ok(Some(ReGang::parse(
-        capabilities,
-        num_of_workers,
-        locality,
-        num_sub_groups,
-        resource_units,
-    )?))
 }

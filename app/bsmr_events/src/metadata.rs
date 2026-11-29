@@ -30,7 +30,6 @@ use crate::daemon_id::DaemonId;
 /// Extras are user-supplied (e.g. from the `[bsmr_metadata]` bsmrconfig section) and so are only
 /// applied for keys not already populated by `collect`, ensuring user config cannot shadow trusted
 /// telemetry fields such as `hostname`, `username` or `daemon_uuid`.
-#[cfg(not(fbcode_build))]
 pub fn collect_with_extras(
     daemon: &DaemonId,
     extras: &StdBsmrHashMap<String, String>,
@@ -175,69 +174,23 @@ pub fn hostname() -> Option<String> {
 }
 
 pub fn ces_id() -> Option<String> {
-    #[cfg(fbcode_build)]
-    {
-        use cross_env_session_id::CrossEnvironmentSessionId;
-
-        CrossEnvironmentSessionId::get()
-    }
-    #[cfg(not(fbcode_build))]
-    {
-        None
-    }
+    None
 }
 
 pub fn devx_session_id() -> Option<String> {
-    #[cfg(fbcode_build)]
-    {
-        use devx_session_id::DevXSessionId;
-
-        DevXSessionId::get()
-    }
-    #[cfg(not(fbcode_build))]
-    {
-        None
-    }
+    None
 }
 
 pub fn environment() -> Option<String> {
-    #[cfg(fbcode_build)]
-    {
-        use hostcaps::get_env;
-
-        Some(get_env().to_string().to_lowercase())
-    }
-    #[cfg(not(fbcode_build))]
-    {
-        None
-    }
+    None
 }
 
 pub fn username() -> bsmr_error::Result<Option<String>> {
-    #[cfg(fbcode_build)]
-    {
-        use bsmr_error::conversion::from_any_with_tag;
-        Ok(Some(user::current_username().map_err(|e| {
-            from_any_with_tag(e, bsmr_error::ErrorTag::InvalidUsername)
-        })?))
-    }
-    #[cfg(not(fbcode_build))]
-    {
-        Ok::<Option<String>, bsmr_error::Error>(None)
-    }
+    Ok(None)
 }
 
 pub fn system_fingerprint() -> Option<String> {
-    #[cfg(fbcode_build)]
-    {
-        use devserver_fingerprint::SystemFingerprintReader;
-        let sfr = SystemFingerprintReader::get().ok()?;
-        sfr.fingerprint().map(|s| s.to_owned())
-    }
-    #[cfg(not(fbcode_build))]
-    {
-        None
-    }
+    None
 }
 
 #[cfg(all(test, target_os = "windows"))]

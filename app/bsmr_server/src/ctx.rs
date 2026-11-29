@@ -1344,9 +1344,6 @@ impl ServerCommandContextTrait for ServerCommandContext<'_> {
         // Facebook only: metadata collection for Scribe writes
         facebook_only();
 
-        #[cfg(fbcode_build)]
-        let mut metadata = metadata::collect(&self.base_context.daemon.daemon_id);
-        #[cfg(not(fbcode_build))]
         let mut metadata = metadata::collect_with_extras(
             &self.base_context.daemon.daemon_id,
             &self.base_context.daemon.bsmrconfig_metadata,
@@ -1367,11 +1364,6 @@ impl ServerCommandContextTrait for ServerCommandContext<'_> {
                 "daemon_originating_cgroup".to_owned(),
                 originating_cgroup.clone(),
             );
-        }
-
-        #[cfg(all(fbcode_build, target_os = "linux"))]
-        if let Some(agent_identity) = identity_env::agent_identity_from_env() {
-            metadata.insert("daemon_agent_identity_from_env".to_owned(), agent_identity);
         }
 
         if let Some(oncall) = &self.oncall {

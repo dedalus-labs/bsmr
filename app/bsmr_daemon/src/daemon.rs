@@ -22,8 +22,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use allocative::Allocative;
-#[cfg(all(fbcode_build, target_os = "linux"))]
-use bpfjailer_client_rs::SOCK_PATHS as BPFJAILER_SOCK_PATHS;
 use bsmr_cli_proto::DaemonProcessInfo;
 use bsmr_client_ctx::daemon::client::lock_daemon;
 use bsmr_client_ctx::daemon_constraints::gen_daemon_constraints;
@@ -63,11 +61,6 @@ use futures::select;
 
 use crate::daemon_lower_priority::daemon_lower_priority;
 use crate::schedule_termination::maybe_schedule_termination;
-
-#[cfg(all(fbcode_build, target_os = "linux"))]
-const BPFJAILER_CONNECT_TO_SOCKET_RETRY_MS: i32 = 3000;
-#[cfg(all(fbcode_build, target_os = "linux"))]
-const BPFJAILER_RESPONSE_FROM_SOCKET_TIMEOUT_MS: i32 = 60000;
 
 #[derive(Debug, bsmr_error::Error)]
 #[bsmr(tag = Tier0)]
@@ -295,7 +288,6 @@ impl DaemonCommand {
             let (listener, endpoint) = init_listener()?;
 
             Self::daemonize(stdout, stderr)?;
-            Self::exit_bpfjailer();
 
             let daemon_lock = lock_daemon(&daemon_dir)?;
             fs_util::write(&pid_path, format!("{}", process::id())).categorize_internal()?;
@@ -367,18 +359,6 @@ impl DaemonCommand {
         memory::enable_background_threads()?;
 
         let fb = bsmr_common::fbinit::get_or_init_fbcode_globals();
-
-        if cfg!(target_os = "linux") {
-            #[cfg(fbcode_build)]
-            {
-                gflags::set_gflag_value(
-                    fb,
-                    "cgroup2_reader_update_interval_ms",
-                    gflags::GflagValue::U32(2000),
-                )
-                .expect("failed to set gflag --cgroup2_reader_update_interval_ms");
-            }
-        }
 
         // Unfortunately, bsmr-out doesn't really have a well-defined place/time at which it creates
         // the bsmr-out dir, instead just creating it whenever it first wants to write something to
@@ -686,44 +666,6 @@ impl DaemonCommand {
             "Cannot daemonize on Windows"
         ))
     }
-
-    #[cfg(all(fbcode_build, target_os = "linux"))]
-    fn exit_bpfjailer() {
-        // Attempts to request that the BPFJailer remove this process (pid=0)
-        // from all jail Role IDs (uuid=""). If the process was not in any jail
-        // to begin with, this is a no-op.
-        //
-        // Note that there IS a `bsmr` Role ID that is assigned to us based on
-        // our cgroup name, and it's this role that allows the exit_jail request
-        // here to succeed.
-        let Some(sock_path) = BPFJAILER_SOCK_PATHS
-            .iter()
-            .find(|sock_path| std::path::Path::new(sock_path).exists())
-        else {
-            return;
-        };
-
-        match bpfjailer_handler_polyglot::exit_jail(
-            sock_path.to_string(),
-            "".to_owned(),
-            0,
-            -1,
-            BPFJAILER_CONNECT_TO_SOCKET_RETRY_MS,
-            BPFJAILER_RESPONSE_FROM_SOCKET_TIMEOUT_MS,
-        ) {
-            Ok(()) => tracing::info!("Exited BPFJailer jail"),
-            Err(e) => {
-                let _ignored = soft_error!(
-                    "failed_to_exit_bpfjailer",
-                    bsmr_error::internal_error!("Failed to exit BPFJailer jail: {}", e)
-                );
-                tracing::warn!("Failed to exit BPFJailer jail: {}", e)
-            }
-        }
-    }
-
-    #[cfg(not(all(fbcode_build, target_os = "linux")))]
-    fn exit_bpfjailer() {}
 }
 
 #[cfg(test)]

@@ -571,23 +571,7 @@ impl InvocationRecorder {
             .as_ref()
             .map(|path| path.resolve(&ctx.working_dir));
 
-        let filesystem;
-        #[cfg(fbcode_build)]
-        {
-            let is_eden = paths.is_some_and(|paths| {
-                let root = std::path::Path::to_owned(paths.project_root().root().to_buf().as_ref());
-                detect_eden::is_eden(root).unwrap_or(false)
-            });
-            if is_eden {
-                filesystem = "eden".to_owned();
-            } else {
-                filesystem = "default".to_owned();
-            }
-        }
-        #[cfg(not(fbcode_build))]
-        {
-            filesystem = "default".to_owned();
-        }
+        let filesystem = "default".to_owned();
         let build_count = paths.and_then(|p| match BuildCountManager::new(p.build_count_dir()) {
             Ok(manager) => Some(manager),
             Err(e) => {

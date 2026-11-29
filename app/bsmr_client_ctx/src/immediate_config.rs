@@ -23,8 +23,6 @@ use bsmr_common::init::DaemonStartupConfig;
 use bsmr_common::invocation_roots::InvocationRoots;
 use bsmr_common::invocation_roots::find_invocation_roots;
 use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
-#[cfg(fbcode_build)]
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_core::bsmr_env;
 use bsmr_core::cells::CellAliasResolver;
 use bsmr_core::cells::CellResolver;
@@ -45,10 +43,6 @@ struct ImmediateConfig {
     cell_resolver: CellResolver,
     cwd_cell_alias_resolver: CellAliasResolver,
     daemon_startup_config: DaemonStartupConfig,
-    #[cfg(fbcode_build)]
-    allow_daemon_start_unsandboxed_via_wrapper: bool,
-    #[cfg(fbcode_build)]
-    show_sentiment: bool,
 }
 
 impl ImmediateConfig {
@@ -71,22 +65,6 @@ impl ImmediateConfig {
             cwd_cell_alias_resolver,
             daemon_startup_config: DaemonStartupConfig::new(&cells.root_config)
                 .bsmr_error_context("Error loading daemon startup config")?,
-            #[cfg(fbcode_build)]
-            allow_daemon_start_unsandboxed_via_wrapper: cells
-                .root_config
-                .parse::<bool>(BsmrconfigKeyRef {
-                    section: "bsmr",
-                    property: "allow_daemon_start_unsandboxed_via_wrapper",
-                })?
-                .unwrap_or(false),
-            #[cfg(fbcode_build)]
-            show_sentiment: cells
-                .root_config
-                .get(BsmrconfigKeyRef {
-                    section: "experiments",
-                    property: "sentiment",
-                })
-                .is_some_and(|v| v == "true"),
         })
     }
 }
@@ -97,11 +75,7 @@ struct ImmediateConfigContextData {
     cell_resolver: CellResolver,
     cwd_cell_alias_resolver: CellAliasResolver,
     daemon_startup_config: DaemonStartupConfig,
-    #[cfg(fbcode_build)]
-    allow_daemon_start_unsandboxed_via_wrapper: bool,
     project_filesystem: ProjectRoot,
-    #[cfg(fbcode_build)]
-    show_sentiment: bool,
 }
 
 pub struct ImmediateConfigContext<'a> {
@@ -134,23 +108,6 @@ impl<'a> ImmediateConfigContext<'a> {
 
     pub fn daemon_startup_config(&self) -> bsmr_error::Result<&DaemonStartupConfig> {
         Ok(&self.data()?.daemon_startup_config)
-    }
-
-    pub fn allow_daemon_start_unsandboxed_via_wrapper(&self) -> bsmr_error::Result<bool> {
-        #[cfg(fbcode_build)]
-        {
-            Ok(self.data()?.allow_daemon_start_unsandboxed_via_wrapper)
-        }
-
-        #[cfg(not(fbcode_build))]
-        {
-            Ok(false)
-        }
-    }
-
-    #[cfg(fbcode_build)]
-    pub fn show_sentiment(&self) -> bool {
-        self.data().map(|d| d.show_sentiment).unwrap_or(false)
     }
 
     /// Resolves a cell path (i.e., contains `//`) into an absolute path. The cell path must have
@@ -217,12 +174,7 @@ impl<'a> ImmediateConfigContext<'a> {
                     cell_resolver: cfg.cell_resolver,
                     cwd_cell_alias_resolver: cfg.cwd_cell_alias_resolver,
                     daemon_startup_config,
-                    #[cfg(fbcode_build)]
-                    allow_daemon_start_unsandboxed_via_wrapper: cfg
-                        .allow_daemon_start_unsandboxed_via_wrapper,
                     project_filesystem: roots.project_root,
-                    #[cfg(fbcode_build)]
-                    show_sentiment: cfg.show_sentiment,
                 })
             })
             .bsmr_error_context("Error creating cell resolver")

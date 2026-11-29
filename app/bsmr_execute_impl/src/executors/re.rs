@@ -547,37 +547,12 @@ fn as_missing_outputs_error(err: &remote_execution::TStatus) -> Option<&str> {
 }
 
 fn is_timeout_error(err: &remote_execution::TStatus) -> bool {
-    #[cfg(fbcode_build)]
-    {
-        // Not ideal, but DEADLINE_EXCEEDED will show up if you e.g. timeout connecting to RE, so we
-        // need to actually match on the message :(
-        err.code == TCode::DEADLINE_EXCEEDED && err.message.contains("Execution timed out")
-    }
-
-    #[cfg(not(fbcode_build))]
-    {
-        // Not obvious what this looks like in the GRPC API.
-        let _ignored = err;
-        false
-    }
+    // Not obvious what this looks like in the GRPC API.
+    let _ignored = err;
+    false
 }
 
 fn is_re_queue_full(e: &bsmr_error::Error) -> bool {
-    #[cfg(all(fbcode_build, target_os = "linux"))]
-    let enabled = justknobs::eval(
-        "bsmr/packages/rust/remote_execution:re_queue_full_as_cancelled",
-        None,
-        None,
-    )
-    .unwrap_or(false);
-
-    #[cfg(not(all(fbcode_build, target_os = "linux")))]
-    let enabled = true;
-
-    if !enabled {
-        return false;
-    }
-
     e.find_typed_context::<RemoteExecutionError>()
         .is_some_and(|re_err| re_err.group == TCodeReasonGroup::USER_QUEUE_FULL)
 }

@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
  *
@@ -13,10 +19,7 @@ use std::sync::OnceLock;
 
 use dupe::Dupe;
 
-#[cfg(fbcode_build)]
-const ENV_ALLOW_LIST: &[&str] = test_env_allowlist::LEGACY_TESTPILOT_ALLOW_LIST;
-
-#[cfg(all(unix, not(fbcode_build)))]
+#[cfg(unix)]
 const ENV_ALLOW_LIST: &[&str] = &[
     "PATH",
     "USER",
@@ -29,7 +32,7 @@ const ENV_ALLOW_LIST: &[&str] = &[
 
 // The standard (built-in) variables.
 // https://ss64.com/nt/syntax-variables.html
-#[cfg(all(windows, not(fbcode_build)))]
+#[cfg(windows)]
 const ENV_ALLOW_LIST: &[&str] = &[
     "ALLUSERSPROFILE",
     "APPDATA",

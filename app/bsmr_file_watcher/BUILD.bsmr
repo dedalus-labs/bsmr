@@ -68,7 +68,6 @@ rust_library(
         "root//app/bsmr_common:bsmr_common",
         "root//app/bsmr_core:bsmr_core",
         "root//app/bsmr_data:bsmr_data",
-        "root//app/bsmr_eden:bsmr_eden",
         "root//app/bsmr_error:bsmr_error",
         "root//app/bsmr_events:bsmr_events",
         "root//app/bsmr_fs:bsmr_fs",

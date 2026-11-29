@@ -20,32 +20,7 @@ use fbinit::FacebookInit;
 
 fn run_init() -> FacebookInit {
     // SAFETY: Only called within a oncelock
-    let fb = unsafe { fbinit::perform_init() };
-
-    #[cfg(fbcode_build)]
-    {
-        use gflags::GflagValue;
-
-        // There are two sources of log spew when building bsmr with Bsmr and linking against fbcode:
-        //   1. folly/logging/xlog, which can be configured via a special configuration string, which we use to
-        //      log only critical-level logs. https://github.com/facebook/folly/blob/master/folly/logging/docs/Config.md
-        //   2. google log (glog), which is older but still used, which can configured using a flag at runtime.
-        //
-        // This first call handles the folly config.
-        logging::update_logging_config(fb, "CRITICAL");
-        drop(gflags::set_gflag_value(
-            fb,
-            "minloglevel",
-            GflagValue::U32(5),
-        ));
-        drop(gflags::set_gflag_value(
-            fb,
-            "stderrthreshold",
-            GflagValue::U32(5),
-        ));
-    }
-
-    fb
+    unsafe { fbinit::perform_init() }
 }
 
 /// Gets an fbinit token.
