@@ -814,6 +814,10 @@ async fn establish_connection_inner(
     // starting the server, so we try to connect again while holding the lock.
     let daemon_was_started_reason = {
         match BsmrdProcessInfo::load_if_exists(&daemon_dir) {
+            // A stale record's endpoint may belong to another process, so it is never dialed.
+            Ok(Some(_)) if !lifecycle_lock.lock.daemon_is_running()? => {
+                DaemonWasStartedReason::NoDaemonProcess
+            }
             Ok(Some(bsmrd_info)) => {
                 match try_connect_existing(&bsmrd_info, &deadline, &lifecycle_lock).await {
                     Ok(channel) => {
