@@ -20,7 +20,6 @@ use crate::commands::go_toolchain::create_toolchains_package;
 use crate::commands::go_toolchain::module_pin;
 use crate::commands::go_toolchain::reject_leftovers;
 use crate::commands::go_toolchain::remove_leftovers;
-use crate::commands::go_toolchain::select_lock;
 use crate::commands::go_toolchain::select_release;
 use crate::commands::init::set_up_project;
 

@@ -114,10 +114,22 @@ The execution host selects runnable SDK tools independently of the target
 platform. `go toolchain --check` and `go sync` fail when no valid record exists
 for the module pin. Neither command fetches one implicitly.
 
-Pure-Go builds use the existing Darwin/Linux and amd64/arm64 target-platform
-machinery. An arm64 Darwin runner can therefore execute arm64 Darwin tools that
-emit a Linux amd64 pure-Go binary without confusing execution identity with
-target identity.
+Select the same target when synchronizing package metadata and building the
+binary. For example, a Darwin host can build pure-Go Linux arm64 code:
+
+```shell
+bsmr go sync --target linux/arm64
+bsmr go sync --target linux/arm64 --check
+bsmr build --target-platforms //platforms:linux_arm64 //cmd/server:bin
+```
+
+Declare the build platform as described in [Go target platforms](overview.md#envs-goos-and-goarch).
+`--target` accepts `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64`.
+It defaults to the acquired SDK's execution host. It selects source files and
+imports through the official SDK, then constrains generated targets to that
+platform. `--check` rejects a different target even when source files are equal.
+SDK acquisition and bootstrap tools still use the execution host. `--cgo` requires
+that host target because the C/C++ toolchain is host-native.
 
 ## Reuse compiled work
 
@@ -136,6 +148,19 @@ bsmr build //cmd/server:bin -c go.link_mode=internal
 The setting supplies a link mode only when a rule omits `link_mode`. Selecting
 `internal` makes Go's SDK linker the implementation and includes that choice
 in the action key. Cache eligibility never changes the selected mode.
+
+Set `go.strip` to remove symbol tables and DWARF debug information with the SDK
+linker's `-s -w` options:
+
+```ini
+[go]
+link_mode = internal
+strip = true
+```
+
+`strip` defaults to `false`. These fixed linker options participate in the action
+key and preserve internal-link cache eligibility. The SDK strips the binary during
+linking. No separate host strip tool runs.
 
 Automatic or external links can invoke a host C linker and remain uncached.
 Cgo links, additional rule-level linker flags, system Go, and the default
