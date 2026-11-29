@@ -2713,7 +2713,7 @@ Common options are documented under [Global options](#global-options).
     Initialize the project even if the git repo at \[PATH\] has uncommitted changes
 
 * `--git`
-    Also initialize a git repository at the given path, and set up an appropriate `.gitignore` file
+    Also initialize a git repository at the given path
 
 
 ## `bsmr deps`
@@ -2961,10 +2961,10 @@ Common options are documented under [Global options](#global-options).
 
 ### Options:
 * `--version <VERSION>`
-    Exact stable release to select and acquire
+    Require this version to match the exact Go pin in go.mod or go.work
 
 * `--update`
-    Update an existing lock to the latest stable release from go.dev
+    Rejected: edit the Go pin in go.mod or go.work instead
 
 * `--check`
     Verify the committed lock and generated toolchain without network access
@@ -2981,6 +2981,14 @@ Synchronize Go SDK metadata into generated Bessemer manifests
 Common options are documented under [Global options](#global-options).
 
 ### Options:
+* `--target <TARGET>`
+    Target GOOS/GOARCH for package selection. Defaults to the SDK execution host
+
+    * Possible values:
+        * `darwin/amd64`
+        * `darwin/arm64`
+        * `linux/amd64`
+        * `linux/arm64`
 * `--check`
     Verify generated manifests and their ownership index without changing files
 
@@ -5908,7 +5916,7 @@ Common options are documented under [Global options](#global-options).
 
 Display the values and origins of external configs for a selected command.
 
-Bsmrconfigs are computed by joining together values from various inputs (repo, well-known directories, CLI flags). Each of these is logged in the given order, with later components overriding earlier ones. For config files originating from the repo (i.e. project-relative paths), except .bsmr.local, we log the path, not the actual values.
+Bsmrconfigs are computed by joining together values from various inputs (repo `.bsmr`, CLI flags). Each of these is logged in the given order, with later components overriding earlier ones. For config files originating from the repo (i.e. project-relative paths), we log the path, not the actual values.
 
 **Usage**: `bsmr log external-configs [OPTIONS] [PATH]`
 
