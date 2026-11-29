@@ -29,14 +29,25 @@ pub struct BsmrBuildInfo {
 
 pub static BSMR_BUILD_INFO: LateBinding<BsmrBuildInfo> = LateBinding::new("BSMR_BUILD_INFO");
 
-/// Get the externally supplied revision or the canonical release version.
+/// Returns the canonical release version from `VERSION`.
+pub fn release_version() -> &'static str {
+    RELEASE_VERSION.trim()
+}
+
+/// Get the externally supplied revision or the Cargo build version.
 pub fn revision() -> Option<&'static str> {
-    BSMR_BUILD_INFO
+    let revision = BSMR_BUILD_INFO
         .get()
         .ok()
         .and_then(|i| i.revision)
-        .filter(|s| !s.is_empty())
-        .or(Some(RELEASE_VERSION.trim()))
+        .filter(|s| !s.is_empty());
+    #[cfg(not(bsmr_build))]
+    let revision = revision.or_else(|| {
+        option_env!("BSMR_BUILD_VERSION")
+            .filter(|s| !s.is_empty())
+            .or(Some(release_version()))
+    });
+    revision
 }
 
 /// Get the generated version for the windows binary. We use this for defining bsmrs internal version

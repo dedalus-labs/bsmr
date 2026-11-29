@@ -3,10 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # ===----------------------------------------------------------------------===
 
-"""Verify that bsmr built by bsmr reports the same release version as Cargo builds."""
+"""Verify that self-built and source-built bsmr binaries report a dev version."""
 
 import argparse
 import json
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -29,14 +30,15 @@ def built_version(binary: Path) -> str:
 
 
 def main() -> None:
-    """Compare the self-built version with the version Release Please writes for Cargo."""
+    """Verify the self-built binary reports a dev version derived from VERSION."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     args = parser.parse_args()
     with (ROOT / "app/bsmr/Cargo.toml").open("rb") as manifest:
-        expected = f"bsmr {tomllib.load(manifest)['package']['version']}"
+        release = tomllib.load(manifest)["package"]["version"]
     actual = built_version(args.binary.resolve())
-    assert actual == expected, f"self-built bsmr reports {actual!r}, Cargo reports {expected!r}"
+    pattern = rf"^bsmr {re.escape(release)}-dev\+[0-9a-f]+(\.dirty)?$"
+    assert re.match(pattern, actual), f"self-built bsmr reports {actual!r}, expected pattern {pattern!r}"
     print(f"ok  self-built version: {actual}")
 
 
