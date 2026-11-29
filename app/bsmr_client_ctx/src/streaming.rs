@@ -34,6 +34,7 @@ use crate::common::CommonEventLogOptions;
 use crate::common::CommonStarlarkOptions;
 use crate::common::ui::CommonConsoleOptions;
 use crate::common::ui::get_console_with_root;
+use crate::common::ui::repro_paths_from_invocation_paths;
 use crate::daemon::client::BsmrdClientConnector;
 use crate::daemon::client::connect::BsmrdConnectDaemonOptions;
 use crate::daemon::client::connect::BsmrdConnectOptions;
@@ -97,6 +98,8 @@ fn update_events_ctx<T: StreamingCommand>(
         (None, None, None)
     };
 
+    let mut superconsole_config = console_opts.superconsole_config();
+    superconsole_config.repro_paths = paths.map(repro_paths_from_invocation_paths);
     let (console_subscriber, used_superconsole) = get_console_with_root(
         ctx.trace_id.dupe(),
         console_opts.console_type,
@@ -107,7 +110,7 @@ fn update_events_ctx<T: StreamingCommand>(
             EventTimestamp(ctx.start_time.into()),
         ),
         T::COMMAND_NAME,
-        console_opts.superconsole_config(),
+        superconsole_config,
         health_check_display_reports_receiver,
     );
     subscribers.push(console_subscriber);

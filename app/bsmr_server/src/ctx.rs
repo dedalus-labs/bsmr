@@ -669,7 +669,7 @@ impl DiceUpdater for DiceCommandUpdater<'_, '_> {
 
         setup_interpreter(
             &mut ctx,
-            cell_resolver,
+            cell_resolver.dupe(),
             configuror,
             cells_and_configs.external_data,
             profiler_instrumentation_override.clone(),
@@ -705,6 +705,13 @@ impl DiceUpdater for DiceCommandUpdater<'_, '_> {
         ctx.changed_to([(
             bsmr_common::native_toolchains::GoSdkMetadata,
             Arc::new(bsmr_common::native_toolchains::capture_go_sdk_metadata()?),
+        )])?;
+        ctx.changed_to([(
+            bsmr_common::go_manifests::GoManifests,
+            bsmr_common::go_manifests::capture_go_manifests(
+                self.cmd_ctx.base_context.project_root.root(),
+                &cell_resolver,
+            )?,
         )])?;
         let invocation = self.cmd_ctx.target_patterns.as_ref().map(|patterns| {
             bsmr_core::pattern::unparsed::UnparsedPatterns::new(
@@ -826,6 +833,7 @@ impl DiceCommandUpdater<'_, '_> {
 
         let mut data = DiceData::new();
         data.set(self.cmd_ctx.events().dupe());
+        data.set(bsmr_common::go_manifests::GoStateInjected);
         data.set(HasResourceControl(
             self.cmd_ctx.base_context.daemon.memory_tracker.is_some(),
         ));

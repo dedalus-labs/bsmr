@@ -186,7 +186,7 @@ def test_module_root_defines_the_toolchains_package(project: Project) -> None:
             "//cmd:bin",
             "-c",
             "go.link_mode=internal",
-            "--show-full-json-output",
+            "--show-output=json",
         )
     )
     result = subprocess.run(
@@ -226,7 +226,7 @@ def test_sdk_is_an_action_input(project: Project) -> None:
                     "//:bin",
                     "-c",
                     "go.link_mode=internal",
-                    "--show-full-json-output",
+                    "--show-output=json",
                 )
             )
             binary = Path(outputs["root//:bin"])

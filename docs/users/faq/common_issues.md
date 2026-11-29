@@ -25,11 +25,11 @@ To find the location of output for a target, use
 to each built target, in this case `//foo:bar output_path`.
 
 To only get the output path (without the target beforehand) you want to use
-`bsmr build //foo:bar --show-simple-output`.
+`bsmr build //foo:bar --show-output=simple`.
 
 The resultant path is relative to the root of the repo (such as
-`~/repo_root/...`). For the full path use `--show-full-output` or
-`--show-full-simple-output`.
+`~/repo_root/...`). Output paths are always real paths on disk; use `--show-output`,
+`--show-output=simple`, or `--show-output=json`.
 
 Note: in Legacy, the path is relative to the enclosing cell (such as
 `~/repo_root/cell/...`).

@@ -327,6 +327,7 @@ impl StreamingCommand for TargetsCommand {
 
         let output_format = self.output_format()?;
 
+        crate::commands::go::ensure_synced_for_patterns(&self.patterns, ctx)?;
         let context = Some(ctx.client_context(matches, &self)?);
 
         let target_hash_modified_paths = self
@@ -372,7 +373,7 @@ impl StreamingCommand for TargetsCommand {
                 bsmrd,
                 events_ctx,
                 target_request,
-                self.show_output.is_full().then_some(project_root),
+                project_root,
                 format,
             )
             .await
@@ -409,7 +410,7 @@ async fn targets_show_outputs(
     bsmrd: &mut BsmrdClientConnector,
     events_ctx: &mut EventsCtx,
     target_request: TargetsRequest,
-    root_path: Option<ProjectRoot>,
+    root_path: ProjectRoot,
     format: PrintOutputsFormat,
 ) -> ExitResult {
     let response = bsmrd

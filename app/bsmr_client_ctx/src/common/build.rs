@@ -17,7 +17,6 @@
 use bsmr_cli_proto::common_build_options::ExecutionStrategy;
 use bsmr_core::bsmr_env_name;
 use bsmr_error::conversion::clap::bsmr_error_clap_parser;
-use clap::ArgGroup;
 use clap::builder::FalseyValueParser;
 use tracing::warn;
 
@@ -294,60 +293,41 @@ impl CommonBuildOptions {
     }
 }
 
-/// Show-output options shared by `build` and `targets`.
+/// Output format for `--show-output`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[clap(rename_all = "lower")]
+pub enum ShowOutputFormat {
+    /// Print `<target> <path>` lines.
+    #[default]
+    Plain,
+    /// Print one output path per line without target names.
+    Simple,
+    /// Print a JSON object mapping target names to output paths.
+    Json,
+}
+
+/// Show-output option shared by `build` and `targets`.
 #[derive(Debug, clap::Parser)]
-#[clap(group(
-    // Make mutually exclusive. A command may have at most one of the flags in
-    // the following group.
-    ArgGroup::new("output_args").args(&[
-        "show_output",
-        "show_full_output",
-        "show_simple_output",
-        "show_full_simple_output",
-        "show_json_output",
-        "show_full_json_output",
-    ])
-))]
 pub struct CommonOutputOptions {
-    /// Print the path to the output for each of the rules relative to the project root
-    #[clap(long)]
-    pub show_output: bool,
-
-    /// Print the absolute path to the output for each of the rules
-    #[clap(long)]
-    pub show_full_output: bool,
-
-    /// Print only the path to the output for each of the rules relative to the project root
-    #[clap(long)]
-    pub show_simple_output: bool,
-
-    /// Print only the absolute path to the output for each of the rules
-    #[clap(long)]
-    pub show_full_simple_output: bool,
-
-    /// Print the output paths relative to the project root, in JSON format
-    #[clap(long)]
-    pub show_json_output: bool,
-
-    /// Print the output absolute paths, in JSON format
-    #[clap(long)]
-    pub show_full_json_output: bool,
+    /// Print the real output paths for each target (`plain`, `simple`, or `json`).
+    #[clap(
+        long,
+        value_enum,
+        value_name = "FORMAT",
+        num_args = 0..=1,
+        default_missing_value = "plain",
+        require_equals = true,
+    )]
+    pub show_output: Option<ShowOutputFormat>,
 }
 
 impl CommonOutputOptions {
+    /// Returns the requested output display format, if `--show-output` was passed.
     pub fn format(&self) -> Option<PrintOutputsFormat> {
-        if self.show_output || self.show_full_output {
-            Some(PrintOutputsFormat::Plain)
-        } else if self.show_simple_output || self.show_full_simple_output {
-            Some(PrintOutputsFormat::Simple)
-        } else if self.show_json_output || self.show_full_json_output {
-            Some(PrintOutputsFormat::Json)
-        } else {
-            None
-        }
-    }
-
-    pub fn is_full(&self) -> bool {
-        self.show_full_output || self.show_full_simple_output || self.show_full_json_output
+        self.show_output.map(|format| match format {
+            ShowOutputFormat::Plain => PrintOutputsFormat::Plain,
+            ShowOutputFormat::Simple => PrintOutputsFormat::Simple,
+            ShowOutputFormat::Json => PrintOutputsFormat::Json,
+        })
     }
 }

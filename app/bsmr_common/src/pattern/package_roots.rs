@@ -123,10 +123,11 @@ pub async fn collect_package_roots<E>(
     }
 
     while let Some((path, listing)) = queue.next().await {
-        let (buildfile_candidates, listing) = {
+        let (buildfile_candidates, listing, has_go_manifest) = {
             let r = async {
                 let buildfiles = file_ops.buildfiles(path.cell()).await?;
-                bsmr_error::Ok((buildfiles, listing?.included))
+                let has_go = file_ops.has_go_manifest(path.as_ref()).await?;
+                bsmr_error::Ok((buildfiles, listing?.included, has_go))
             }
             .await;
 
@@ -145,13 +146,14 @@ pub async fn collect_package_roots<E>(
             continue;
         }
 
-        if find_build_source(
-            &buildfile_candidates,
-            &listing,
-            true,
-            path.path().is_empty(),
-        )
-        .is_some()
+        if has_go_manifest
+            || find_build_source(
+                &buildfile_candidates,
+                &listing,
+                true,
+                path.path().is_empty(),
+            )
+            .is_some()
         {
             collector(PackageLabel::from_cell_path(path.as_ref()))?;
         }

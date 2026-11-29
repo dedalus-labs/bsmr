@@ -59,7 +59,7 @@ def project(tmp_path: Path) -> Iterator[Project]:
 
 def test_cargo_store(project: Project) -> None:
     """A locked registry crate survives clean and a fresh plan without being rewritten."""
-    result = project.run("build", "--show-full-json-output")
+    result = project.run("build", "--show-output=json")
     outputs: dict[str, str] = json.loads(result.stdout)
     output = Path(outputs["root//:cargo-store"])
     executable = subprocess.run([output], capture_output=True, text=True, check=True)
@@ -73,7 +73,7 @@ def test_cargo_store(project: Project) -> None:
     assert not (project.root / ".bsmr-planner").exists()
     assert list((project.home / ".bsmr" / "cargo-planner").iterdir())
     project.run("clean")
-    project.run("build", "--show-full-json-output")
+    project.run("build", "--show-output=json")
     after = archive.stat()
     assert (after.st_ino, after.st_mtime_ns, after.st_size) == (
         before.st_ino,

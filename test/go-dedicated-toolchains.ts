@@ -50,7 +50,7 @@ try {
 	writeFileSync(join(cwd, "toolchains/BUILD.bsmr"), 'load("@prelude//toolchains:native.bzl", "native_tools")\nnative_tools()\n');
 	run(["go", "toolchain", "--version", "1.26.1"]);
 	run(["go", "sync"]);
-	const outputs = JSON.parse(run(["build", "//:bin", "//:test", "-c", "go.link_mode=internal", "--show-full-json-output"]));
+	const outputs = JSON.parse(run(["build", "//:bin", "//:test", "-c", "go.link_mode=internal", "--show-output=json"]));
 	assert.ok(outputs["root//:bin"] && outputs["root//:test"]);
 	assert.match(execFileSync(outputs["root//:test"], ["-test.run=^TestRoot$", "-test.v"], { cwd, encoding: "utf8" }), /PASS/);
 	console.log("PASS: root Go test with a dedicated toolchain cell");

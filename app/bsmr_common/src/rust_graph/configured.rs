@@ -355,7 +355,7 @@ impl Unit {
         if (macro_target || script || linker) && matches!(execution, CodeExecution::CompilerOnly) {
             return Err(unsupported(
                 &self.package_name,
-                "package code or configured linking requires a verified declared-input executor",
+                "package code or configured linking requires a verified declared-input executor (supported on Linux with `--sandbox` or the namespace runtime; on macOS, build with `cargo`)",
             ));
         }
         let library = libraries::is_library(&self.target.kind) || macro_target;

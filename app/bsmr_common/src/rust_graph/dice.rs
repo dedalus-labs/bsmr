@@ -200,7 +200,7 @@ impl Key for RustGraphKey {
         let source = std::fs::read_to_string(root.join("rust-toolchain.toml")).map_err(|_| {
             unsupported(
                 "workspace",
-                "missing rust-toolchain.toml with an exact channel",
+                "missing rust-toolchain.toml with an exact channel; add a `rust-toolchain.toml` pinning an exact toolchain channel or generate the package's `BUILD.bsmr` file",
             )
         })?;
         let toolchain = RustToolchain::parse(&source)?;

@@ -46,7 +46,7 @@ try {
 	await run(binary, ["init"], options);
 	for (const [phase, expected] of [["cold", "42"], ["warm", "42"], ["edit", "43"]]) {
 		if (phase === "edit") writeFileSync(join(root, "dep/src/lib.rs"), 'pub fn value() -> u32 { 1 }\n');
-		const { stdout, stderr } = await run(binary, ["build", "app", "--show-full-json-output", "--console", "simple"], options);
+		const { stdout, stderr } = await run(binary, ["build", "app", "--show-output=json", "--console", "simple"], options);
 		const executable = Object.values(JSON.parse(stdout) as Record<string, string>)[0]!;
 		assert.equal((await run(executable, [], options)).stdout.trim(), expected);
 		const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];

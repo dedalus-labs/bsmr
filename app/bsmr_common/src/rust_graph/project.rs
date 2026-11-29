@@ -36,7 +36,7 @@ pub(crate) fn root(from: &Path) -> bsmr_error::Result<PathBuf> {
         .ok_or_else(|| {
             unsupported(
                 "workspace",
-                "missing rust-toolchain.toml with an exact channel",
+                "missing rust-toolchain.toml with an exact channel; add a `rust-toolchain.toml` pinning an exact toolchain channel or generate the package's `BUILD.bsmr` file",
             )
         })??;
     let toolchain = RustToolchain::parse(&source)?;

@@ -190,6 +190,12 @@ pub fn load_project_state(
 
     if !resolved_lock.is_file() {
         if let Some(manifest) = dependency_set.manifests().values().next() {
+            if manifest.requires.is_empty() {
+                return Err(DependencySetError::MissingLockfileWithoutRequirements {
+                    component: manifest.name.clone(),
+                    lock_path: resolved_lock.display().to_string(),
+                });
+            }
             return Err(DependencySetError::MissingLockfile {
                 component: manifest.name.clone(),
                 lock_path: resolved_lock.display().to_string(),
