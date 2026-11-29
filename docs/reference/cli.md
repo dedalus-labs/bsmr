@@ -38,24 +38,13 @@ Common options are documented under [Global options](#global-options).
 * `--snapshot <PATH>`
     Capture an experimental file-only dependency lock without replacing an existing file
 
-* `--show-output`
-    Print the path to the output for each of the rules relative to the project root
+* `--show-output <FORMAT>`
+    Print the real output paths for each target (`plain`, `simple`, or `json`)
 
-* `--show-full-output`
-    Print the absolute path to the output for each of the rules
-
-* `--show-simple-output`
-    Print only the path to the output for each of the rules relative to the project root
-
-* `--show-full-simple-output`
-    Print only the absolute path to the output for each of the rules
-
-* `--show-json-output`
-    Print the output paths relative to the project root, in JSON format
-
-* `--show-full-json-output`
-    Print the output absolute paths, in JSON format
-
+    * Possible values:
+        * `plain`: Print `<target> <path>` lines
+        * `simple`: Print one output path per line without target names
+        * `json`: Print a JSON object mapping target names to output paths
 * `-M, --materializations <MATERIALIZATIONS>`
     Materialize or skip final build artifacts, overriding `.bsmr`.
 
@@ -890,24 +879,13 @@ Common options are documented under [Global options](#global-options).
 * `--include-defaults`
     Enables printing of default attributes. This would be attributes in a target that aren't explicitly set in the target but instead use the default set in the rule declaration
 
-* `--show-output`
-    Print the path to the output for each of the rules relative to the project root
+* `--show-output <FORMAT>`
+    Print the real output paths for each target (`plain`, `simple`, or `json`)
 
-* `--show-full-output`
-    Print the absolute path to the output for each of the rules
-
-* `--show-simple-output`
-    Print only the path to the output for each of the rules relative to the project root
-
-* `--show-full-simple-output`
-    Print only the absolute path to the output for each of the rules
-
-* `--show-json-output`
-    Print the output paths relative to the project root, in JSON format
-
-* `--show-full-json-output`
-    Print the output absolute paths, in JSON format
-
+    * Possible values:
+        * `plain`: Print `<target> <path>` lines
+        * `simple`: Print one output path per line without target names
+        * `json`: Print a JSON object mapping target names to output paths
 * `--keep-going`
     On loading errors, put bsmr.error in the output stream and continue
 
