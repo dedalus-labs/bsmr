@@ -55,6 +55,7 @@ pub use self::update::update;
 pub use self::verify::ContractRequirer;
 pub use self::verify::ContractResolution;
 pub use self::verify::VerifiedResolution;
+pub use self::verify::load_dependency_set;
 pub use self::verify::load_project_state;
 pub use self::verify::refresh_lockfiles;
 pub use self::verify::verify;
@@ -65,6 +66,9 @@ use crate::cas_digest::CasDigestConfig;
 use crate::cas_digest::CasDigestKind;
 use crate::cas_digest::RawDigest;
 use crate::cas_digest::TrackedCasDigest;
+
+/// Supported schema version for DependencySet manifests, locks, catalogs, and receipts.
+pub const DEPENDENCY_SET_SCHEMA_VERSION: u32 = 1;
 
 /// Domain prefix for canonical `DependencySet` rule-graph objects in CAS.
 pub const DEPENDENCY_SET_FORMAT: &[u8] = b"bsmr.dependency-set.v1\0";

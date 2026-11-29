@@ -16,8 +16,10 @@ use bsmr_common::argv::Argv;
 use bsmr_common::argv::SanitizedArgv;
 use bsmr_common::dependency_set::CandidateCatalog;
 use bsmr_common::dependency_set::DEPENDENCY_LOCK_FILE;
+use bsmr_common::dependency_set::DependencyLock;
 use bsmr_common::dependency_set::DependencySetError;
 use bsmr_common::dependency_set::explain;
+use bsmr_common::dependency_set::load_dependency_set;
 use bsmr_common::dependency_set::load_project_state;
 use bsmr_common::dependency_set::refresh_lockfiles;
 use bsmr_common::dependency_set::update;
@@ -289,10 +291,10 @@ fn run_update(root: &Path, cmd: DepsUpdateCommand) -> bsmr_error::Result<()> {
         .as_deref()
         .map(|p| root.join(p))
         .unwrap_or_else(|| root.join(DEPENDENCY_LOCK_FILE));
-    let (dependency_set, lock) =
-        load_project_state(root, manifest_path.as_deref(), Some(&lock_path))?;
 
     if cmd.refresh_lockfiles {
+        let (dependency_set, lock) =
+            load_project_state(root, manifest_path.as_deref(), Some(&lock_path))?;
         let (updated_lock, verified, refreshed) =
             refresh_lockfiles(&dependency_set, &lock, root, &cmd.components)?;
         if !cmd.dry_run {
@@ -321,6 +323,8 @@ fn run_update(root: &Path, cmd: DepsUpdateCommand) -> bsmr_error::Result<()> {
         )
         .into());
     };
+    let dependency_set = load_dependency_set(root, manifest_path.as_deref())?;
+    let lock = DependencyLock::from_path_or_empty(&lock_path)?;
     let catalog =
         CandidateCatalog::from_path(&root.join(catalog_path), cmd.catalog_digest.as_deref())?;
 

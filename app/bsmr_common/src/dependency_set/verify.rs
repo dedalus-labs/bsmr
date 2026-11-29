@@ -163,30 +163,38 @@ pub fn verify_in_root(
     })
 }
 
+/// Loads `bsmr.component.toml` from a project root or explicit path.
+pub fn load_dependency_set(
+    root: &Path,
+    manifest_path: Option<&Path>,
+) -> Result<DependencySet, DependencySetError> {
+    let resolved_manifest = manifest_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| root.join(COMPONENT_MANIFEST_FILE));
+
+    if resolved_manifest.is_file() {
+        DependencySet::from_manifest(ComponentManifest::from_path(&resolved_manifest)?)
+    } else if manifest_path.is_some() {
+        Err(DependencySetError::Io {
+            operation: "read component manifest",
+            path: resolved_manifest.display().to_string(),
+            message: "file does not exist".to_owned(),
+        })
+    } else {
+        Ok(DependencySet::default())
+    }
+}
+
 /// Loads `bsmr.component.toml` and `bsmr.lock` from a project root or explicit paths.
 pub fn load_project_state(
     root: &Path,
     manifest_path: Option<&Path>,
     lock_path: Option<&Path>,
 ) -> Result<(DependencySet, DependencyLock), DependencySetError> {
-    let resolved_manifest = manifest_path
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| root.join(COMPONENT_MANIFEST_FILE));
+    let dependency_set = load_dependency_set(root, manifest_path)?;
     let resolved_lock = lock_path
         .map(Path::to_path_buf)
         .unwrap_or_else(|| root.join(DEPENDENCY_LOCK_FILE));
-
-    let dependency_set = if resolved_manifest.is_file() {
-        DependencySet::from_manifest(ComponentManifest::from_path(&resolved_manifest)?)?
-    } else if manifest_path.is_some() {
-        return Err(DependencySetError::Io {
-            operation: "read component manifest",
-            path: resolved_manifest.display().to_string(),
-            message: "file does not exist".to_owned(),
-        });
-    } else {
-        DependencySet::default()
-    };
 
     if !resolved_lock.is_file() {
         if let Some(manifest) = dependency_set.manifests().values().next() {

@@ -143,6 +143,46 @@ def write_catalog(root: Path) -> tuple[Path, str]:
     return path, digest
 
 
+def verify_create_lock_from_catalog(cli: CliRunner) -> None:
+    """Prove `deps update --catalog` creates `bsmr.lock` when none exists."""
+    lock_path = cli.root / "bsmr.lock"
+    if lock_path.exists():
+        lock_path.unlink()
+    (cli.root / "bsmr.component.toml").write_text(manifest_text())
+    catalog_path, catalog_digest = write_catalog(cli.root)
+
+    missing = cli.run("deps", "verify", expect_ok=False)
+    assert "bsmr deps update --catalog" in missing.stderr
+    cli.run("deps", "update", "--refresh-lockfiles", expect_ok=False)
+
+    cli.run(
+        "deps",
+        "update",
+        "--catalog",
+        str(catalog_path),
+        "--catalog-digest",
+        catalog_digest,
+        "--dry-run",
+    )
+    assert not lock_path.exists()
+
+    created = json.loads(
+        cli.run(
+            "deps",
+            "update",
+            "--catalog",
+            str(catalog_path),
+            "--catalog-digest",
+            catalog_digest,
+            "--json",
+        ).stdout
+    )
+    assert lock_path.is_file()
+    assert created["reports"][0]["selected_release"] == 11
+    assert created["reports"][0]["selected_revision"] == SHA_B
+    cli.run("deps", "verify")
+
+
 def verify_equivalent_identities(cli: CliRunner) -> dict[str, object]:
     """Verify formatting-independent DependencySet and DependencyLock digests."""
     (cli.root / "bsmr.component.toml").write_text(manifest_text())
@@ -312,6 +352,7 @@ def main() -> None:
         env = dict(os.environ, BSMR_LOCAL_CACHE_DIR=str(root / "cache"))
         cli = CliRunner(binary=binary, root=root, env=env)
         try:
+            verify_create_lock_from_catalog(cli)
             first = verify_equivalent_identities(cli)
             closures = first["component_closures"]
             assert isinstance(closures, dict)
