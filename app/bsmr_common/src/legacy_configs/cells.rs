@@ -189,6 +189,7 @@ impl BsmrConfigBasedCells {
             file_ops,
             &[],
             follow_includes,
+            cell_path.as_project_relative_path().is_empty(),
         )
         .await?;
 
@@ -289,6 +290,7 @@ impl BsmrConfigBasedCells {
             &mut file_ops,
             &processed_config_args,
             follow_includes,
+            true,
         )
         .await?;
 
@@ -430,6 +432,7 @@ impl BsmrConfigBasedCells {
             file_ops,
             external_data.args.as_ref(),
             /* follow includes */ true,
+            cell_path.as_project_relative_path().is_empty(),
         )
         .await
     }

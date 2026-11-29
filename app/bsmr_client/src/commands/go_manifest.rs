@@ -80,13 +80,7 @@ pub(crate) fn render_manifest(
     cgo_enabled: bool,
     target: GoTarget,
 ) -> Result<String, GoManifestError> {
-    let mut output = String::from(
-        "# ===----------------------------------------------------------------------===\n\
-         # Copyright (c) 2026 Dedalus Labs, Inc. and its contributors\n\
-         # SPDX-License-Identifier: Apache-2.0\n\
-         # ===----------------------------------------------------------------------===\n\n",
-    );
-    output.push_str(GENERATED_MARKER);
+    let mut output = String::from(GENERATED_MARKER);
     output.push_str("\n\n");
     render_build_target(&mut output, package, build_tags, cgo_enabled, target)?;
     if !package.test_files().is_empty() {
@@ -235,7 +229,7 @@ fn remove_stale(stale: &BTreeSet<PathBuf>) -> Result<usize, GoManifestError> {
 
 /// Recognizes only the exact generated preamble owned by this frontend.
 fn is_generated(content: &str) -> bool {
-    content.lines().nth(5) == Some(GENERATED_MARKER)
+    content.lines().next() == Some(GENERATED_MARKER)
         || content == crate::commands::init::INITIAL_ROOT_MANIFEST
 }
 

@@ -301,12 +301,16 @@ impl LegacyBsmrConfig {
         file_ops: &mut dyn ConfigParserFileOps,
         config_args: &[ResolvedLegacyConfigArg],
         follow_includes: bool,
+        apply_root_defaults: bool,
     ) -> bsmr_error::Result<Self> {
         let mut parser = LegacyConfigParser::combine(external_path_configs);
         for main_config_file in main_config_files {
             parser
                 .parse_file(main_config_file, None, follow_includes, file_ops)
                 .await?;
+        }
+        if apply_root_defaults {
+            parser.apply_root_defaults();
         }
 
         for config_arg in config_args {
@@ -363,6 +367,7 @@ pub mod testing {
                 &mut file_ops,
                 &processed_config_args,
                 true,
+                false,
             )
             .await
         })

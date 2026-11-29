@@ -197,10 +197,8 @@ fn declared_toolchains_project(directory: &Path) -> ProjectRoot {
     set_up_project(AbsPath::new(&path).expect("absolute root"), false, true)
         .expect("initialized project");
     let config = path.as_path().join(".bsmr");
-    let declared = fs::read_to_string(&config)
-        .expect("project configuration")
-        .replace("  toolchains = root\n", "")
-        .replace("  none = none", "  none = none\n  toolchains = toolchains");
+    let declared =
+        "[cells]\n  root = .\n  prelude = prelude\n  none = none\n  toolchains = toolchains\n";
     fs::write(&config, declared).expect("declared toolchains cell");
     ProjectRoot::new(path).expect("project root")
 }

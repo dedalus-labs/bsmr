@@ -15,25 +15,7 @@ use super::toolchain::RustToolchain;
 use super::unsupported;
 
 /// These are the bundled native rules, without a configuration file in the checkout.
-pub(crate) const CONFIG: &str = r"[project]
-root = .
-ignore = .git, target
-[cells]
-root = .
-prelude = prelude
-none = none
-[cell_aliases]
-config = prelude
-ovr_config = prelude
-upstream = none
-toolchains = root
-[external_cells]
-prelude = bundled
-[parser]
-target_platform_detector_spec = target:root//...->prelude//platforms:default target:prelude//...->prelude//platforms:default
-[build]
-execution_platforms = prelude//platforms:default
-";
+pub(crate) const CONFIG: &str = "[project]\nignore = .git, target\n";
 
 #[derive(Deserialize)]
 struct Located {

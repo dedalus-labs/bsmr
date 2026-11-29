@@ -71,10 +71,13 @@ impl InvocationRoots {
 
 /// Finds the project root.
 ///
-/// The nearest `.bsmr` with `[project] root = .` is both config and root marker.
+/// The nearest `.bsmr` is both config and root marker, unless an enclosing
+/// `.bsmr` declares that directory as a cell and the nested `.bsmr` does not
+/// explicitly declare `[project] root = .`.
 fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>> {
     let home_dir = dirs::home_dir();
     let mut cargo = false;
+    let mut candidates = Vec::new();
     for curr in from.path().ancestors() {
         // Never treat a user's home-level configuration as a project.
         if home_dir.as_ref().is_some_and(|home| home == curr.as_path()) {
@@ -82,21 +85,33 @@ fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>
         }
         let project_file = curr.join(FileName::unchecked_new(".bsmr"));
         cargo |= fs_util::try_exists(curr.join(FileName::unchecked_new("Cargo.toml")))?;
-        if fs_util::try_exists(&project_file)?
-            && has_project_marker(&fs_util::read_to_string(&project_file).categorize_internal()?)
-        {
-            let rel_cwd = from
-                .path()
-                .strip_prefix(curr)
-                .expect("ancestor must prefix working directory")
-                .into_owned();
-            let output_root = checkout_output_root(curr)?;
-            return Ok(Some(InvocationRoots {
-                project_root: ProjectRoot::new_unchecked(curr.to_owned())
-                    .with_output_root(output_root),
-                cwd: rel_cwd.into(),
-            }));
+        if fs_util::try_exists(&project_file)? {
+            let content = fs_util::read_to_string(&project_file).categorize_internal()?;
+            candidates.push((curr.to_owned(), content));
         }
+    }
+    for (index, (curr, content)) in candidates.iter().enumerate() {
+        if !has_project_marker(content)
+            && candidates[index + 1..]
+                .iter()
+                .any(|(parent, parent_content)| {
+                    curr.strip_prefix(parent)
+                        .ok()
+                        .is_some_and(|rel| declares_cell_path(parent_content, rel.as_str()))
+                })
+        {
+            continue;
+        }
+        let rel_cwd = from
+            .path()
+            .strip_prefix(curr)
+            .expect("ancestor must prefix working directory")
+            .into_owned();
+        let output_root = checkout_output_root(curr)?;
+        return Ok(Some(InvocationRoots {
+            project_root: ProjectRoot::new_unchecked(curr.clone()).with_output_root(output_root),
+            cwd: rel_cwd.into(),
+        }));
     }
     if cargo {
         let root = AbsNormPathBuf::new(crate::rust_graph::project::root(from.path().as_path())?)?;
@@ -108,6 +123,28 @@ fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>
         }));
     }
     Ok(None)
+}
+
+/// Returns whether a `.bsmr` file declares a cell at `relative_path`.
+fn declares_cell_path(source: &str, relative_path: &str) -> bool {
+    let target = relative_path.trim_matches('/');
+    let mut in_cells_section = false;
+    for line in source.lines() {
+        let line = line.split(['#', ';']).next().unwrap_or("").trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            in_cells_section = matches!(line, "[cells]" | "[repositories]");
+            continue;
+        }
+        if in_cells_section
+            && line.split_once('=').is_some_and(|(_, value)| {
+                let value = value.trim().trim_start_matches("./").trim_matches('/');
+                value == target
+            })
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Recognizes the explicit root marker embedded in the canonical project file.
@@ -223,10 +260,7 @@ mod tests {
         let project = AbsNormPathBuf::new(temp.path().canonicalize()?)?;
         let nested = project.join(FileName::unchecked_new("nested"));
         fs_util::create_dir_all(&nested)?;
-        fs_util::write(
-            project.join(FileName::unchecked_new(".bsmr")),
-            "[project]\nroot = .\n",
-        )?;
+        fs_util::write(project.join(FileName::unchecked_new(".bsmr")), "")?;
 
         let roots = find_invocation_roots(&AbsWorkingDir::unchecked_new(nested))?;
 
@@ -247,7 +281,7 @@ mod tests {
         fs_util::create_dir_all(&cell)?;
         fs_util::write(
             project.join(FileName::unchecked_new(".bsmr")),
-            "[project]\nroot = .\n",
+            "[cells]\nroot = .\nnested = cell\n",
         )?;
         fs_util::write(
             cell.join(FileName::unchecked_new(".bsmr")),

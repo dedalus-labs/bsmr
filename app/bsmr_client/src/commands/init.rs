@@ -143,50 +143,16 @@ fn exec_impl(
 
 fn initialize_bsmrconfig(repo_root: &AbsPath, prelude: bool, git: bool) -> bsmr_error::Result<()> {
     let mut bsmrconfig = std::fs::File::create(repo_root.join(".bsmr"))?;
-    writeln!(bsmrconfig, "[project]")?;
-    writeln!(bsmrconfig, "  root = .")?;
     if git {
+        writeln!(bsmrconfig, "[project]")?;
         writeln!(bsmrconfig, "  ignore = .git")?;
     }
-    writeln!(bsmrconfig)?;
-    writeln!(bsmrconfig, "[cells]")?;
-    writeln!(bsmrconfig, "  root = .")?;
-
-    // Add additional configs that depend on prelude / no-prelude mode
-    if prelude {
-        writeln!(bsmrconfig, "  prelude = prelude")?;
-        writeln!(bsmrconfig, "  none = none")?;
-        writeln!(bsmrconfig)?;
-        writeln!(bsmrconfig, "[cell_aliases]")?;
-        writeln!(bsmrconfig, "  config = prelude")?;
-        writeln!(bsmrconfig, "  ovr_config = prelude")?;
-        writeln!(bsmrconfig, "  upstream = none")?;
-        writeln!(bsmrconfig, "  toolchains = root")?;
-        writeln!(bsmrconfig)?;
-        writeln!(
-            bsmrconfig,
-            "# Uses a copy of the prelude bundled with the bsmr binary. You can alternatively delete this"
-        )?;
-        writeln!(
-            bsmrconfig,
-            "# section and vendor a copy of the prelude to the `prelude` directory of your project."
-        )?;
-        writeln!(bsmrconfig, "[external_cells]")?;
-        writeln!(bsmrconfig, "  prelude = bundled")?;
-        writeln!(bsmrconfig)?;
-        writeln!(bsmrconfig, "[parser]")?;
-        writeln!(
-            bsmrconfig,
-            "  target_platform_detector_spec = target:root//...->prelude//platforms:default \\
-    target:prelude//...->prelude//platforms:default \\
-    target:toolchains//...->prelude//platforms:default"
-        )?;
-        writeln!(bsmrconfig)?;
-        writeln!(bsmrconfig, "[build]")?;
-        writeln!(
-            bsmrconfig,
-            "  execution_platforms = prelude//platforms:default"
-        )?;
+    if !prelude {
+        if git {
+            writeln!(bsmrconfig)?;
+        }
+        writeln!(bsmrconfig, "[cells]")?;
+        writeln!(bsmrconfig, "  root = .")?;
     }
 
     Ok(())
@@ -255,35 +221,13 @@ mod tests {
         fs_util::create_dir_all(tempdir_path)?;
 
         let bsmrconfig_path = tempdir_path.join(".bsmr");
+        initialize_bsmrconfig(tempdir_path, true, false)?;
+        assert_eq!(fs_util::read_to_string(&bsmrconfig_path)?, "");
+
         initialize_bsmrconfig(tempdir_path, true, true)?;
         let actual_bsmrconfig = fs_util::read_to_string(bsmrconfig_path)?;
         let expected_bsmrconfig = "[project]
-  root = .
   ignore = .git
-
-[cells]
-  root = .
-  prelude = prelude
-  none = none
-
-[cell_aliases]
-  config = prelude
-  ovr_config = prelude
-  upstream = none
-  toolchains = root
-
-# Uses a copy of the prelude bundled with the bsmr binary. You can alternatively delete this
-# section and vendor a copy of the prelude to the `prelude` directory of your project.
-[external_cells]
-  prelude = bundled
-
-[parser]
-  target_platform_detector_spec = target:root//...->prelude//platforms:default \\
-    target:prelude//...->prelude//platforms:default \\
-    target:toolchains//...->prelude//platforms:default
-
-[build]
-  execution_platforms = prelude//platforms:default
 ";
         assert_eq!(actual_bsmrconfig, expected_bsmrconfig);
         Ok(())
@@ -299,10 +243,7 @@ mod tests {
         let bsmrconfig_path = tempdir_path.join(".bsmr");
         initialize_bsmrconfig(tempdir_path, false, false)?;
         let actual_bsmrconfig = fs_util::read_to_string(bsmrconfig_path)?;
-        let expected_bsmrconfig = "[project]
-  root = .
-
-[cells]
+        let expected_bsmrconfig = "[cells]
   root = .
 ";
         assert_eq!(actual_bsmrconfig, expected_bsmrconfig);
