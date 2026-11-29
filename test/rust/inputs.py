@@ -48,9 +48,13 @@ class Io:
         shutil.copytree(repository / "tools/build/rules", self.project / "build/rules")
         (self.project / "tree").mkdir()
         (self.project / "tree/value.txt").symlink_to(self.project / "value.txt")
-        config = self.project / ".bsmr.local"
+        config = self.project / ".bsmr"
         config.write_text(
-            config.read_text() + f"\n[fixture]\nundeclared_input = {self.project / 'value.txt'}\n"
+            config.read_text()
+            + "\n[external_cells]\nprelude = disabled\n"
+            + "\n[cells]\nbsmr_build = build\n"
+            + "\n[rust]\ndefault_edition = 2024\n"
+            + f"\n[fixture]\nundeclared_input = {self.project / 'value.txt'}\n"
         )
         (self.project / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel="{channel}"\n')
 

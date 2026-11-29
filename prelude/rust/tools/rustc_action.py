@@ -130,7 +130,7 @@ class Args(NamedTuple):
     echo: Optional[IO[bytes]]
     dep_info: Optional[Path]
     allowed_input: list[Path]
-    input_metadata_env: str | None
+    input_metadata_env: Optional[str]
     rustc: list[str]
 
 
@@ -340,7 +340,7 @@ def verify_inputs(
     dep_info: Path,
     sources: list[Path],
     declared_env: set[str],
-    input_metadata: Path | None = None,
+    input_metadata: Optional[Path] = None,
 ) -> None:
     """Reject unkeyed compiler reads before a successful result can be cached.
 
@@ -384,7 +384,11 @@ def verify_inputs(
         metadata = json.loads(input_metadata.read_text())
         if metadata["version"] != 1:
             raise ValueError("unsupported action input manifest version")
-        allowed = {Path(entry["path"]).absolute() for entry in metadata["digests"]}
+        allowed = set()
+        for entry in metadata["digests"]:
+            entry_path = Path(entry["path"])
+            if not entry_path.is_symlink():
+                allowed.add(entry_path.resolve(strict=True))
         directories = set()
     for name in names:
         path = Path(name.replace("\\ ", " ")).resolve(strict=True)
