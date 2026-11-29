@@ -569,7 +569,7 @@ export const ci = workflow({
 					name: "Validate application graph",
 					run: command({
 						file: "target/debug/bsmr",
-						args: ["--isolation-dir=ci", "uquery", "deps(//app/...)"],
+						args: ["--isolation-dir=ci", "query", "deps(//app/...)"],
 					}),
 				},
 				{

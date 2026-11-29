@@ -14,11 +14,13 @@
  * above-listed licenses.
  */
 
+use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_core::bsmr_env;
 use bsmr_core::bsmr_env_name;
 use bsmr_core::soft_error;
 use bsmr_event_observer::event_observer::NoopEventObserverExtra;
 use bsmr_event_observer::verbosity::Verbosity;
+use bsmr_event_observer::what_ran::ReproPaths;
 use bsmr_health_check::report::DisplayReport;
 use bsmr_wrapper_common::invocation_id::TraceId;
 use clap::builder::FalseyValueParser;
@@ -71,6 +73,23 @@ impl ConsoleType {
 /// from where the decision is actually made; callers downstream that need to
 /// know "did we use superconsole?" should use this instead of guessing from
 /// the requested `ConsoleType`.
+/// Builds real execution and output paths for formatting local failure reproducers.
+pub fn repro_paths_from_invocation_paths(paths: &InvocationPaths) -> ReproPaths {
+    let output_root = paths.project_root().output_root().map(|p| p.to_string());
+    let work_dir = if output_root.is_some() {
+        paths
+            .exec_root()
+            .map(|p| p.to_string())
+            .unwrap_or_else(|_| paths.project_root().root().to_string())
+    } else {
+        paths.project_root().root().to_string()
+    };
+    ReproPaths {
+        work_dir,
+        output_root,
+    }
+}
+
 pub fn get_console_with_root(
     trace_id: TraceId,
     console_type: ConsoleType,
@@ -81,32 +100,42 @@ pub fn get_console_with_root(
     config: SuperConsoleConfig,
     health_check_display_reports_receiver: Option<Receiver<Vec<DisplayReport>>>,
 ) -> (Box<dyn EventSubscriber>, bool) {
+    let repro_paths = config.repro_paths.clone();
     let result: bsmr_error::Result<(Box<dyn EventSubscriber>, bool)> = match console_type {
         ConsoleType::Simple => Ok((
-            Box::new(SimpleConsole::<NoopEventObserverExtra>::autodetect(
-                trace_id.dupe(),
-                verbosity,
-                expect_spans,
-                health_check_display_reports_receiver,
-            )),
+            Box::new(
+                SimpleConsole::<NoopEventObserverExtra>::autodetect(
+                    trace_id.dupe(),
+                    verbosity,
+                    expect_spans,
+                    health_check_display_reports_receiver,
+                )
+                .with_repro_paths(repro_paths.clone()),
+            ),
             false,
         )),
         ConsoleType::SimpleNoTty => Ok((
-            Box::new(SimpleConsole::<NoopEventObserverExtra>::without_tty(
-                trace_id.dupe(),
-                verbosity,
-                expect_spans,
-                health_check_display_reports_receiver,
-            )),
+            Box::new(
+                SimpleConsole::<NoopEventObserverExtra>::without_tty(
+                    trace_id.dupe(),
+                    verbosity,
+                    expect_spans,
+                    health_check_display_reports_receiver,
+                )
+                .with_repro_paths(repro_paths.clone()),
+            ),
             false,
         )),
         ConsoleType::SimpleTty => Ok((
-            Box::new(SimpleConsole::<NoopEventObserverExtra>::with_tty(
-                trace_id.dupe(),
-                verbosity,
-                expect_spans,
-                health_check_display_reports_receiver,
-            )),
+            Box::new(
+                SimpleConsole::<NoopEventObserverExtra>::with_tty(
+                    trace_id.dupe(),
+                    verbosity,
+                    expect_spans,
+                    health_check_display_reports_receiver,
+                )
+                .with_repro_paths(repro_paths.clone()),
+            ),
             false,
         )),
         ConsoleType::Super => StatefulSuperConsole::new_with_root_forced(
@@ -133,12 +162,15 @@ pub fn get_console_with_root(
             )
             .map(|c| (Box::new(c) as Box<dyn EventSubscriber>, true)),
             _ => Ok((
-                Box::new(SimpleConsole::<NoopEventObserverExtra>::autodetect(
-                    trace_id.dupe(),
-                    verbosity,
-                    expect_spans,
-                    health_check_display_reports_receiver,
-                )),
+                Box::new(
+                    SimpleConsole::<NoopEventObserverExtra>::autodetect(
+                        trace_id.dupe(),
+                        verbosity,
+                        expect_spans,
+                        health_check_display_reports_receiver,
+                    )
+                    .with_repro_paths(repro_paths.clone()),
+                ),
                 false,
             )),
         },
@@ -151,13 +183,16 @@ pub fn get_console_with_root(
             eprintln!("Falling back to simple console, super console initialization failed: {e}");
             let _unused = soft_error!("console_init_failed", e);
             (
-                Box::new(SimpleConsole::<NoopEventObserverExtra>::autodetect(
-                    trace_id,
-                    verbosity,
-                    expect_spans,
-                    // Maybe refactor and set this.
-                    None,
-                )),
+                Box::new(
+                    SimpleConsole::<NoopEventObserverExtra>::autodetect(
+                        trace_id,
+                        verbosity,
+                        expect_spans,
+                        // Maybe refactor and set this.
+                        None,
+                    )
+                    .with_repro_paths(repro_paths),
+                ),
                 false,
             )
         }

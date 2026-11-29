@@ -141,17 +141,7 @@ If include patterns are present, regardless of whether exclude patterns are pres
         long = "build-filtered",
         help = "Whether to build tests that are excluded via labels."
     )]
-    build_filtered_targets: bool, // TODO(bobyf) this flag should always override the bsmrconfig option when we use it
-
-    /// Will allow tests that are compatible with RE (setup to run from the repo root and
-    /// use relative paths) to run from RE.
-    #[clap(long, group = "re_options", alias = "unstable-allow-tests-on-re")]
-    unstable_allow_compatible_tests_on_re: bool,
-
-    /// Will run tests to on RE even if they are missing required settings (running from the root +
-    /// relative paths). Those required settings just get overridden.
-    #[clap(long, group = "re_options", alias = "unstable-force-tests-on-re")]
-    unstable_allow_all_tests_on_re: bool,
+    build_filtered_targets: bool,
 
     #[clap(name = "TARGET_PATTERNS", default_value = ".", help = "Patterns to test", value_hint = clap::ValueHint::Other)]
     patterns: Vec<String>,
@@ -396,6 +386,7 @@ impl StreamingCommand for TestCommand {
             console.print_warning(&message)?;
         }
 
+        crate::commands::go::ensure_synced_for_patterns(&self.patterns, ctx)?;
         let context = ctx.client_context(matches, &self)?;
         let response = bsmrd
             .with_flushing()
@@ -413,10 +404,9 @@ impl StreamingCommand for TestCommand {
                     concurrency: self.build_opts.num_threads.unwrap_or(0),
                     build_opts: Some(self.build_opts.to_proto()),
                     session_options: Some(TestSessionOptions {
-                        allow_re: self.unstable_allow_compatible_tests_on_re
-                            || self.unstable_allow_all_tests_on_re,
-                        force_use_project_relative_paths: self.unstable_allow_all_tests_on_re,
-                        force_run_from_project_root: self.unstable_allow_all_tests_on_re,
+                        allow_re: false,
+                        force_use_project_relative_paths: false,
+                        force_run_from_project_root: false,
                     }),
                     timeout: self.timeout_options.overall_timeout()?,
                     ignore_tests_attribute: self.ignore_tests_attribute,

@@ -112,11 +112,8 @@ impl Compression {
 }
 
 /// Show details about the specified targets.
-///
-/// This command is meant to only handle unconfigured targets,
-/// but for historical reasons, with certain flags it can also work with configured targets.
 #[derive(Debug, clap::Parser)]
-#[clap(name = "utargets")]
+#[clap(name = "targets")]
 pub struct TargetsCommand {
     /// Print targets as JSON
     #[clap(long)]
@@ -330,6 +327,7 @@ impl StreamingCommand for TargetsCommand {
 
         let output_format = self.output_format()?;
 
+        crate::commands::go::ensure_synced_for_patterns(&self.patterns, ctx)?;
         let context = Some(ctx.client_context(matches, &self)?);
 
         let target_hash_modified_paths = self
@@ -375,7 +373,7 @@ impl StreamingCommand for TargetsCommand {
                 bsmrd,
                 events_ctx,
                 target_request,
-                self.show_output.is_full().then_some(project_root),
+                project_root,
                 format,
             )
             .await
@@ -412,7 +410,7 @@ async fn targets_show_outputs(
     bsmrd: &mut BsmrdClientConnector,
     events_ctx: &mut EventsCtx,
     target_request: TargetsRequest,
-    root_path: Option<ProjectRoot>,
+    root_path: ProjectRoot,
     format: PrintOutputsFormat,
 ) -> ExitResult {
     let response = bsmrd

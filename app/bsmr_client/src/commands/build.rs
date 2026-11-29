@@ -93,7 +93,7 @@ pub struct BuildCommand {
     #[clap(
         long = "materializations",
         short = 'M',
-        help = "Materialize (or skip) the final artifacts, bypassing bsmrconfig.",
+        help = "Materialize or skip final build artifacts, overriding `.bsmr`.",
         ignore_case = true,
         value_enum
     )]
@@ -260,6 +260,7 @@ impl StreamingCommand for BuildCommand {
         ctx: &mut ClientCommandContext<'_>,
         events_ctx: &mut EventsCtx,
     ) -> ExitResult {
+        crate::commands::go::ensure_synced_for_patterns(&self.patterns, ctx)?;
         let context = ctx.client_context(matches, &self)?;
 
         let result = bsmrd
@@ -333,11 +334,7 @@ impl StreamingCommand for BuildCommand {
         }
 
         if let Some(format) = self.show_output.format() {
-            let root_path = if self.show_output.is_full() {
-                Some(ctx.paths()?.project_root().clone())
-            } else {
-                None
-            };
+            let root_path = ctx.paths()?.project_root().clone();
             print_outputs(&mut stdout, &response.build_targets, root_path, format)?;
         }
 
@@ -498,7 +495,7 @@ fn print_build_rating(
 pub(crate) fn print_outputs(
     out: impl Write,
     targets: &[BuildTarget],
-    root_path: Option<ProjectRoot>,
+    root_path: ProjectRoot,
     format: PrintOutputsFormat,
 ) -> Result<(), ClientIoError> {
     let mut print = PrintOutputs::new(out, root_path, format)?;

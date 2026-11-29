@@ -44,7 +44,7 @@ use crate::attrs::attr_type::any_matches::AnyMatches;
 #[derive(Debug, bsmr_error::Error)]
 pub enum VisibilityError {
     #[error(
-        "`{0}` is not visible to `{1}` (run `bsmr uquery --output-attribute visibility {0}` to check the visibility)"
+        "`{0}` is not visible to `{1}` (run `bsmr query --output-attribute visibility {0}` to check the visibility)"
     )]
     #[bsmr(input, tag = Visibility)]
     NotVisibleTo(TargetLabel, TargetLabel),

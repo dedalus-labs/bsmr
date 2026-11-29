@@ -186,9 +186,19 @@ pub enum DependencySetError {
     /// A manifest declares external requirements but `bsmr.lock` is missing.
     #[error(
         "component `{component}` declares contract requirements without `{lock_path}`; \
-         run `bsmr deps update` to generate a verified lockfile"
+         run `bsmr deps update --catalog <PATH>` to generate a verified lockfile"
     )]
     MissingLockfile {
+        component: String,
+        lock_path: String,
+    },
+
+    /// `bsmr deps verify` was run when no `bsmr.lock` exists and the component declares no requirements.
+    #[error(
+        "no dependency lockfile found at `{lock_path}` for component `{component}` (it declares no external contract requirements; \
+         pass `--catalog <PATH>` to `bsmr deps update` to generate a lockfile)"
+    )]
+    MissingLockfileWithoutRequirements {
         component: String,
         lock_path: String,
     },

@@ -456,7 +456,7 @@ async fn build_action_inner(
                 // again in this command. We still need to keep it around for the build report (and
                 // in the future) other commands
                 .mark_emitted({
-                    let owner = action.owner().dupe();
+                    let owner = action.owner().display_user_facing();
                     Arc::new(move |f| write!(f, "Failed to build '{owner}'"))
                 }));
 

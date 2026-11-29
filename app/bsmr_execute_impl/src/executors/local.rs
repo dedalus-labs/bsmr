@@ -897,6 +897,11 @@ impl LocalExecutor {
             },
         };
 
+        let _scratch_cleanup = ScratchCleanupGuard {
+            scratch_path: &scratch_path,
+            artifact_fs: &self.artifact_fs,
+        };
+
         let (time_span, start_time, res, manager) = match self
             .exec_with_resource_control(
                 &action_digest,
@@ -1683,6 +1688,29 @@ pub async fn materialize_inputs(
 
 /// A scratch path discovered during `materialize_inputs`.
 pub struct ScratchPath(Option<ProjectRelativePathBuf>);
+
+/// Removes an action's per-execution scratch directory when the command completes.
+struct ScratchCleanupGuard<'a> {
+    scratch_path: &'a ScratchPath,
+    artifact_fs: &'a ArtifactFs,
+}
+
+impl Drop for ScratchCleanupGuard<'_> {
+    fn drop(&mut self) {
+        let Some(path) = self.scratch_path.0.as_ref() else {
+            return;
+        };
+        if let Err(error) =
+            CleanOutputPaths::clean(std::iter::once(path.as_ref()), self.artifact_fs.fs())
+        {
+            tracing::debug!(
+                path = %path,
+                error = %error,
+                "failed to remove action scratch directory"
+            );
+        }
+    }
+}
 
 pub async fn prep_scratch_path(
     scratch_path: &ScratchPath,

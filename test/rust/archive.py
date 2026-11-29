@@ -37,7 +37,7 @@ def main() -> None:
             (project / 'BUILD.bsmr').write_text(
                 'extract_archive(name="source", src="source.tar.gz", strip_prefix="crate")\n'
             )
-            result = run(project, binary, 'build', ':source', '--sandbox', '--show-full-json-output')
+            result = run(project, binary, 'build', ':source', '--sandbox', '--show-output=json')
             assert result.returncode == 0, result.stderr
             output = Path(next(iter(json.loads(result.stdout).values())))
             for uid in [501, 1000]:

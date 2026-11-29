@@ -14,6 +14,7 @@
  * above-listed licenses.
  */
 
+use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -25,13 +26,15 @@ use bsmr_common::file_ops::dice::DiceFileComputations;
 use bsmr_common::file_ops::error::FileReadErrorContext;
 use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
 use bsmr_common::legacy_configs::dice::OpaqueLegacyBsmrConfigOnDice;
+use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::package_boundary::HasPackageBoundaryExceptions;
 use bsmr_common::package_listing::PackageBuildSource;
 use bsmr_common::package_listing::dice::DicePackageListingResolver;
 use bsmr_common::package_listing::listing::PackageListing;
+use bsmr_common::package_listing::resolver::PackageListingResolver;
 use bsmr_common::pnpm_workspace::HasPnpmWorkspaceGraph;
 use bsmr_common::pnpm_workspace::is_native_pnpm_workspace;
-use bsmr_common::pnpm_workspace::render_typescript_build_file;
+use bsmr_common::pnpm_workspace::render_typescript_build_file_with_test_inputs;
 use bsmr_common::python_lock::PylockToml;
 use bsmr_common::python_project::NativePythonBuildError;
 use bsmr_common::python_project::PythonRootFiles;
@@ -104,6 +107,8 @@ use crate::super_package::package_value::SuperPackageValuesImpl;
 enum NativeBuildFileError {
     #[error("native Python builds require pylock.build.toml at the BSMR project root")]
     PythonBuildLockRequired,
+    #[error("invalid [typescript] test_inputs configuration: {0}")]
+    InvalidTypeScriptTestInputs(String),
 }
 
 /// Makes only declared Git database inputs visible to source-attribute coercion.
@@ -330,6 +335,21 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 self.prepare_generated_build_file(&build_file_path, source)
                     .await?
             }
+            PackageBuildSource::GoManifest => {
+                let manifests = bsmr_common::go_manifests::get_go_manifests(self.ctx).await?;
+                let mut source = manifests
+                    .get(&package)
+                    .ok_or_else(|| {
+                        internal_error!("missing state-root Go manifest for `{package}`")
+                    })?
+                    .to_string();
+                source.push('\n');
+                source.push_str(
+                    &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
+                );
+                self.prepare_generated_build_file(&build_file_path, source)
+                    .await?
+            }
             PackageBuildSource::Native => {
                 let mut source = String::new();
                 let files: Vec<_> = listing
@@ -358,10 +378,12 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                         .ctx
                         .get_pnpm_workspace_graph(package.cell_name())
                         .await?;
-                    if let Some(typescript) = render_typescript_build_file(
+                    let extra_test_sources = self.typescript_test_inputs(package).await?;
+                    if let Some(typescript) = render_typescript_build_file_with_test_inputs(
                         &graph,
                         package.as_cell_path().path().to_owned(),
                         listing,
+                        &extra_test_sources,
                     )? {
                         source.push_str(&typescript);
                     }
@@ -390,6 +412,14 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                     {
                         source.push_str(&python);
                     }
+                }
+                if let Some(go_manifest) = bsmr_common::go_manifests::get_go_manifests(self.ctx)
+                    .await?
+                    .get(&package)
+                {
+                    source.push('\n');
+                    source.push_str(go_manifest);
+                    source.push('\n');
                 }
                 source.push_str(
                     &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
@@ -582,6 +612,70 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         }
         files.sort();
         Ok(files)
+    }
+
+    /// Resolves declared cross-package test inputs for a TypeScript package from `[typescript] test_inputs`.
+    async fn typescript_test_inputs(
+        &mut self,
+        package: PackageLabel,
+    ) -> bsmr_error::Result<BTreeMap<String, (String, Vec<String>)>> {
+        let Some(raw) = self
+            .ctx
+            .get_legacy_config_property(
+                package.cell_name(),
+                BsmrconfigKeyRef {
+                    section: "typescript",
+                    property: "test_inputs",
+                },
+            )
+            .await?
+        else {
+            return Ok(BTreeMap::new());
+        };
+        let configured: BTreeMap<String, Vec<String>> = serde_json::from_str(&raw)
+            .map_err(|err| NativeBuildFileError::InvalidTypeScriptTestInputs(err.to_string()))?;
+        let key = if package.cell_relative_path().is_empty() {
+            "."
+        } else {
+            package.cell_relative_path().as_str()
+        };
+        let Some(paths) = configured.get(key) else {
+            return Ok(BTreeMap::new());
+        };
+        let mut grouped: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+        for raw_path in paths {
+            let normalized = ForwardRelativePath::new(raw_path).map_err(|err| {
+                NativeBuildFileError::InvalidTypeScriptTestInputs(format!("`{raw_path}`: {err}"))
+            })?;
+            let cell_path = CellPath::new(
+                package.cell_name(),
+                CellRelativePathBuf::from(normalized.to_owned()),
+            );
+            let owner = DicePackageListingResolver(self.ctx)
+                .get_enclosing_package(cell_path.as_ref())
+                .await?;
+            let owner_prefix = owner.cell_relative_path().as_str().to_owned();
+            let rel = if owner_prefix.is_empty() {
+                normalized.as_str().to_owned()
+            } else {
+                let prefix_slash = format!("{owner_prefix}/");
+                normalized
+                    .as_str()
+                    .strip_prefix(&prefix_slash)
+                    .ok_or_else(|| {
+                        NativeBuildFileError::InvalidTypeScriptTestInputs(format!(
+                            "`{raw_path}` must name a file or subdirectory inside package `{owner_prefix}`"
+                        ))
+                    })?
+                    .to_owned()
+            };
+            grouped
+                .entry(owner_prefix)
+                .or_insert_with(|| (format!("{owner}:__bsmr_checkout_sources"), Vec::new()))
+                .1
+                .push(rel);
+        }
+        Ok(grouped)
     }
 
     /// Tests the root pnpm contract without promoting incidental package metadata.

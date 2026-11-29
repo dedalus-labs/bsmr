@@ -371,7 +371,11 @@ async fn check_plugin_deps(
                 .get_target_node(dep_label)
                 .await
                 .with_bsmr_error_context(|| {
-                    format!("looking up unconfigured target node `{dep_label}`")
+                    let display = bsmr_core::deferred::base_deferred_key::format_user_target_label(
+                        &dep_label.pkg().to_string(),
+                        dep_label.name().as_str(),
+                    );
+                    format!("looking up target `{display}`")
                 })?;
             if dep_node.is_toolchain_rule() {
                 return Err(PluginDepError::PluginDepIsToolchainRule(dep_label.dupe()).into());
@@ -964,10 +968,12 @@ async fn compute_configured_target_node(
         .get_target_node(key.0.unconfigured())
         .await
         .with_bsmr_error_context(|| {
-            format!(
-                "looking up unconfigured target node `{}`",
-                key.0.unconfigured()
-            )
+            let unconfigured = key.0.unconfigured();
+            let display = bsmr_core::deferred::base_deferred_key::format_user_target_label(
+                &unconfigured.pkg().to_string(),
+                unconfigured.name().as_str(),
+            );
+            format!("looking up target `{display}`")
         })?;
 
     match key.0.exec_cfg() {
@@ -1160,40 +1166,32 @@ impl LookingUpConfiguredNodeContext {
 
 impl std::fmt::Display for LookingUpConfiguredNodeContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.len == 1 {
-            write!(f, "Error looking up configured node {}", &self.target)?;
+        let mut chain = Vec::new();
+        let mut curr = self;
+        loop {
+            let unconfigured = curr.target.unconfigured();
+            let formatted = bsmr_core::deferred::base_deferred_key::format_user_target_label(
+                &unconfigured.pkg().to_string(),
+                unconfigured.name().as_str(),
+            );
+            if chain.last().is_none_or(|prev| prev != &formatted) {
+                chain.push(formatted);
+            }
+            match &curr.rest {
+                Some(v) => curr = &**v,
+                None => break,
+            }
+        }
+
+        if chain.len() == 1 {
+            write!(f, "Error looking up target `{}`", chain[0])?;
         } else {
-            writeln!(
-                f,
-                "Error in configured node dependency, dependency chain follows (-> indicates depends on, ^ indicates same configuration as previous):"
-            )?;
-
-            let mut curr = self;
-            let mut prev_cfg = None;
-            let mut is_first = true;
-
-            loop {
-                f.write_str("    ")?;
-                if is_first {
-                    f.write_str("   ")?;
+            writeln!(f, "Error in target dependency chain:")?;
+            for (index, target) in chain.iter().enumerate() {
+                if index == 0 {
+                    writeln!(f, "       {target}")?;
                 } else {
-                    f.write_str("-> ")?;
-                }
-
-                write!(f, "{}", curr.target.unconfigured())?;
-                let cfg = Some(curr.target.cfg());
-                f.write_str(" (")?;
-                if cfg == prev_cfg {
-                    f.write_str("^")?;
-                } else {
-                    std::fmt::Display::fmt(curr.target.cfg(), f)?;
-                }
-                f.write_str(")\n")?;
-                is_first = false;
-                prev_cfg = Some(curr.target.cfg());
-                match &curr.rest {
-                    Some(v) => curr = &**v,
-                    None => break,
+                    writeln!(f, "    -> {target}")?;
                 }
             }
         }

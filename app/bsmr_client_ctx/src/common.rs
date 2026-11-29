@@ -166,8 +166,8 @@ pub struct CommonEventLogOptions {
     #[clap(long, value_name = "PATH")]
     pub(crate) unstable_write_invocation_record: Option<PathArg>,
 
-    /// Write the command report to this path. A command report is always
-    /// written to `bsmr-out/default/<uuid>/command_report` even without this flag.
+    /// Write the command report to this path. A command report is also written under the
+    /// checkout output root even without this flag.
     #[clap(long, value_name = "PATH")]
     pub(crate) command_report_path: Option<PathArg>,
 }
@@ -201,7 +201,7 @@ impl CommonEventLogOptions {
 /// Defines options for config and configuration related things. Any command that involves the build
 /// graph should include these options.
 #[derive(Debug, clap::Parser, serde::Serialize, serde::Deserialize, Default)]
-#[clap(next_help_heading = "Bsmrconfig Options")]
+#[clap(next_help_heading = "Config Options")]
 pub struct CommonBuildConfigurationOptions {
     #[clap(
         value_name = "SECTION.OPTION=VALUE",
@@ -221,16 +221,6 @@ pub struct CommonBuildConfigurationOptions {
         num_args = 1
     )]
     pub config_files: Vec<String>,
-
-    #[clap(long, ignore_case = true, value_name = "HOST", value_enum)]
-    pub fake_host: Option<HostPlatformOverride>,
-
-    #[clap(long, ignore_case = true, value_name = "ARCH", value_enum)]
-    pub fake_arch: Option<HostArchOverride>,
-
-    /// Value must be formatted as: version-build (e.g., 14.3.0-14C18 or 14.1-14B47b)
-    #[clap(long, value_name = "VERSION-BUILD")]
-    pub fake_xcode_version: Option<String>,
 
     /// Re-uses any `--config` values (inline or via modefiles) if there's
     /// a previous command, otherwise the flag is ignored.
@@ -348,28 +338,19 @@ impl CommonBuildConfigurationOptions {
     }
 
     pub fn host_platform_override(&self) -> HostPlatformOverride {
-        match &self.fake_host {
-            Some(v) => *v,
-            None => HostPlatformOverride::Default,
-        }
+        HostPlatformOverride::Default
     }
     pub fn host_arch_override(&self) -> HostArchOverride {
-        match &self.fake_arch {
-            Some(v) => *v,
-            None => HostArchOverride::Default,
-        }
+        HostArchOverride::Default
     }
     pub fn host_xcode_version_override(&self) -> Option<String> {
-        self.fake_xcode_version.to_owned()
+        None
     }
 
     pub fn default_ref() -> &'static Self {
         static DEFAULT: CommonBuildConfigurationOptions = CommonBuildConfigurationOptions {
             config_values: vec![],
             config_files: vec![],
-            fake_host: None,
-            fake_arch: None,
-            fake_xcode_version: None,
             reuse_current_config: false,
             preemptible: Some(PreemptibleWhen::Never),
             exit_when: None,
@@ -381,9 +362,6 @@ impl CommonBuildConfigurationOptions {
         static OPTS: CommonBuildConfigurationOptions = CommonBuildConfigurationOptions {
             config_values: vec![],
             config_files: vec![],
-            fake_host: None,
-            fake_arch: None,
-            fake_xcode_version: None,
             reuse_current_config: true,
             preemptible: Some(PreemptibleWhen::OnDifferentState),
             exit_when: None,

@@ -11,11 +11,9 @@ root = .
 root = .
 
 [bsmr_re_client]
-action_cache_address = grpc://localhost:8980
-engine_address = grpc://localhost:8980
-cas_address = grpc://localhost:8980
+address = grpc://127.0.0.1:8980
 tls = false
-instance_name = fuse
+instance_name = hardlinking
 
 [build]
-  execution_platforms = root//platforms:platforms
+execution_platforms = root//platforms:platforms

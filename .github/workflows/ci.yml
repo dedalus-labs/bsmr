@@ -443,7 +443,7 @@ jobs:
         run: python3 test.py --ci --git --bsmr=target/debug/bsmr --lint-starlark-only
         shell: bash
       - name: Validate application graph
-        run: target/debug/bsmr --isolation-dir=ci uquery 'deps(//app/...)'
+        run: target/debug/bsmr --isolation-dir=ci query 'deps(//app/...)'
         shell: bash
       - name: Validate build-support graph
         run: target/debug/bsmr --isolation-dir=ci targets bsmr_build//...
