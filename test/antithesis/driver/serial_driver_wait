@@ -1,0 +1,10 @@
+#!/bin/sh
+# ===----------------------------------------------------------------------===
+# Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
+# Keeps each Antithesis timeline active while the driver state machine runs.
+
+sleep 30
+exit 0
