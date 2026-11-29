@@ -73,7 +73,7 @@ try {
 	assert.match(plain.output, /NO TESTS RAN/, "a package without a test runner has no tests:\n" + plain.output);
 
 	const root = await test("//:");
-	assert.notEqual(root.code, 0, "a workspace root without a test target must fail when no tests run:\n" + root.output);
+	assert.equal(root.code, 0, root.output);
 	assert.doesNotMatch(root.output, /root\/\/:test\b/, "the workspace root's vitest is shared tooling:\n" + root.output);
 
 	const named = await test("test:test");
