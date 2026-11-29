@@ -102,7 +102,7 @@ async function crossTargets(program: string) {
 		await run(executable, ["go", "sync", "--target", `linux/${target}`, "--check"], context);
 		assert.equal(existsSync(join(directory, "platform/BUILD.bsmr")), false, "generated manifests live in state root");
 		assert.equal(existsSync(join(directory, ".bsmr-go-manifests")), false, "manifest index lives in state root");
-		const attrs = (await run(executable, ["uquery", "//platform:lib", "--output-attribute", "srcs"], context)).stdout;
+		const attrs = (await run(executable, ["query", "//platform:lib", "--output-attribute", "srcs"], context)).stdout;
 		assert.ok(attrs.includes(`target_linux_${target}.go`), attrs);
 		assert.ok(!attrs.includes("target_darwin"), attrs);
 		const other = target === "amd64" ? "arm64" : "amd64";
