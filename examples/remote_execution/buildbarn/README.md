@@ -4,101 +4,35 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-# Remote execution integration with Buildbarn
+# Remote execution with Buildbarn
 
-This project provides a small example of what a project that utilizes
-[Buildbarn](https://github.com/buildbarn).
+This example runs Bessemer remote execution and remote action caching against [Buildbarn](https://github.com/buildbarn/bb-remote-execution).
 
-In this document, we will go over the key configs used in this setup. Using a
-local docker-compose deployment from the
-[example deployment repo](https://github.com/buildbarn/bb-deployments). If you
-already have a `Buildbarn` deployment you can use that instead.
+## Start Buildbarn
 
-## Deploy a local Buildbarn
+Configure a Buildbarn deployment (such as [bb-deployments](https://github.com/buildbarn/bb-deployments)) exposing `bb-storage` on `127.0.0.1:8980` with a worker whose `instanceNamePrefix` matches `instance_name` in `.bsmr` (`hardlinking` by default, or `fuse` for FUSE workers).
 
-### Set up a basic PATH
+Buildbarn executes actions in an empty environment unless the client or worker sets `PATH`. Add `environmentVariables` to your Buildbarn worker runner entry:
 
-`Buildbarn` runs all actions in a completely bare environment by default, and
-relies on the build client to specify the `$PATH` and other environment
-variables in the REAPI action message. As `bsmr` does not send a default
-`$PATH` build will fail with errors about missing executables.
-
-Add the environment variables to the worker config you want - normally either
-`docker-compose/config/worker-fuse-ubuntu22-04.jsonnet` or
-`docker-compose/config/worker-hardlinking-ubuntu22-04.jsonnet` - after the
-`workerId` field like this:
-
-```
- { ...
-   buildDirectories: [{ ...
-     runners: [{
-       endpoint: { address: 'unix:///worker/runner' },
-       platform: {
-         properties: [ ... ],
-       },
-       workerId: { ... },
-+      environment_variables: {
-+        PATH: '/bin:/usr/bin:/usr/local/bin',
-+      },
-     }],
-   }],
-   filePool: { ... },
- }
+```jsonnet
+environmentVariables: {
+  PATH: '/bin:/usr/bin:/usr/local/bin',
+},
 ```
 
-### Deploy
+Match the worker's `platform.properties` to `remote_execution_properties` in `platforms/defs.bzl`. If your worker requires `container-image`, add the exact `container-image` string to `remote_execution_properties`.
 
-```
-... $ git clone https://github.com/buildbarn/bb-deployments
-... $ cd bb-deployments
-.../bb-deployments $ cd docker-compose
-.../bb-deployments/docker-compose $ ./run.sh
-```
+## Build the example
 
-This uses `docker-compose` to spin up the required `Buildbarn` services. Using
-FUSE based workers, those are generally the fastest as they can load action
-files on demand and avoids the overhead of setting up the full input root up
-front. In practice many actions do not read all the files in the input root.
+Run the remote execution round-trip from this directory:
 
-If you do not want FUSE workers you can instead switch to hardlinking workers
-The example deployments have two worker kinds "fuse", and "hardlinking", you can
-see the queues in the `Buildbarn` scheduler, http://localhost:7982.
-
-```
-Buildbarn Scheduler
-
-...
-
-Instance name                                    Platform properties                                    Size  Timeo
-   prefix                                                                                               class
-
-"fuse"        OSFamily="linux" container-image="docker://ghcr.io/catthehacker/                          0     ∞
-              ubuntu:act-22.04@sha256:5f9c35c25db1d51a8ddaae5c0ba8d3c163c5e9a4a6cc97acd409ac7eae239448"
-"hardlinking" OSFamily="linux" container-image="docker://ghcr.io/catthehacker/                          0     ∞
-              ubuntu:act-22.04@sha256:5f9c35c25db1d51a8ddaae5c0ba8d3c163c5e9a4a6cc97acd409ac7eae239448"
+```console
+bsmr build //tests:tests
 ```
 
-More information is available in the
-[repo](https://github.com/buildbarn/bb-deployments).
+To verify remote action cache hits, clear checkout state and build again:
 
-## Relevant configs in .bsmr
-
-Configure the `Buildbarn` endpoint as follows:
-
-```ini
-[bsmr_re_client]
-engine_address       = grpc://localhost:8980
-action_cache_address = grpc://localhost:8980
-cas_address          = grpc://localhost:8980
-tls                  = false
-
-# Select the instance name, "fuse" or "hardlinking", without quotes
-instance_name        = fuse
+```console
+bsmr clean
+bsmr build //tests:tests
 ```
-
-TLS is not used in this example.
-
-## Relevant configs in `ExecutionPlatformInfo`
-
-`Buildbarn` takes in a Docker image and `OSFamily` in its RE properties to
-select a worker. This is configured in `root//platforms:platforms`.

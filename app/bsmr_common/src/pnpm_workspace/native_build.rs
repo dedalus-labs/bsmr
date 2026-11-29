@@ -286,7 +286,10 @@ fn render_install(
     writeln!(output, "    toolchain = \":{TOOLCHAIN_TARGET}\",")
         .map_err(NativeTypeScriptBuildError::Render)?;
     writeln!(output, "    srcs = {{").map_err(NativeTypeScriptBuildError::Render)?;
-    for file in files.into_iter().filter(|file| is_install_input(file)) {
+    for file in files
+        .into_iter()
+        .filter(|file| is_install_input(graph, file))
+    {
         writeln!(output, "        {file:?}: {file:?},")
             .map_err(NativeTypeScriptBuildError::Render)?;
     }
@@ -298,12 +301,17 @@ fn render_install(
 }
 
 /// Selects only files pnpm may read with lifecycle scripts disabled.
-fn is_install_input(path: &str) -> bool {
+fn is_install_input(graph: &WorkspaceGraph, path: &str) -> bool {
     path == "pnpm-workspace.yaml"
         || path == ".npmrc"
         || path == ".pnpmfile.cjs"
-        || path.ends_with("/package.json")
         || path.starts_with("patches/")
+        || path.strip_suffix("/package.json").is_some_and(|dir| {
+            graph
+                .packages
+                .values()
+                .any(|project| project.root.as_str() == dir)
+        })
 }
 
 #[cfg(test)]
@@ -450,7 +458,9 @@ mod tests {
             "pnpm-lock.yaml",
             "pnpm-workspace.yaml",
             "packages/api/package.json",
+            "packages/api/dist/package.json",
             "packages/api/src/index.ts",
+            "vendor/pkg/package.json",
         ]);
 
         let build = render_typescript_build_file(
@@ -461,12 +471,17 @@ mod tests {
         .unwrap()
         .unwrap();
 
-        assert!(build.contains("name = \"__bsmr_dependencies\""));
-        assert!(build.contains("name = \"__bsmr_pnpm_toolchain\""));
-        assert!(build.contains("node-v26.5.1-linux-arm64.tar.gz"));
-        assert!(build.contains("pnpm-11.20.0.tgz"));
-        assert!(build.contains("\"packages/api/package.json\""));
-        assert!(!build.contains("packages/api/src/index.ts"));
+        let (install, _) = build
+            .split_once("typescript_sources(")
+            .expect("root build renders pnpm_install before typescript_sources");
+        assert!(install.contains("name = \"__bsmr_dependencies\""));
+        assert!(install.contains("name = \"__bsmr_pnpm_toolchain\""));
+        assert!(install.contains("node-v26.5.1-linux-arm64.tar.gz"));
+        assert!(install.contains("pnpm-11.20.0.tgz"));
+        assert!(install.contains("\"packages/api/package.json\""));
+        assert!(!install.contains("packages/api/dist/package.json"));
+        assert!(!install.contains("packages/api/src/index.ts"));
+        assert!(!install.contains("vendor/pkg/package.json"));
     }
 
     /// Tooling scripts do not turn a workspace root into an emitted package.

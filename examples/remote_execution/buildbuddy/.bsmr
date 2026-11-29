@@ -10,14 +10,14 @@ root = .
 [cells]
 root = .
 
-[bsmr]
-digest_algorithms = SHA256
-
 [bsmr_re_client]
-engine_address = $BUILDBUDDY_ENDPOINT
-action_cache_address = $BUILDBUDDY_ENDPOINT
-cas_address = $BUILDBUDDY_ENDPOINT
-http_headers = x-buildbuddy-api-key:$BUILDBUDDY_API_KEY
+# Local self-hosted BuildBuddy endpoint.
+address = grpc://127.0.0.1:1985
+tls = false
+
+# For BuildBuddy Cloud, comment out the lines above and uncomment these:
+# address = $BUILDBUDDY_ENDPOINT
+# http_headers = x-buildbuddy-api-key:$BUILDBUDDY_API_KEY
 
 [build]
 execution_platforms = root//platforms:platforms

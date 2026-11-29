@@ -125,8 +125,8 @@ def qualify(binary: Path, base: Path) -> None:
         run("cargo", "generate-lockfile", "--offline")
         assert build("only") == ([], []), "disabled directory created an artifact"
         assert build("only", "-c", "rust.features=only/extra")[0] == ["13"]
-        skipped = run(str(binary), "test", "only", "--console", "simple")
-        assert "NO TESTS RAN" in skipped.stderr
+        skipped = subprocess.run([binary, "test", "only", "--console", "simple"], cwd=root, env=env, capture_output=True, text=True, timeout=180)
+        assert skipped.returncode != 0 and "NO TESTS RAN" in skipped.stderr, skipped.stderr
         enabled = run(str(binary), "test", "only", "-c", "rust.features=only/extra", "--console", "simple")
         assert "Pass 2" in enabled.stderr, enabled.stderr
         run(str(binary), "init")

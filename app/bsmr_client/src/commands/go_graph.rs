@@ -195,11 +195,7 @@ fn lower_package(
     let relative_dir = relative_package_directory(package, root.root)?;
     let sources = package_sources(package);
     validate_package_sources(package, &sources)?;
-    let modules = if package.name == "main" {
-        build_info::module_lines(package, listed)?
-    } else {
-        Vec::new()
-    };
+    let modules = build_info::module_lines(package);
     Ok(GoPackage {
         relative_dir,
         label: target_label(&package.dir, &package.name, root)?,
