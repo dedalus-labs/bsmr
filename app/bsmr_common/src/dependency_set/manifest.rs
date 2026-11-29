@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use super::ContractRange;
 use super::DEPENDENCY_SET_FORMAT;
+use super::DEPENDENCY_SET_SCHEMA_VERSION;
 use super::DependencySetDigest;
 use super::DependencySetError;
 use super::sha256_prefixed;
@@ -90,6 +91,25 @@ impl ProvenancePolicy {
 }
 
 impl ComponentManifest {
+    /// Constructs a manifest containing only a component's identity and contract declarations.
+    #[must_use]
+    pub fn from_contracts(
+        name: String,
+        provides: BTreeMap<String, u64>,
+        requires: BTreeMap<String, ContractRange>,
+    ) -> Self {
+        Self {
+            schema: DEPENDENCY_SET_SCHEMA_VERSION,
+            name,
+            provides,
+            requires,
+            targets: Vec::new(),
+            patches: PatchPolicy::default(),
+            provenance: ProvenancePolicy::default(),
+            catalog: None,
+        }
+    }
+
     /// Parses and validates a component manifest from TOML text.
     pub fn from_toml_str(text: &str) -> Result<Self, DependencySetError> {
         let mut manifest: Self = toml::from_str(text)
@@ -110,9 +130,9 @@ impl ComponentManifest {
 
     /// Validates all schema, naming, range, target, and policy invariants in place.
     pub fn validate_and_canonicalize(&mut self) -> Result<(), DependencySetError> {
-        if self.schema != 1 {
+        if self.schema != DEPENDENCY_SET_SCHEMA_VERSION {
             return Err(DependencySetError::InvalidManifest(format!(
-                "unsupported schema version {}; expected 1",
+                "unsupported schema version {}; expected {DEPENDENCY_SET_SCHEMA_VERSION}",
                 self.schema
             )));
         }

@@ -74,6 +74,23 @@ def manifest_text(*, alt_formatting: bool = False) -> str:
     )
 
 
+def component_manifest_digest(
+    name: str,
+    provides: dict[str, int] | None = None,
+    requires: dict[str, dict[str, int | list[int]]] | None = None,
+) -> str:
+    """Return the canonical manifest digest for an external component."""
+    payload = {
+        "schema": 1,
+        "name": name,
+        "provides": dict(sorted((provides or {}).items())),
+        "requires": dict(sorted((requires or {}).items())),
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+    return digest
+
+
 def lock_text(
     *,
     kernel_version: int = 7,
@@ -84,13 +101,17 @@ def lock_text(
 ) -> str:
     """Return a DependencyLock TOML fixture for the app, kernel, and web components."""
     overlay_line = f'overlay = "{overlay}"\n' if overlay is not None else ""
+    kernel_manifest = component_manifest_digest(
+        "kernel", provides={"example.kernel.uapi": kernel_version}
+    )
+    web_manifest = component_manifest_digest("web", provides={"example.web.ui": 1})
     kernel = (
         "[[components]]\n"
         'name = "kernel"\n'
         'repository = "https://example.com/kernel"\n'
         f'revision = "{kernel_rev}"\n'
         f'tree = "{kernel_tree}"\n'
-        f'manifest = "{DIGEST_2}"\n'
+        f'manifest = "{kernel_manifest}"\n'
         "patches = []\n"
         f"{overlay_line}"
         "[components.provides]\n"
@@ -105,7 +126,7 @@ def lock_text(
         'repository = "https://example.com/web"\n'
         f'revision = "{SHA_C}"\n'
         f'tree = "{DIGEST_2}"\n'
-        f'manifest = "{DIGEST_2}"\n'
+        f'manifest = "{web_manifest}"\n'
         "patches = []\n"
         "[components.provides]\n"
         '"example.web.ui" = 1\n'
@@ -116,6 +137,8 @@ def lock_text(
 
 def write_catalog(root: Path) -> tuple[Path, str]:
     """Write a deterministic candidate catalog and return its path and SHA-256 digest."""
+    manifest_v8 = component_manifest_digest("kernel", provides={"example.kernel.uapi": 8})
+    manifest_v7 = component_manifest_digest("kernel", provides={"example.kernel.uapi": 7})
     body = (
         "schema = 1\n\n"
         "[[candidates]]\n"
@@ -124,7 +147,7 @@ def write_catalog(root: Path) -> tuple[Path, str]:
         'repository = "https://example.com/kernel"\n'
         f'revision = "{SHA_C}"\n'
         f'tree = "{DIGEST_4}"\n'
-        f'manifest = "{DIGEST_2}"\n'
+        f'manifest = "{manifest_v8}"\n'
         "[candidates.provides]\n"
         '"example.kernel.uapi" = 8\n\n'
         "[[candidates]]\n"
@@ -133,7 +156,7 @@ def write_catalog(root: Path) -> tuple[Path, str]:
         'repository = "https://example.com/kernel"\n'
         f'revision = "{SHA_B}"\n'
         f'tree = "{DIGEST_3}"\n'
-        f'manifest = "{DIGEST_2}"\n'
+        f'manifest = "{manifest_v7}"\n'
         "[candidates.provides]\n"
         '"example.kernel.uapi" = 7\n'
     )
@@ -194,6 +217,8 @@ def verify_repository_allowlist(cli: CliRunner) -> None:
         '"example.kernel.uapi" = { min = 7, max = 7 }\n'
     )
 
+    kernel_manifest = component_manifest_digest("kernel", provides={"example.kernel.uapi": 7})
+
     def write_kernel_lock(repository: str) -> None:
         (cli.root / "bsmr.lock").write_text(
             "schema = 1\n\n"
@@ -202,7 +227,7 @@ def verify_repository_allowlist(cli: CliRunner) -> None:
             f'repository = "{repository}"\n'
             f'revision = "{SHA_A}"\n'
             f'tree = "{DIGEST_1}"\n'
-            f'manifest = "{DIGEST_2}"\n'
+            f'manifest = "{kernel_manifest}"\n'
             "patches = []\n"
             "[components.provides]\n"
             '"example.kernel.uapi" = 7\n'
@@ -232,6 +257,42 @@ def verify_repository_allowlist(cli: CliRunner) -> None:
         )
         invalid = cli.run("deps", "verify", expect_ok=False)
         assert "invalid repository url" in invalid.stderr.lower()
+
+
+def verify_external_manifest_binding(cli: CliRunner) -> None:
+    """Prove external lock entries bind provides/requires to their recorded manifest digest."""
+    (cli.root / "bsmr.component.toml").write_text(manifest_text())
+    runtime_manifest = component_manifest_digest(
+        "runtime",
+        provides={"example.runtime.api": 3},
+        requires={"example.kernel.uapi": {"min": 7, "max": 7}},
+    )
+    runtime_header = (
+        "\n[[components]]\n"
+        'name = "runtime"\n'
+        'repository = "https://example.com/runtime"\n'
+        f'revision = "{SHA_C}"\n'
+        f'tree = "{DIGEST_2}"\n'
+        f'manifest = "{runtime_manifest}"\n'
+        "patches = []\n"
+        "[components.provides]\n"
+        '"example.runtime.api" = 3\n'
+    )
+    (cli.root / "bsmr.lock").write_text(
+        lock_text()
+        + runtime_header
+        + '[components.requires]\n"example.kernel.uapi" = { min = 7, max = 7 }\n'
+    )
+    cli.run("deps", "verify")
+
+    # Loosening or dropping an external component's requires without matching manifest fails closed.
+    (cli.root / "bsmr.lock").write_text(
+        lock_text()
+        + runtime_header
+        + '[components.requires]\n"example.kernel.uapi" = { min = 7, max = 8 }\n'
+    )
+    tampered = cli.run("deps", "verify", expect_ok=False)
+    assert "stale lock entry" in tampered.stderr.lower()
 
 
 def verify_equivalent_identities(cli: CliRunner) -> dict[str, object]:
@@ -364,6 +425,7 @@ def verify_native_lockfile_binding(cli: CliRunner) -> None:
     cargo_sha = "sha256:" + hashlib.sha256(cargo_lock.read_bytes()).hexdigest()
     pnpm_sha = "sha256:" + hashlib.sha256(pnpm_lock.read_bytes()).hexdigest()
 
+    rust_manifest = component_manifest_digest("rust-svc")
     (cli.root / "bsmr.component.toml").write_text(manifest_text())
     (cli.root / "bsmr.lock").write_text(
         lock_text(kernel_rev=SHA_B, kernel_tree=DIGEST_3) + "\n[[components.lockfiles]]\n"
@@ -375,7 +437,7 @@ def verify_native_lockfile_binding(cli: CliRunner) -> None:
         'repository = "https://example.com/rust"\n'
         f'revision = "{SHA_A}"\n'
         f'tree = "{DIGEST_1}"\n'
-        f'manifest = "{DIGEST_2}"\n'
+        f'manifest = "{rust_manifest}"\n'
         "patches = []\n"
         "[[components.lockfiles]]\n"
         'ecosystem = "cargo"\n'
@@ -405,6 +467,7 @@ def main() -> None:
         try:
             verify_create_lock_from_catalog(cli)
             verify_repository_allowlist(cli)
+            verify_external_manifest_binding(cli)
             first = verify_equivalent_identities(cli)
             closures = first["component_closures"]
             assert isinstance(closures, dict)

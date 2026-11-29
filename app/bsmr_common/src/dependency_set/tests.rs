@@ -32,22 +32,31 @@ fn component(
     provides: &[(&str, u64)],
     requires: &[(&str, ContractRange)],
 ) -> LockedComponent {
+    let provides_map: BTreeMap<String, u64> = provides
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), *v))
+        .collect();
+    let requires_map: BTreeMap<String, ContractRange> = requires
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), v.clone()))
+        .collect();
+    let manifest_digest = ComponentManifest::from_contracts(
+        name.to_owned(),
+        provides_map.clone(),
+        requires_map.clone(),
+    )
+    .sha256_digest()
+    .unwrap();
     LockedComponent {
         name: name.to_owned(),
         repository: format!("https://example.com/{name}"),
         revision: revision.to_owned(),
         tree: DIGEST_1.to_owned(),
-        manifest: DIGEST_2.to_owned(),
+        manifest: manifest_digest,
         patches: Vec::new(),
         overlay: None,
-        provides: provides
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), *v))
-            .collect(),
-        requires: requires
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), v.clone()))
-            .collect(),
+        provides: provides_map,
+        requires: requires_map,
         artifacts: vec![LockedArtifact {
             name: format!("{name}-bin"),
             digest: DIGEST_3.to_owned(),
@@ -196,7 +205,12 @@ fn verify_covers_exact_match_compatible_range_and_every_conflict() {
     let root_digest = root_manifest.sha256_digest().unwrap();
     let set = DependencySet::from_manifest(root_manifest).unwrap();
 
-    let mut app = component("app", SHA_A, &[("example.app", 1)], &[]);
+    let mut app = component(
+        "app",
+        SHA_A,
+        &[("example.app", 1)],
+        &[("example.kernel.uapi", ContractRange::bounds(Some(7), Some(8)))],
+    );
     app.manifest = root_digest;
     let runtime = component(
         "runtime",
@@ -316,18 +330,25 @@ fn update_selects_newest_compatible_release_and_rejects_non_toml_catalogs() {
         Err(DependencySetError::InvalidCatalog(_))
     ));
 
-    let entry = |release, revision: &str, tree: &str, version| CandidateEntry {
-        component: "kernel".to_owned(),
-        release,
-        repository: "https://example.com/kernel".to_owned(),
-        revision: revision.to_owned(),
-        tree: tree.to_owned(),
-        manifest: DIGEST_2.to_owned(),
-        patches: vec![],
-        provides: BTreeMap::from([("example.kernel.uapi".to_owned(), version)]),
-        requires: BTreeMap::new(),
-        artifacts: vec![],
-        lockfiles: vec![],
+    let entry = |release, revision: &str, tree: &str, version| {
+        let provides = BTreeMap::from([("example.kernel.uapi".to_owned(), version)]);
+        let manifest =
+            ComponentManifest::from_contracts("kernel".to_owned(), provides.clone(), BTreeMap::new())
+                .sha256_digest()
+                .unwrap();
+        CandidateEntry {
+            component: "kernel".to_owned(),
+            release,
+            repository: "https://example.com/kernel".to_owned(),
+            revision: revision.to_owned(),
+            tree: tree.to_owned(),
+            manifest,
+            patches: vec![],
+            provides,
+            requires: BTreeMap::new(),
+            artifacts: vec![],
+            lockfiles: vec![],
+        }
     };
     let catalog = CandidateCatalog {
         schema: 1,

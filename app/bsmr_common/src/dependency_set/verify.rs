@@ -399,6 +399,12 @@ fn check_manifest_and_policy_consistency(
                     reason: "locked `provides` differs from component manifest".to_owned(),
                 });
             }
+            if locked.requires != manifest.requires {
+                return Err(DependencySetError::StaleManifest {
+                    component: manifest.name.clone(),
+                    reason: "locked `requires` differs from component manifest".to_owned(),
+                });
+            }
         }
 
         if !manifest.provenance.allowed_repositories.is_empty() {
@@ -436,6 +442,27 @@ fn check_manifest_and_policy_consistency(
             }
         }
     }
+    for locked in &lock.components {
+        if dependency_set.manifests().contains_key(&locked.name) {
+            continue;
+        }
+        let expected_digest = ComponentManifest::from_contracts(
+            locked.name.clone(),
+            locked.provides.clone(),
+            locked.requires.clone(),
+        )
+        .sha256_digest()?;
+        if locked.manifest != expected_digest {
+            return Err(DependencySetError::StaleManifest {
+                component: locked.name.clone(),
+                reason: format!(
+                    "locked manifest digest `{}` does not match external component provides/requires `{expected_digest}`",
+                    locked.manifest
+                ),
+            });
+        }
+    }
+
     Ok(())
 }
 
