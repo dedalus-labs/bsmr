@@ -24,6 +24,7 @@ use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
+use bsmr_fs::paths::abs_norm_path::AbsNormPath;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use bsmr_fs::paths::file_name::FileName;
 use bsmr_fs::paths::file_name::FileNameBuf;
@@ -60,31 +61,31 @@ pub struct InvocationPaths {
     pub isolation: FileNameBuf,
 }
 
+/// Returns `<bsmrd_dir>/<project root>`, the parent of every isolation's daemon directory.
+pub fn daemon_root_dir(
+    bsmrd_dir: &AbsNormPath,
+    project_root: &AbsNormPath,
+) -> bsmr_error::Result<AbsNormPathBuf> {
+    #[cfg(windows)]
+    let root_relative: Cow<ForwardRelativePath> = {
+        use bsmr_fs::paths::forward_rel_path::ForwardRelativePathNormalizer;
+
+        // Get drive letter, network share name, etc.
+        // Network share contains '\' therefore it needs to be normalized.
+        let prefix = project_root.windows_prefix()?;
+        let stripped_path =
+            ForwardRelativePathNormalizer::normalize_path(project_root.strip_windows_prefix()?)?;
+        Cow::Owned(ForwardRelativePathNormalizer::normalize_path(&prefix)?.join(stripped_path))
+    };
+    #[cfg(not(windows))]
+    let root_relative: Cow<ForwardRelativePath> = project_root.strip_prefix(AbsNormPath::new("/")?)?;
+
+    Ok(bsmrd_dir.join(root_relative.as_ref()))
+}
+
 impl InvocationPaths {
     pub fn daemon_dir(&self) -> bsmr_error::Result<DaemonDir> {
-        #[cfg(windows)]
-        let root_relative: Cow<ForwardRelativePath> = {
-            use bsmr_fs::paths::forward_rel_path::ForwardRelativePathNormalizer;
-
-            // Get drive letter, network share name, etc.
-            // Network share contains '\' therefore it needs to be normalized.
-            let prefix = self.roots.project_root.root().windows_prefix()?;
-            let stripped_path = ForwardRelativePathNormalizer::normalize_path(
-                self.roots.project_root.root().strip_windows_prefix()?,
-            )?;
-            Cow::Owned(ForwardRelativePathNormalizer::normalize_path(&prefix)?.join(stripped_path))
-        };
-        #[cfg(not(windows))]
-        let root_relative: Cow<ForwardRelativePath> = self
-            .roots
-            .project_root
-            .root()
-            .strip_prefix(bsmr_fs::paths::abs_norm_path::AbsNormPath::new("/")?)?;
-
-        let path = self
-            .roots
-            .common_bsmrd_dir()?
-            .join(root_relative.as_ref())
+        let path = daemon_root_dir(&self.roots.common_bsmrd_dir()?, self.roots.project_root.root())?
             .join(&self.isolation);
 
         Ok(DaemonDir { path })

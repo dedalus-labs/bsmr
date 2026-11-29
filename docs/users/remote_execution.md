@@ -1,6 +1,6 @@
 ---
 id: remote_execution
-title: Remote Execution
+title: Remote execution
 ---
 <!-- ===----------------------------------------------------------------------=== -->
 <!-- Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc -->
@@ -8,71 +8,166 @@ title: Remote Execution
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
+# Remote execution
 
-Bessemer can use services that expose
-[Bazel's remote execution API](https://github.com/bazelbuild/remote-apis) in
-order to run actions remotely.
+Bessemer executes build actions and shares action cache entries over [Bazel's Remote Execution API (REAPI) v2](https://github.com/bazelbuild/remote-apis).
 
-Bessemer projects have been successfully tested for remote execution against
-[EngFlow](https://www.engflow.com/),
-[BuildBarn](https://github.com/buildbarn/bb-remote-execution) and
-[BuildBuddy](https://www.buildbuddy.io). Sample project configurations for those
-providers are available under
-[examples/remote_execution](https://github.com/facebook/buck2/tree/main/examples/remote_execution).
+Bessemer supports four REAPI backends:
 
-## RE configuration in `.bsmr`
+- **[NativeLink](https://github.com/TraceMachina/nativelink)** (recommended default): single Rust binary for CAS, ActionCache, scheduler, and worker.
+- **[Buildbarn](https://github.com/buildbarn/bb-remote-execution)**: modular Go services for container-based worker fleets.
+- **[BuildBuddy](https://www.buildbuddy.io/)**: self-hosted or managed REAPI server and executor with a web UI.
+- **[EngFlow](https://www.engflow.com/)**: managed REAPI service with mTLS client authentication (end-to-end runs require an EngFlow account).
 
-Configuration for remote execution can be found under `[bsmr_re_client]` in
-`.bsmr`.
+Runnable project configurations live under [examples/remote_execution](https://github.com/dedalus-labs/bsmr/tree/main/examples/remote_execution).
 
-Keys supported include:
+## Quick start with NativeLink
 
-- `engine_address` - address to your RE's engine.
-- `action_cache_address` - address to your action cache endpoint.
-- `cas_address` - address to your content-addressable storage (CAS) endpoint.
-- `tls_ca_certs` - path to a CA certificates bundle. This must be PEM-encoded.
-  If none is set, a default bundle will be used. This path contains environment
-  variables using shell interpolation syntax (i.e. $VAR). They will be
-  substituted before reading the file.
-- `tls_client_cert` - path to a client certificate (and intermediate chain), as
-  well as its associated private key. This must be PEM-encoded. This path can
-  contain environment variables using shell interpolation syntax (i.e. $VAR).
-  They will be substituted before reading the file.
-- `http_headers` - HTTP headers to inject in all requests to RE. This is a
-  comma-separated list of `Header: Value` pairs. Minimal validation of those
-  headers is done here. This can contain environment variables using shell
-  interpolation syntax ($VAR). They will be substituted before reading the file.
-- `instance_name` - an instance name to pass on execution, action cache, and CAS
-  requests.
+This procedure starts a local NativeLink server and runs a remote build with remote caching.
 
-Bessemer uses `SHA256` for all its hashing by default. If your RE engine requires
-something else, this can be configured in `.bsmr` as follows:
+### Prerequisites
+
+- Install `bsmr` on your `PATH`.
+- Download a `nativelink` release binary (tested with `v1.9.0`) from the [NativeLink releases page](https://github.com/TraceMachina/nativelink/releases).
+
+### Run a remote build
+
+1. Start NativeLink with the example configuration in [examples/remote_execution/nativelink/nativelink.json](https://github.com/dedalus-labs/bsmr/blob/main/examples/remote_execution/nativelink/nativelink.json):
+
+   ```console
+   cd examples/remote_execution/nativelink
+   nativelink nativelink.json
+   ```
+
+   This configuration binds the CAS, ActionCache, Execution, Capabilities, and ByteStream services to `127.0.0.1:50051` for `instance_name = main`, and registers a local worker advertising `OSFamily = linux`.
+
+2. Confirm the `.bsmr` configuration in the project root:
+
+   ```ini
+   [project]
+   root = .
+
+   [cells]
+   root = .
+
+   [bsmr_re_client]
+   address = grpc://127.0.0.1:50051
+   tls = false
+   instance_name = main
+
+   [build]
+   execution_platforms = root//platforms:platforms
+   ```
+
+3. Run the first remote build:
+
+   ```console
+   bsmr build //tests:tests
+   ```
+
+   The summary reports remote executions (`remote: 3, local: 1`). Run `bsmr clean` and `bsmr build //tests:tests` again to observe remote action cache hits (`cached: 3, remote: 0, local: 1`). Run `bsmr log what-ran --format json` to inspect per-action executors (`"Re"`, `"Cache"`, and `"Local"`).
+
+## Client configuration in `.bsmr`
+
+Configure the REAPI client under `[bsmr_re_client]` in the project root `.bsmr`. Bessemer reads `[bsmr_re_client]` when the daemon starts. After changing these keys, run `bsmr kill` so the next build reconnects with the updated settings.
+
+### Connection and authentication keys
+
+- `address`: default gRPC endpoint used for execution, action cache, and CAS when per-service addresses are unset. Omit the scheme or use `grpc://`, `dns://`, `ipv4:`, or `ipv6:`. Do not pass `http://` or `https://`; control encryption with `tls`. Supports `$VAR` environment variable substitution.
+- `engine_address`: overrides `address` for the REAPI Execution and Capabilities services.
+- `action_cache_address`: overrides `address` for the REAPI ActionCache service.
+- `cas_address`: overrides `address` for the REAPI ContentAddressableStorage and ByteStream services.
+- `tls`: enables TLS (`true` by default). Set `false` for plaintext local servers.
+- `tls_ca_certs`: path to a PEM-encoded CA certificate bundle. Uses system root certificates when unset. Supports `$VAR` substitution.
+- `tls_client_cert`: path to a PEM file containing the client certificate chain and private key for mTLS. Supports `$VAR` substitution.
+- `http_headers`: comma-separated `Header: Value` pairs attached as gRPC metadata on every request. Supports `$VAR` substitution.
+- `instance_name`: REAPI `instance_name` sent on execution, action cache, CAS, and capabilities requests.
+- `capabilities`: queries `Capabilities.GetCapabilities` on startup (`true` by default).
+- `override_use_case`: overrides the `remote_execution_use_case` set by execution platforms.
+
+### Tuning and connection pool keys
+
+- `max_decoding_message_size`: maximum decoded gRPC message size in bytes (defaults to `2 * max_total_batch_size`). Must be at least `max_total_batch_size`.
+- `max_total_batch_size`: maximum cumulative byte size for batch CAS reads and writes (default `4000000`, capped by server capabilities).
+- `max_concurrent_uploads_per_action`: maximum concurrent CAS upload requests per action.
+- `find_missing_blobs_batch_size`: maximum digests per `FindMissingBlobs` RPC (default `100`).
+- `cas_ttl_secs`: assumed CAS blob lifetime in seconds after touch (default `10800`).
+- `execution_concurrency_limit`: maximum concurrent remote executions (default `400`).
+- `grpc_keepalive_time_secs`: HTTP/2 keepalive ping interval in seconds (default `30`).
+- `grpc_keepalive_timeout_secs`: HTTP/2 keepalive acknowledgement timeout in seconds (default `10`).
+- `grpc_keepalive_while_idle`: sends HTTP/2 keepalive pings on idle connections (`true` by default).
+- `min_connections`: minimum HTTP/2 connections per host in the pool (default `1`).
+- `max_connections`: maximum HTTP/2 connections per host in the pool (default `100`).
+- `max_concurrency_per_connection`: maximum concurrent streams per HTTP/2 connection (default `100`).
+
+### Digest algorithms
+
+Bessemer hashes artifacts with `SHA256` by default. To select another algorithm supported by your server, set `digest_algorithms` under `[bsmr]`:
 
 ```ini
 [bsmr]
-# Accepts BLAKE3, SHA1, or SHA256
-digest_algorithms = BLAKE3
+# Comma-separated list from SHA256, SHA1, BLAKE3, or BLAKE3-KEYED.
+digest_algorithms = SHA256
 ```
 
-## RE platform configuration
+## Execution platform configuration
 
-Next, your build will need an
-[execution platform](https://oss.dedaluslabs.ai/bsmr/concepts/glossary/#execution-platform)
-that specifies how and where actions should be executed. For a sample platform
-definition that sets up an execution platform to utilize RE, take a look at the
-[EngFlow example](https://github.com/facebook/buck2/blob/main/examples/remote_execution/engflow/platforms/defs.bzl),
-[BuildBarn example](https://github.com/facebook/buck2/blob/main/examples/remote_execution/buildbarn/platforms/defs.bzl),
-or the
-[BuildBuddy example](https://github.com/facebook/buck2/blob/main/examples/remote_execution/buildbuddy/platforms/defs.bzl).
+Set `[build] execution_platforms` in `.bsmr` to a target that returns `ExecutionPlatformRegistrationInfo`. Inside `CommandExecutorConfig`, configure these fields:
 
-To enable remote execution, configure the following fields in
-[CommandExecutorConfig](https://oss.dedaluslabs.ai/bsmr/api/build/globals/#commandexecutorconfig)
-as follows:
+- `remote_enabled`: set `True` to allow remote execution.
+- `local_enabled`: set `True` to allow `local_only` actions or hybrid execution.
+- `remote_cache_enabled`: enables remote action cache lookups (defaults to `remote_enabled`).
+- `use_limited_hybrid`: set `True` to route eligible actions remotely without racing local execution.
+- `remote_execution_properties`: dictionary of REAPI platform property pairs, such as `{"OSFamily": "linux"}`. Bessemer sends these properties on both `Action.platform` (REAPI v2.2) and `Command.platform`.
+- `remote_execution_use_case`: string identifier attached to execution requests (required when `remote_enabled = True`).
+- `remote_output_paths`: output path mode (`"output_paths"`, `"strict"`, or `"compatibility"`). Use `"output_paths"` for REAPI v2.1+ servers.
+- `allow_cache_uploads`: set `True` to upload locally executed action results to the remote action cache (default `False`).
 
-- `remote_enabled` - set to `True`.
-- `local_enabled` - set to `True` if you also want to run actions locally.
-- `use_limited_hybrid` - set to `False` unless you want to exclusively run
-  remotely when possible.
-- `remote_execution_properties` - other additional properties.
-  - If the RE engine requires a container image, this can be done by setting
-    `container-image` to an image URL, as is done in the example above.
+See [examples/remote_execution/nativelink/platforms/defs.bzl](https://github.com/dedalus-labs/bsmr/blob/main/examples/remote_execution/nativelink/platforms/defs.bzl) for a complete rule definition.
+
+## Other supported servers
+
+### Buildbarn
+
+Use [examples/remote_execution/buildbarn](https://github.com/dedalus-labs/bsmr/tree/main/examples/remote_execution/buildbarn) with a [Buildbarn](https://github.com/buildbarn/bb-deployments) cluster exposing `bb-storage` on port `8980`:
+
+```ini
+[bsmr_re_client]
+address = grpc://127.0.0.1:8980
+tls = false
+instance_name = hardlinking
+```
+
+Set `instance_name` to match the worker's `instanceNamePrefix` (`hardlinking` or `fuse`), and match `remote_execution_properties` to the worker's `platform.properties`. Buildbarn runs actions in an empty environment unless `PATH` is provided, so configure `environmentVariables: { PATH: '/bin:/usr/bin:/usr/local/bin' }` on the Buildbarn runner entry.
+
+### BuildBuddy
+
+Use [examples/remote_execution/buildbuddy](https://github.com/dedalus-labs/bsmr/tree/main/examples/remote_execution/buildbuddy) for either self-hosted BuildBuddy or BuildBuddy Cloud.
+
+For a local self-hosted `buildbuddy-enterprise` and `buildbuddy-executor` instance (tested with `v2.327.0`) backed by Redis on `127.0.0.1:1985`:
+
+```ini
+[bsmr_re_client]
+address = grpc://127.0.0.1:1985
+tls = false
+```
+
+For BuildBuddy Cloud, keep `tls = true` (the default), set `address` and `http_headers` using environment variables, and add `container-image` to `remote_execution_properties` in `platforms/defs.bzl`:
+
+```ini
+[bsmr_re_client]
+address = $BUILDBUDDY_ENDPOINT
+http_headers = x-buildbuddy-api-key:$BUILDBUDDY_API_KEY
+```
+
+### EngFlow
+
+Use [examples/remote_execution/engflow](https://github.com/dedalus-labs/bsmr/tree/main/examples/remote_execution/engflow) with an EngFlow cluster endpoint and mTLS client certificate:
+
+```ini
+[bsmr_re_client]
+address = $ENGFLOW_ENDPOINT
+tls_client_cert = $ENGFLOW_CERTIFICATE
+```
+
+EngFlow does not provide a free self-hosted server, so an end-to-end EngFlow build requires an EngFlow account and client certificate. Bessemer CI validates that the EngFlow example parses and resolves its execution platform (`bsmr ctargets //tests:tests`).

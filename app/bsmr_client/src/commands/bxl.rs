@@ -59,7 +59,7 @@ pub struct BxlCommandOptions {
     #[clap(
         long = "materializations",
         short = 'M',
-        help = "Materialize (or skip) the final artifacts, bypassing bsmrconfig.",
+        help = "Materialize (or skip) the final artifacts, overriding config.",
         ignore_case = true,
         value_enum
     )]

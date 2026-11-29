@@ -79,11 +79,10 @@ To correct an open release candidate:
 5. Verify those files, the changelog, the pull-request title, and all required
    checks before merging.
 
-Release pull requests open as drafts. After synchronization finishes, mark the
-pull request ready to start its required checks. Merging advances the version
-files but does not create a tag or GitHub Release. The `Publish release`
-workflow builds every cargo-dist target first; cargo-dist creates the tag and
-immutable release only after every artifact succeeds.
+Release pull requests open ready for review rather than as drafts. Merging
+advances the version files but does not create a tag or GitHub Release. The
+`Publish release` workflow builds every cargo-dist target first; cargo-dist
+creates the tag and immutable release only after every artifact succeeds.
 
 Artifact builders use target-specific Blacksmith caches only for a real
 `workflow_dispatch` release from `main`. Pull requests and `dry-run` builds

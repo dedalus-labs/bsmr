@@ -11,7 +11,7 @@ import test from "node:test";
 
 import { command, runAction, type ScriptExec } from "@dedalus-labs/hollywood";
 
-import { pullRequestFiles, rustAffected, rustAffectedForEvent } from "./affected.ts";
+import { affectedForEvent, pullRequestFiles, rustAffected } from "./affected.ts";
 import { ci } from "./ci.ts";
 import { docs } from "./docs.ts";
 import { typescriptCache } from "./typescript/cache.ts";
@@ -119,13 +119,14 @@ test("Rust aggregates completed runs without surviving workflow cancellation", (
 	assert.equal(jobs.rust?.name, "Rust");
 	assert.equal(jobs.rust?.["runs-on"], "ubuntu-24.04");
 	assert.equal(jobs.rust?.if, `\${{ !cancelled() && ${trustedCiRun} }}`);
-	assert.deepEqual(jobs.rust?.needs, ["affected", ...rustLanes]);
+	assert.deepEqual(jobs.rust?.needs, ["affected", ...rustLanes, "rust_self_build"]);
 	const steps = jobs.rust?.steps ?? [];
 	assert.deepEqual(steps.map((step) => ("run" in step ? step.run : null)), [
 		command({ file: "true", args: [] }),
 		command({ file: "false", args: [] }),
 	]);
 	assert.match(steps[1]?.if ?? "", /!\(needs\.affected\.result == 'success'/);
+	assert.match(steps[0]?.if ?? "", /\(needs\.rust_self_build\.result == 'success' \|\| needs\.rust_self_build\.result == 'skipped'\)/);
 });
 
 test("Rust lanes run only for trusted affected changes", () => {
@@ -213,15 +214,15 @@ test("Merge-group paths classify the exact candidate against its base", async ()
 		calls.push([file, ...args]);
 		return { exitCode: 0, stderr: "", stdout: "docs/users/getting_started.md\0" };
 	};
-	assert.equal(
-		await rustAffectedForEvent(exec, {
+	assert.deepEqual(
+		await affectedForEvent(exec, {
 			eventName: "merge_group",
 			baseSha: "",
 			mergeGroupBaseSha: base,
 			beforeSha: "",
 			headSha: head,
 		}),
-		false,
+		{ rust: false, selfBuild: false },
 	);
 	assert.deepEqual(calls, [["git", "diff", "--name-only", "--no-renames", "-z", base, head]]);
 });
@@ -235,23 +236,23 @@ test("Push paths classify the pushed head against its previous commit", async ()
 		return { exitCode: 0, stderr: "", stdout: "docs/users/getting_started.md\0mkdocs.yml\0" };
 	};
 	const push = { eventName: "push", baseSha: "", mergeGroupBaseSha: "", beforeSha: before, headSha: head } as const;
-	assert.equal(await rustAffectedForEvent(exec, push), false);
+	assert.deepEqual(await affectedForEvent(exec, push), { rust: false, selfBuild: true });
 	assert.deepEqual(calls, [["git", "diff", "--name-only", "--no-renames", "-z", before, head]]);
 	const fail: ScriptExec = async () => assert.fail("exec must not run");
-	await assert.rejects(rustAffectedForEvent(fail, { ...push, beforeSha: "" }), /push base SHA/);
+	await assert.rejects(affectedForEvent(fail, { ...push, beforeSha: "" }), /push base SHA/);
 });
 
 test("A push that creates a ref runs Rust CI without a comparison", async () => {
 	const fail: ScriptExec = async () => assert.fail("exec must not run");
-	assert.equal(
-		await rustAffectedForEvent(fail, {
+	assert.deepEqual(
+		await affectedForEvent(fail, {
 			eventName: "push",
 			baseSha: "",
 			mergeGroupBaseSha: "",
 			beforeSha: "0".repeat(40),
 			headSha: "b".repeat(40),
 		}),
-		true,
+		{ rust: true, selfBuild: true },
 	);
 });
 

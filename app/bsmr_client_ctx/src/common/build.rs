@@ -94,7 +94,7 @@ pub struct CommonBuildOptions {
     /// The following options are supported:
     ///
     /// `fill-out-failures`:
-    /// fill out failures the same way Legacy would.
+    /// include per-target failure entries in the build report.
     ///
     /// `package-project-relative-paths`:
     /// emit the project-relative path of packages for the targets that were built.
@@ -131,20 +131,19 @@ pub struct CommonBuildOptions {
     )]
     sandbox: bool,
 
-    /// Enable only local execution. Will reject actions that cannot execute locally.
-    #[clap(long, group = "build_strategy", env = bsmr_env_name!("BSMR_OFFLINE_BUILD"), value_parser = FalseyValueParser::new())]
+    /// Run actions locally only and reject actions that require remote execution.
+    #[clap(long, group = "build_strategy", env = bsmr_env_name!("BSMR_LOCAL_ONLY"), value_parser = FalseyValueParser::new())]
     local_only: bool,
 
-    /// Enable only remote execution. Will reject actions that cannot execute remotely.
+    /// Run actions remotely only and reject actions that require local execution.
     #[clap(long, group = "build_strategy")]
     remote_only: bool,
 
-    /// Enable hybrid execution. Will prefer executing actions that can execute locally on the
-    /// local host.
+    /// Prefer local execution when an action can run either locally or remotely.
     #[clap(long, group = "build_strategy")]
     prefer_local: bool,
 
-    /// Enable hybrid execution. Will prefer executing actions that can execute remotely on RE and will avoid racing local and remote execution.
+    /// Prefer remote execution when an action can run either locally or remotely, without racing local and remote execution.
     #[clap(long, group = "build_strategy", env = bsmr_env_name!("BSMR_PREFER_REMOTE"), value_parser = FalseyValueParser::new())]
     prefer_remote: bool,
 
@@ -152,13 +151,11 @@ pub struct CommonBuildOptions {
     #[clap(long, group = "build_strategy")]
     unstable_no_execution: bool,
 
-    /// Do not perform remote cache queries or cache writes. If remote execution is enabled, the RE
-    /// service might still deduplicate actions, so for e.g. benchmarking, using a random isolation
-    /// dir is preferred.
-    #[clap(long, env = bsmr_env_name!("BSMR_OFFLINE_BUILD"), value_parser = FalseyValueParser::new())]
+    /// Skip remote action cache reads and writes while keeping local execution and local cache enabled.
+    #[clap(long, env = bsmr_env_name!("BSMR_NO_REMOTE_CACHE"), value_parser = FalseyValueParser::new())]
     no_remote_cache: bool,
 
-    /// Could be used to enable the action cache writes on the RE worker when no_remote_cache is specified
+    /// Allow remote cache writes even when `--no-remote-cache` disables cache reads.
     #[clap(long, requires = "no_remote_cache")]
     write_to_cache_anyway: bool,
 
@@ -170,12 +167,7 @@ pub struct CommonBuildOptions {
     #[clap(long)]
     eager_dep_files: bool,
 
-    /// Uploads every action to the RE service, regardless of whether the action needs to execute on RE.
-    ///
-    /// This is useful when debugging builds and trying to inspect actions which executed remotely.
-    /// It's possible that the action result is cached but the action itself has expired. In this case,
-    /// downloading the action itself would fail. Enabling this option would unconditionally upload
-    /// all actions, thus you will not hit any expiration issues.
+    /// Upload every action to the remote execution service even when it runs locally or hits cache.
     #[clap(long)]
     upload_all_actions: bool,
 
@@ -212,11 +204,11 @@ pub struct CommonBuildOptions {
     #[clap(long)]
     skip_incompatible_targets: bool,
 
-    /// Materializes inputs for failed actions which ran on RE
+    /// Materialize inputs for failed actions that ran remotely.
     #[clap(long)]
     materialize_failed_inputs: bool,
 
-    /// Materializes outputs (if present) for failed actions which ran on RE
+    /// Materialize outputs (if present) for failed actions that ran remotely.
     #[clap(long)]
     materialize_failed_outputs: bool,
 }

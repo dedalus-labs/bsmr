@@ -69,7 +69,7 @@ try {
 	assert.match(empty.output, /No test files found/, empty.output);
 
 	const plain = await test("plain");
-	assert.equal(plain.code, 0, plain.output);
+	assert.notEqual(plain.code, 0, "a package without a test runner must fail when no tests run:\n" + plain.output);
 	assert.match(plain.output, /NO TESTS RAN/, "a package without a test runner has no tests:\n" + plain.output);
 
 	const root = await test("//:");

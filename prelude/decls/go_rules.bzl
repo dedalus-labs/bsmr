@@ -276,7 +276,16 @@ go_library = prelude_rule(
         | go_common.link_style_arg()
         | go_common.coverage_enabled_arg()
         | go_common.generate_exported_header()
-        | {}
+        | {
+            "modules": attrs.list(
+                attrs.string(),
+                default = [],
+                doc = """
+                The `dep` and `=>` lines this library contributes to a linking binary's
+                 `debug.BuildInfo`, in the tab-separated form of `debug.BuildInfo.String`.
+            """,
+            ),
+        }
         | bsmr.licenses_arg()
         | bsmr.labels_arg()
         | bsmr.contacts_arg()
