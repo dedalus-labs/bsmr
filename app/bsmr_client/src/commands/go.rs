@@ -29,6 +29,7 @@ use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::go_manifests::go_manifests_directory;
 use bsmr_common::go_manifests::module_index_path;
 use bsmr_common::go_manifests::resolve_pattern_dir;
+use bsmr_common::go_modules::inputs_fingerprint;
 use bsmr_common::native_toolchains::go_sdk_metadata_directory;
 use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
@@ -38,6 +39,7 @@ use crate::commands::go_graph::ExternalModuleContext;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_manifest::SyncMode;
 use crate::commands::go_manifest::SyncReport;
+use crate::commands::go_manifest::index_matches_inputs;
 use crate::commands::go_manifest::refuse_in_tree_manifests;
 use crate::commands::go_manifest::sync_manifests;
 use crate::commands::go_mod_cache;
@@ -310,6 +312,7 @@ async fn sync_module(
     let graph = GoGraph::from_go_list_with_modules(&output, &cell_root, "", ext_ctx.as_ref())?;
     refuse_in_tree_manifests(&cell_root, &buildfile, &graph)?;
     let state_dir = go_manifests_directory(project_root.root())?;
+    let fingerprint = inputs_fingerprint(&root)?;
     let report = sync_manifests(
         state_dir.as_path(),
         &cell_name,
@@ -318,6 +321,7 @@ async fn sync_module(
         tags,
         cgo,
         target,
+        Some(&fingerprint),
         mode,
     )?;
     Ok((graph.total_packages(), report))
@@ -419,7 +423,9 @@ pub(crate) async fn ensure_synced_for_patterns(
         let module_rel = rel
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
-        if module_index_path(state_dir.as_path(), &module_rel).is_file() {
+        let index_path = module_index_path(state_dir.as_path(), &module_rel);
+        let fingerprint = inputs_fingerprint(&module_root)?;
+        if index_matches_inputs(&index_path, &fingerprint)? {
             continue;
         }
         let pinned = match go_toolchain::module_pin(&module_root) {
