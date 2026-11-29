@@ -1,0 +1,373 @@
+//===----------------------------------------------------------------------===//
+// Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
+// Parses go.sum files, encodes Go module proxy URLs, and verifies h1 module hashes.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::path::PathBuf;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use sha2::Digest;
+use sha2::Sha256;
+/// Default Go module proxy used when `GOPROXY` is unset.
+pub const DEFAULT_GOPROXY: &str = "https://proxy.golang.org";
+
+/// Fail-closed errors raised while parsing `go.sum`, computing `h1:` digests, or unpacking module zips.
+#[derive(Debug, bsmr_error::Error)]
+#[bsmr(tag = Input)]
+pub enum GoModuleError {
+    #[error("invalid go.sum entry at {}:{line}: `{content}`", path.display())]
+    InvalidGoSumLine {
+        path: PathBuf,
+        line: usize,
+        content: String,
+    },
+    #[error(
+        "unsupported go.sum hash `{hash}` for {module}@{version} at {}:{line}; expected `h1:<base64>`",
+        path.display()
+    )]
+    UnsupportedHash {
+        path: PathBuf,
+        line: usize,
+        module: String,
+        version: String,
+        hash: String,
+    },
+    #[error(
+        "conflicting go.sum hashes for {module}@{version} in {}; run `go mod tidy` to reconcile",
+        path.display()
+    )]
+    ConflictingHash {
+        path: PathBuf,
+        module: String,
+        version: String,
+    },
+    #[error("invalid Go module h1 checksum `{0}`; expected `h1:` followed by base64 SHA-256")]
+    InvalidH1Hash(String),
+    #[error(
+        "GOPROXY `{0}` provides no HTTP(S) or file module proxy URL; set GOPROXY (default `{DEFAULT_GOPROXY}`)"
+    )]
+    InvalidProxy(String),
+    #[error("invalid Go module zip archive: {0}")]
+    InvalidZip(String),
+    #[error("unsafe Go module zip entry `{entry}`: {reason}")]
+    UnsafeZipEntry { entry: String, reason: &'static str },
+    #[error("failed to {operation} at `{}`: {message}", path.display())]
+    Io {
+        operation: &'static str,
+        path: PathBuf,
+        message: String,
+    },
+}
+
+/// Verified checksum table parsed from one or more `go.sum` files.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GoSum {
+    zip_hashes: BTreeMap<(String, String), String>,
+    mod_hashes: BTreeMap<(String, String), String>,
+}
+
+impl GoSum {
+    /// Parses a single `go.sum` file text, rejecting malformed or conflicting entries.
+    pub fn parse(path: &Path, content: &str) -> Result<Self, GoModuleError> {
+        let mut sum = Self::default();
+        sum.merge(path, content)?;
+        Ok(sum)
+    }
+
+    /// Merges entries from one `go.sum` file into this table, failing on hash conflicts.
+    pub fn merge(&mut self, path: &Path, content: &str) -> Result<(), GoModuleError> {
+        for (index, raw_line) in content.lines().enumerate() {
+            let line = raw_line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            let [module, version, hash] = parts.as_slice() else {
+                return Err(GoModuleError::InvalidGoSumLine {
+                    path: path.to_owned(),
+                    line: index + 1,
+                    content: line.to_owned(),
+                });
+            };
+            if validate_h1_hash(hash).is_err() {
+                return Err(GoModuleError::UnsupportedHash {
+                    path: path.to_owned(),
+                    line: index + 1,
+                    module: (*module).to_owned(),
+                    version: (*version).to_owned(),
+                    hash: (*hash).to_owned(),
+                });
+            }
+            let (table, normalized) = match version.strip_suffix("/go.mod") {
+                Some(ver) if !ver.is_empty() => (&mut self.mod_hashes, ver),
+                Some(_) => {
+                    return Err(GoModuleError::InvalidGoSumLine {
+                        path: path.to_owned(),
+                        line: index + 1,
+                        content: line.to_owned(),
+                    });
+                }
+                None => (&mut self.zip_hashes, *version),
+            };
+            let key = ((*module).to_owned(), normalized.to_owned());
+            if let Some(existing) = table.get(&key) {
+                if existing != hash {
+                    return Err(GoModuleError::ConflictingHash {
+                        path: path.to_owned(),
+                        module: (*module).to_owned(),
+                        version: (*version).to_owned(),
+                    });
+                }
+            } else {
+                table.insert(key, (*hash).to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads `go.sum` (and workspace member `go.sum` plus `go.work.sum` when `go.work` exists).
+    pub fn load_from_root(root: &Path) -> Result<Self, GoModuleError> {
+        let mut sum = Self::default();
+        for name in ["go.sum", "go.work.sum"] {
+            sum.load_optional_file(&root.join(name))?;
+        }
+        let go_work = root.join("go.work");
+        if go_work.is_file() {
+            let content =
+                fs::read_to_string(&go_work).map_err(|e| io_err("read go.work", &go_work, e))?;
+            for member in parse_go_work_uses(&content) {
+                sum.load_optional_file(&root.join(member).join("go.sum"))?;
+            }
+        }
+        Ok(sum)
+    }
+
+    /// Loads one `go.sum` file if present on disk.
+    fn load_optional_file(&mut self, path: &Path) -> Result<(), GoModuleError> {
+        match fs::read_to_string(path) {
+            Ok(content) => self.merge(path, &content),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(io_err("read go.sum", path, error)),
+        }
+    }
+
+    /// Returns all module zip checksum entries keyed by `(module_path, version)`.
+    pub fn zip_hashes(&self) -> &BTreeMap<(String, String), String> {
+        &self.zip_hashes
+    }
+
+    /// Returns all `go.mod` checksum entries keyed by `(module_path, version)`.
+    pub fn mod_hashes(&self) -> &BTreeMap<(String, String), String> {
+        &self.mod_hashes
+    }
+
+    /// Returns the expected `h1:` zip checksum for `(module, version)`.
+    pub fn zip_hash(&self, module: &str, version: &str) -> Option<&str> {
+        self.zip_hashes
+            .get(&(module.to_owned(), version.to_owned()))
+            .map(String::as_str)
+    }
+
+    /// Returns the expected `h1:` `go.mod` checksum for `(module, version)`.
+    pub fn mod_hash(&self, module: &str, version: &str) -> Option<&str> {
+        self.mod_hashes
+            .get(&(module.to_owned(), version.to_owned()))
+            .map(String::as_str)
+    }
+}
+
+/// Extracts `use` directory entries from a `go.work` file.
+fn parse_go_work_uses(content: &str) -> Vec<String> {
+    let mut uses = Vec::new();
+    let mut in_block = false;
+    for raw in content.lines() {
+        let line = raw.split("//").next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        if in_block {
+            if line == ")" {
+                in_block = false;
+            } else if let Some(dir) = unquote_token(line) {
+                uses.push(dir);
+            }
+        } else if let Some(rest) = line.strip_prefix("use")
+            && rest.starts_with(|c: char| c.is_whitespace() || c == '(')
+        {
+            let rest = rest.trim();
+            if rest == "(" {
+                in_block = true;
+            } else if let Some(dir) = unquote_token(rest) {
+                uses.push(dir);
+            }
+        }
+    }
+    uses
+}
+
+/// Strips optional Go modfile quotes from a single token.
+fn unquote_token(token: &str) -> Option<String> {
+    let token = token.trim();
+    if token.is_empty() {
+        return None;
+    }
+    let quoted = (token.starts_with('"') && token.ends_with('"'))
+        || (token.starts_with('`') && token.ends_with('`'));
+    Some(if quoted && token.len() >= 2 {
+        token[1..token.len() - 1].to_owned()
+    } else {
+        token.to_owned()
+    })
+}
+
+/// Validates a Go `h1:<base64>` checksum and returns its decoded 32-byte SHA-256 digest.
+pub fn validate_h1_hash(hash: &str) -> Result<[u8; 32], GoModuleError> {
+    let Some(encoded) = hash.strip_prefix("h1:") else {
+        return Err(GoModuleError::InvalidH1Hash(hash.to_owned()));
+    };
+    let decoded = BASE64
+        .decode(encoded)
+        .map_err(|_| GoModuleError::InvalidH1Hash(hash.to_owned()))?;
+    let bytes: [u8; 32] = decoded
+        .try_into()
+        .map_err(|_| GoModuleError::InvalidH1Hash(hash.to_owned()))?;
+    if BASE64.encode(bytes) != encoded {
+        return Err(GoModuleError::InvalidH1Hash(hash.to_owned()));
+    }
+    Ok(bytes)
+}
+
+/// Converts a validated `h1:<base64>` hash into a filesystem-safe 64-character lowercase hex key.
+pub fn h1_cache_hex(hash: &str) -> Result<String, GoModuleError> {
+    Ok(hex::encode(validate_h1_hash(hash)?))
+}
+
+/// Applies Go module path/version case escaping (`A..=Z` -> `!a..=!z`).
+pub fn escape_module_path(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if ch.is_ascii_uppercase() {
+            escaped.push('!');
+            escaped.push(ch.to_ascii_lowercase());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    escaped
+}
+
+/// Parses `GOPROXY` into ordered proxy base URLs, defaulting to `https://proxy.golang.org`.
+pub fn proxy_urls(goproxy: Option<&str>) -> Result<Vec<String>, GoModuleError> {
+    let raw = match goproxy.map(str::trim) {
+        Some(value) if !value.is_empty() => value,
+        _ => return Ok(vec![DEFAULT_GOPROXY.to_owned()]),
+    };
+    let mut urls = Vec::new();
+    for entry in raw
+        .split([',', '|'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if entry == "off" {
+            break;
+        }
+        if entry == "direct" {
+            continue;
+        }
+        if !(entry.starts_with("https://")
+            || entry.starts_with("http://")
+            || entry.starts_with("file://"))
+        {
+            return Err(GoModuleError::InvalidProxy(raw.to_owned()));
+        }
+        urls.push(entry.trim_end_matches('/').to_owned());
+    }
+    if urls.is_empty() {
+        return Err(GoModuleError::InvalidProxy(raw.to_owned()));
+    }
+    Ok(urls)
+}
+
+/// Builds the module proxy URL for a module's `.zip` archive.
+pub fn module_zip_url(proxy: &str, module: &str, version: &str) -> String {
+    format!(
+        "{}/{}/@v/{}.zip",
+        proxy.trim_end_matches('/'),
+        escape_module_path(module),
+        escape_module_path(version),
+    )
+}
+
+/// Builds the module proxy URL for a module's `.mod` file.
+pub fn module_mod_url(proxy: &str, module: &str, version: &str) -> String {
+    format!(
+        "{}/{}/@v/{}.mod",
+        proxy.trim_end_matches('/'),
+        escape_module_path(module),
+        escape_module_path(version),
+    )
+}
+
+/// Computes Go's `h1:` hash for a standalone `go.mod` file (`<module> <ver>/go.mod`).
+pub fn hash_mod(bytes: &[u8]) -> String {
+    let file_hash = hex::encode(Sha256::digest(bytes));
+    let mut summary = Sha256::new();
+    summary.update(format!("{file_hash}  go.mod\n").as_bytes());
+    format!("h1:{}", BASE64.encode(summary.finalize()))
+}
+
+/// Computes a deterministic SHA-256 hex digest of a Go module's dependency-graph input files.
+pub fn inputs_fingerprint(root: &Path) -> Result<String, GoModuleError> {
+    let mut hasher = Sha256::new();
+    for rel in [
+        "go.mod",
+        "go.sum",
+        "go.work",
+        "go.work.sum",
+        "vendor/modules.txt",
+    ] {
+        let path = root.join(rel);
+        hasher.update(rel.as_bytes());
+        hasher.update([0u8]);
+        match fs::read(&path) {
+            Ok(bytes) => {
+                hasher.update([1u8]);
+                hasher.update((bytes.len() as u64).to_le_bytes());
+                hasher.update(&bytes);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                hasher.update([0u8]);
+            }
+            Err(error) => return Err(io_err("read Go module input", &path, error)),
+        }
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Converts a `file://` Go proxy URL to its local filesystem path.
+pub fn file_url_to_path(raw: &str) -> Result<PathBuf, GoModuleError> {
+    let parsed = url::Url::parse(raw).map_err(|_| GoModuleError::InvalidProxy(raw.to_owned()))?;
+    parsed
+        .to_file_path()
+        .map_err(|()| GoModuleError::InvalidProxy(raw.to_owned()))
+}
+
+/// Returns a short 12-hex-character SHA-256 prefix for collision-free virtual package names.
+pub fn short_key_hash(key: &str) -> String {
+    hex::encode(Sha256::digest(key.as_bytes()))[..12].to_owned()
+}
+
+/// Wraps a filesystem error with its operation and path.
+fn io_err(operation: &'static str, path: &Path, error: std::io::Error) -> GoModuleError {
+    GoModuleError::Io {
+        operation,
+        path: path.to_owned(),
+        message: error.to_string(),
+    }
+}
