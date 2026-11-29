@@ -70,6 +70,7 @@ uv-distribution-filename.workspace = true
 uv-platform-tags.workspace = true
 uv-pep508.workspace = true
 yaml-rust2.workspace = true
+zip.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]

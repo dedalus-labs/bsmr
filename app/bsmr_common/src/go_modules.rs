@@ -5,6 +5,8 @@
 
 // Parses go.sum files, encodes Go module proxy URLs, and verifies h1 module hashes.
 
+mod zip;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -16,6 +18,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use sha2::Digest;
 use sha2::Sha256;
+pub use zip::extract_zip_to;
+pub use zip::hash_zip;
+
 /// Default Go module proxy used when `GOPROXY` is unset.
 pub const DEFAULT_GOPROXY: &str = "https://proxy.golang.org";
 

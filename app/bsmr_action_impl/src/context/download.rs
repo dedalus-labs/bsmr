@@ -57,6 +57,7 @@ pub(crate) fn analysis_actions_methods_download(methods: &mut MethodsBuilder) {
         #[starlark(require = pos)] url: &str,
         #[starlark(require = named, default = NoneOr::None)] sha1: NoneOr<&str>,
         #[starlark(require = named, default = NoneOr::None)] sha256: NoneOr<&str>,
+        #[starlark(require = named, default = NoneOr::None)] go_h1: NoneOr<&str>,
         #[starlark(require = named, default = NoneOr::None)] size_bytes: NoneOr<u64>,
         #[starlark(require = named, default = false)] is_executable: bool,
         #[starlark(require = named, default = NoneOr::None)] has_content_based_path: NoneOr<bool>,
@@ -70,7 +71,11 @@ pub(crate) fn analysis_actions_methods_download(methods: &mut MethodsBuilder) {
             has_content_based_path.into_option(),
         )?;
 
-        let checksum = Checksum::new(sha1.into_option(), sha256.into_option())?;
+        let checksum = Checksum::from_options(
+            sha1.into_option(),
+            sha256.into_option(),
+            go_h1.into_option(),
+        )?;
 
         this.register_action(
             bsmr_indexset![output_artifact],

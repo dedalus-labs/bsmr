@@ -73,6 +73,7 @@ rust_library(
         "bsmr_build//third-party/rust:uv-pep508",
         "bsmr_build//third-party/rust:uv-platform-tags",
         "bsmr_build//third-party/rust:yaml-rust2",
+        "bsmr_build//third-party/rust:zip",
         "bsmr_build//third-party/rust:zstd",
         # @oss-disable[end= ]: "//blake3:blake3-constants-rust-nothrift",
         "root//packages/rust/allocative/allocative:allocative",
