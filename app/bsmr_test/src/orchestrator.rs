@@ -72,7 +72,6 @@ use bsmr_core::execution_types::executor_config::Executor;
 use bsmr_core::execution_types::executor_config::LocalExecutorOptions;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
 use bsmr_core::execution_types::executor_config::PathSeparatorKind;
-use bsmr_core::execution_types::executor_config::RemoteExecutorCustomImage;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::output_path::TestOutputPath;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
@@ -641,7 +640,6 @@ impl<'a> BsmrTestOrchestrator<'a> {
             Some(executor_preference),
             required_resources,
             worker,
-            test_executor.re_dynamic_image(),
             test_executor.meta_internal_extra_params(),
             disable_local_network_isolation,
         )
@@ -1071,7 +1069,6 @@ impl TestOrchestrator for BsmrTestOrchestrator<'_> {
             None,
             vec![],
             worker,
-            test_executor.re_dynamic_image(),
             test_executor.meta_internal_extra_params(),
             disable_local_network_isolation,
         )
@@ -1210,7 +1207,7 @@ impl BsmrTestOrchestrator<'_> {
             action_key_suffix: create_action_key_suffix(stage),
         };
 
-        let prepared_action = match executor.prepare_action(&request, digest_config, false) {
+        let prepared_action = match executor.prepare_action(&request, digest_config) {
             Ok(prepared_action) => prepared_action,
             Err(e) => return Err(ExecuteError::Error(e)),
         };
@@ -1779,7 +1776,6 @@ impl BsmrTestOrchestrator<'_> {
         executor_preference: Option<ExecutorPreference>,
         required_local_resources: Vec<LocalResourceState>,
         worker: Option<WorkerSpec>,
-        re_dynamic_image: Option<RemoteExecutorCustomImage>,
         meta_internal_extra_params: Arc<MetaInternalExtraParams>,
         disable_local_network_isolation: bool,
     ) -> bsmr_error::Result<CommandExecutionRequest> {
@@ -1820,7 +1816,6 @@ impl BsmrTestOrchestrator<'_> {
             .with_working_directory(cwd)
             .with_disable_miniperf(!has_resource_control)
             .with_worker(worker)
-            .with_remote_execution_custom_image(re_dynamic_image)
             .with_meta_internal_extra_params(meta_internal_extra_params)
             .with_required_local_resources(required_local_resources)?
             .with_disable_local_network_isolation(disable_local_network_isolation)
@@ -2001,8 +1996,7 @@ impl BsmrTestOrchestrator<'_> {
         let local_resource_target = LocalResourceTarget {
             target: &context.target,
         };
-        let prepared_action =
-            executor.prepare_action(&context.execution_request, digest_config, false)?;
+        let prepared_action = executor.prepare_action(&context.execution_request, digest_config)?;
         let prepared_command = PreparedCommand {
             target: &local_resource_target as _,
             request: &context.execution_request,
@@ -2563,14 +2557,6 @@ impl TestExecutor {
 
     pub fn executor(&self) -> &CommandExecutor {
         &self.test_executor
-    }
-
-    pub fn re_dynamic_image(&self) -> Option<RemoteExecutorCustomImage> {
-        if let Executor::RemoteEnabled(options) = &self.executor_config.executor {
-            options.custom_image.clone().map(|image| *image)
-        } else {
-            None
-        }
     }
 
     pub fn meta_internal_extra_params(&self) -> Arc<MetaInternalExtraParams> {

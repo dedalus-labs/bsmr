@@ -58,7 +58,6 @@ pub struct RemoteEnabledExecutorOptions {
     pub remote_dep_file_cache_enabled: bool,
     pub dependencies: Vec<RemoteExecutorDependency>,
     pub gang_workers: Vec<ReGangWorker>,
-    pub custom_image: Option<Box<RemoteExecutorCustomImage>>,
     pub meta_internal_extra_params: Arc<MetaInternalExtraParams>,
     pub priority: Option<i32>,
 }
@@ -70,26 +69,6 @@ enum RemoteExecutorDependencyErrors {
     MissingField(&'static str),
     #[error("too many fields set for RE dependency: `{0}`")]
     UnsupportedFields(String),
-}
-
-#[derive(Debug, Eq, Hash, Pagable, PartialEq, Clone, Allocative)]
-pub struct ImagePackageIdentifier {
-    pub name: String,
-    pub uuid: String,
-}
-
-#[derive(Debug, Eq, PartialEq, Clone, Hash, Pagable, Allocative)]
-pub struct RemoteExecutorCafFbpkg {
-    pub name: String,
-    pub uuid: String,
-    pub tag: Option<String>,
-    pub permissions: Option<String>,
-}
-
-#[derive(Debug, Eq, Hash, Pagable, PartialEq, Clone, Allocative)]
-pub struct RemoteExecutorCustomImage {
-    pub identifier: ImagePackageIdentifier,
-    pub drop_host_mount_globs: Vec<String>,
 }
 
 /// A Remote Action can specify a list of dependencies that are required before starting the execution `https://fburl.com/wiki/offzl3ox`
@@ -474,11 +453,6 @@ pub struct RemoteExecutionPolicy {
 #[derive(Default, Debug, Clone, Eq, Hash, Pagable, PartialEq, Allocative)]
 pub struct MetaInternalExtraParams {
     pub remote_execution_policy: RemoteExecutionPolicy,
-    pub remote_execution_caf_fbpkgs: Vec<RemoteExecutorCafFbpkg>,
-    /// Allow RE workers to upload action results to the action cache even
-    /// when the action runs without network isolation. Useful for actions
-    /// that require network access but produce deterministic outputs.
-    pub allow_unsandboxed_action_cache_uploads: bool,
 }
 
 impl MetaInternalExtraParams {

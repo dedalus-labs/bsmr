@@ -23,8 +23,6 @@ use bsmr_core::execution_types::executor_config::CommandGenerationOptions;
 use bsmr_core::execution_types::executor_config::ExecutorNetworkAccess;
 use bsmr_core::execution_types::executor_config::OutputPathsBehavior;
 use bsmr_core::execution_types::executor_config::ReGangWorker;
-use bsmr_core::execution_types::executor_config::RemoteExecutorCafFbpkg;
-use bsmr_core::execution_types::executor_config::RemoteExecutorCustomImage;
 use bsmr_core::execution_types::executor_config::RemoteExecutorDependency;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
@@ -220,7 +218,6 @@ impl CommandExecutor {
         &self,
         request: &CommandExecutionRequest,
         digest_config: DigestConfig,
-        re_outputs_required: bool,
     ) -> bsmr_error::Result<PreparedAction> {
         executor_stage(bsmr_data::PrepareAction {}, || {
             let input_digest = request.paths().input_directory().fingerprint();
@@ -296,15 +293,7 @@ impl CommandExecutor {
                 request.unique_input_inodes(),
                 request.remote_execution_dependencies(),
                 request.re_gang_workers(),
-                request.remote_execution_custom_image(),
-                &request
-                    .meta_internal_extra_params()
-                    .remote_execution_caf_fbpkgs,
                 request.remote_worker(),
-                re_outputs_required,
-                request
-                    .meta_internal_extra_params()
-                    .allow_unsandboxed_action_cache_uploads,
             )?;
 
             bsmr_error::Ok(action)
@@ -328,11 +317,7 @@ fn re_create_action(
     unique_input_inodes: bool,
     remote_execution_dependencies: &Vec<RemoteExecutorDependency>,
     re_gang_workers: &Vec<ReGangWorker>,
-    remote_execution_custom_image: &Option<RemoteExecutorCustomImage>,
-    remote_execution_caf_fbpkgs: &[RemoteExecutorCafFbpkg],
     worker: &Option<RemoteWorkerSpec>,
-    re_outputs_required: bool,
-    allow_unsandboxed_action_cache_uploads: bool,
 ) -> bsmr_error::Result<PreparedAction> {
     let (worker_tool_init_action, command_args) = if let Some(worker) = worker {
         let mut action_and_blobs = ActionDigestAndBlobsBuilder::new(digest_config);
@@ -437,13 +422,7 @@ fn re_create_action(
         ..Default::default()
     };
 
-    let _unused = (
-        unique_input_inodes,
-        remote_execution_custom_image,
-        remote_execution_caf_fbpkgs,
-        re_outputs_required,
-        allow_unsandboxed_action_cache_uploads,
-    );
+    let _unused = unique_input_inodes;
 
     let action_and_blobs = action_and_blobs.build(&action);
 

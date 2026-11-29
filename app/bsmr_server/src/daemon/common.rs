@@ -587,7 +587,6 @@ pub fn get_default_executor_config(host_platform: HostPlatformOverride) -> Comma
             remote_dep_file_cache_enabled: false,
             dependencies: vec![],
             gang_workers: vec![],
-            custom_image: None,
             meta_internal_extra_params: MetaInternalExtraParams::default_arc(),
             priority: None,
         })

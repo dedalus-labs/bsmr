@@ -29,7 +29,6 @@ use bsmr_build_api::interpreter::rule_defs::cmd_args::SimpleCommandLineArtifactV
 use bsmr_build_api::interpreter::rule_defs::cmd_args::StarlarkCmdArgs;
 use bsmr_build_api::interpreter::rule_defs::cmd_args::StarlarkCommandLineValueUnpack;
 use bsmr_build_api::interpreter::rule_defs::cmd_args::value_as::ValueAsCommandLineLike;
-use bsmr_build_api::interpreter::rule_defs::command_executor_config::parse_custom_re_image;
 use bsmr_build_api::interpreter::rule_defs::command_executor_config::parse_meta_internal_extra_params;
 use bsmr_build_api::interpreter::rule_defs::context::AnalysisActions;
 use bsmr_build_api::interpreter::rule_defs::provider::builtin::run_info::RunInfo;
@@ -53,7 +52,6 @@ use starlark::eval::Evaluator;
 use starlark::starlark_module;
 use starlark::values::StringValue;
 use starlark::values::UnpackAndDiscard;
-use starlark::values::Value;
 use starlark::values::ValueOf;
 use starlark::values::ValueTyped;
 use starlark::values::dict::DictRef;
@@ -198,14 +196,6 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
     ///   Each dependency is dictionary with the following keys:
     ///     * `smc_tier`: name of the SMC tier to call by RE Scheduler.
     ///     * `id`: name of the dependency.
-    /// * `remote_execution_dynamic_image`: a custom Tupperware image which is passed to Remote Execution.
-    ///   It takes a dictionary with the following keys:
-    ///     * `identifier`: name of the SMC tier to call by RE Scheduler.
-    ///         * `name`: name of the image.
-    ///         * `uuid`: uuid of the image.
-    ///     * `drop_host_mount_globs`: list of strings containing file
-    ///     globs. Any mounts globs specified will not be bind mounted
-    ///     from the host.
     /// * `timeout_seconds`: an optional timeout for the action, in seconds. If
     ///   the action takes longer than this, it will be cancelled and behave as if
     ///   it has failed. Must be a positive number. The default is no timeout.
@@ -299,7 +289,6 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
         #[starlark(require = named, default=UnpackList::default())] re_gang_workers: UnpackList<
             SmallMap<&'v str, &'v str>,
         >,
-        #[starlark(default = NoneType, require = named)] remote_execution_dynamic_image: Value<'v>,
         #[starlark(require = named, default = NoneOr::None)] timeout_seconds: NoneOr<u32>,
         #[starlark(require = named, default = NoneOr::None)] meta_internal_extra_params: NoneOr<
             DictRef<'v>,
@@ -589,11 +578,6 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
             .map(ReGangWorker::parse)
             .collect::<bsmr_error::Result<ThinBoxSlice<ReGangWorker>>>()?;
 
-        let re_custom_image = parse_custom_re_image(
-            "remote_execution_dynamic_image",
-            remote_execution_dynamic_image,
-        )?;
-
         let extra_params =
             parse_meta_internal_extra_params(meta_internal_extra_params.into_option())?;
 
@@ -639,7 +623,6 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
             unique_input_inodes,
             remote_execution_dependencies: re_dependencies,
             re_gang_workers,
-            remote_execution_custom_image: re_custom_image,
             meta_internal_extra_params: extra_params,
             expected_eligible_for_dedupe: expect_eligible_for_dedupe.into_option(),
             timeout,
