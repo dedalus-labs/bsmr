@@ -10,18 +10,11 @@ root = .
 [cells]
 root = .
 
-[bsmr]
-# Adjust as needed.
-digest_algorithms = SHA256
-
 [bsmr_re_client]
-# Adjust as needed
-# ENGFLOW_ENDPOINT: an address to EngFlow
-# ENGFLOW_CERTIFICATE: a .pem certificate
-engine_address = $ENGFLOW_ENDPOINT
-action_cache_address = $ENGFLOW_ENDPOINT
-cas_address = $ENGFLOW_ENDPOINT
+# ENGFLOW_ENDPOINT: gRPC endpoint for your EngFlow cluster.
+# ENGFLOW_CERTIFICATE: path to a PEM file containing your client certificate and key.
+address = $ENGFLOW_ENDPOINT
 tls_client_cert = $ENGFLOW_CERTIFICATE
 
 [build]
-  execution_platforms = root//platforms:platforms
+execution_platforms = root//platforms:platforms
