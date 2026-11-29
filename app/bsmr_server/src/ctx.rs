@@ -438,8 +438,11 @@ impl<'a> ServerCommandContext<'a> {
             .and_then(|opts| opts.concurrency.as_ref())
             .and_then(|obj| parse_concurrency(obj.concurrency));
 
-        let executor_config = get_default_executor_config(self.host_platform_override);
         let re_connection = Arc::new(self.get_re_connection());
+        let executor_config = get_default_executor_config(
+            self.host_platform_override,
+            re_connection.has_remote_address(),
+        );
 
         let upload_all_actions = self
             .build_options
@@ -864,7 +867,9 @@ impl DiceCommandUpdater<'_, '_> {
                 section: "bsmr",
                 property: "default_allow_cache_upload",
             })?
-            .unwrap_or(false);
+            .unwrap_or_else(|| {
+                bsmr_core::is_open_source() && self.re_connection.has_remote_address()
+            });
 
         if root_config
             .parse::<bool>(BsmrconfigKeyRef {

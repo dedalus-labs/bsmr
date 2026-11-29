@@ -1557,14 +1557,12 @@ impl BsmrTestOrchestrator<'_> {
         dice: &mut DiceComputations<'_>,
         fs: &ArtifactFs,
     ) -> bsmr_error::Result<CommandExecutor> {
-        let executor_config = CommandExecutorConfig {
-            executor: Executor::Local(LocalExecutorOptions::default()),
-            options: CommandGenerationOptions {
-                path_separator: PathSeparatorKind::system_default(),
-                output_paths_behavior: Default::default(),
-                use_bazel_protocol_remote_persistent_workers: false,
-                network_access: None,
-            },
+        let local_options = LocalExecutorOptions::default();
+        let command_options = CommandGenerationOptions {
+            path_separator: PathSeparatorKind::system_default(),
+            output_paths_behavior: Default::default(),
+            use_bazel_protocol_remote_persistent_workers: false,
+            network_access: None,
         };
         let CommandExecutorResponse {
             executor,
@@ -1575,7 +1573,7 @@ impl BsmrTestOrchestrator<'_> {
             cache_uploader: _,
             output_trees_download_config: _,
         } = dice
-            .get_command_executor_from_dice(&executor_config)
+            .get_local_command_executor_from_dice(&local_options)
             .await?;
         let executor = CommandExecutor::new(
             executor,
@@ -1583,7 +1581,7 @@ impl BsmrTestOrchestrator<'_> {
             Arc::new(NoOpCommandOptionalExecutor {}),
             Arc::new(NoOpCacheUploader {}),
             fs.clone(),
-            executor_config.options,
+            command_options,
             platform,
         );
         Ok(executor)

@@ -29,6 +29,8 @@ pub trait RemoteExecutionStaticMetadataImpl: Sized {
     fn from_legacy_config(legacy_config: &LegacyBsmrConfig) -> bsmr_error::Result<Self>;
     fn cas_semaphore_size(&self) -> usize;
     fn exec_semaphore_size(&self) -> usize;
+    /// Returns whether any REAPI service address is configured.
+    fn has_remote_address(&self) -> bool;
 }
 
 #[derive(Clone, Debug, Allocative)]
@@ -389,6 +391,12 @@ mod fbcode {
         fn exec_semaphore_size(&self) -> usize {
             self.execution_concurrency_limit as usize
         }
+
+        fn has_remote_address(&self) -> bool {
+            self.cas_address.is_some()
+                || self.action_cache_address.is_some()
+                || self.engine_address.is_some()
+        }
     }
 }
 
@@ -414,6 +422,10 @@ mod not_fbcode {
 
         fn exec_semaphore_size(&self) -> usize {
             self.0.execution_concurrency_limit.unwrap_or(400)
+        }
+
+        fn has_remote_address(&self) -> bool {
+            self.0.has_any_address()
         }
     }
 }
@@ -511,32 +523,37 @@ impl FromStr for HttpHeader {
 }
 
 impl BsmrOssReConfiguration {
+    /// Returns whether any REAPI service endpoint address is configured.
+    pub fn has_any_address(&self) -> bool {
+        self.cas_address.is_some()
+            || self.action_cache_address.is_some()
+            || self.engine_address.is_some()
+    }
+
+    /// Parses a non-empty endpoint address from `[bsmr_re_client]`.
+    fn parse_address(
+        legacy_config: &LegacyBsmrConfig,
+        property: &'static str,
+    ) -> bsmr_error::Result<Option<String>> {
+        Ok(legacy_config
+            .parse::<String>(BsmrconfigKeyRef {
+                section: BSMR_RE_CLIENT_CFG_SECTION,
+                property,
+            })?
+            .filter(|value| !value.trim().is_empty()))
+    }
+
     pub fn from_legacy_config(legacy_config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
         // this is used for all three services by default, if given; if one of
         // them has an explicit address given as well though, use that instead
-        let default_address: Option<String> = legacy_config.parse(BsmrconfigKeyRef {
-            section: BSMR_RE_CLIENT_CFG_SECTION,
-            property: "address",
-        })?;
+        let default_address = Self::parse_address(legacy_config, "address")?;
 
         Ok(Self {
-            cas_address: legacy_config
-                .parse(BsmrconfigKeyRef {
-                    section: BSMR_RE_CLIENT_CFG_SECTION,
-                    property: "cas_address",
-                })?
-                .or(default_address.clone()),
-            engine_address: legacy_config
-                .parse(BsmrconfigKeyRef {
-                    section: BSMR_RE_CLIENT_CFG_SECTION,
-                    property: "engine_address",
-                })?
-                .or(default_address.clone()),
-            action_cache_address: legacy_config
-                .parse(BsmrconfigKeyRef {
-                    section: BSMR_RE_CLIENT_CFG_SECTION,
-                    property: "action_cache_address",
-                })?
+            cas_address: Self::parse_address(legacy_config, "cas_address")?
+                .or_else(|| default_address.clone()),
+            engine_address: Self::parse_address(legacy_config, "engine_address")?
+                .or_else(|| default_address.clone()),
+            action_cache_address: Self::parse_address(legacy_config, "action_cache_address")?
                 .or(default_address),
             tls: legacy_config
                 .parse(BsmrconfigKeyRef {

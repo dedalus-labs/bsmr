@@ -189,14 +189,19 @@ enum ExecutorCompatibilityError {
         "The desired execution strategy (`{0:?}`) is incompatible with the executor config that was selected: {1:?}"
     )]
     SelectedConfig(ExecutionStrategy, CommandExecutorConfig),
+    #[error(
+        "`[bsmr_re_client]` configures a remote endpoint, but the selected execution platform disables remote execution and remote caching. Use `prelude//platforms:default`, set `remote_cache_enabled = True` or `remote_enabled = True` on the platform's `CommandExecutorConfig`, or remove `[bsmr_re_client]` from `.bsmr`."
+    )]
+    RemoteClientUnusedByPlatform,
 }
 
-impl HasCommandExecutor for CommandExecutorFactory {
-    /// Bind the selected backend and its cache policy to one executor.
-    fn get_command_executor(
+impl CommandExecutorFactory {
+    /// Builds a command executor and optionally rejects local-only platforms when `[bsmr_re_client]` is configured.
+    fn get_command_executor_inner(
         &self,
         artifact_fs: &ArtifactFs,
         executor_config: &CommandExecutorConfig,
+        enforce_remote_client_compatibility: bool,
     ) -> bsmr_error::Result<CommandExecutorResponse> {
         // 30GB is the max RE can currently support.
         const DEFAULT_RE_MAX_INPUT_FILE_BYTES: u64 = 30 * 1024 * 1024 * 1024;
@@ -346,6 +351,13 @@ impl HasCommandExecutor for CommandExecutorFactory {
         let response = match &executor_config.executor {
             Executor::None => None,
             Executor::Local(local) => {
+                if enforce_remote_client_compatibility
+                    && bsmr_core::is_open_source()
+                    && self.re_connection.has_remote_address()
+                    && !(self.skip_cache_read && self.skip_cache_write)
+                {
+                    return Err(ExecutorCompatibilityError::RemoteClientUnusedByPlatform.into());
+                }
                 if self.strategy.ban_local() {
                     None
                 } else {
@@ -560,6 +572,35 @@ impl HasCommandExecutor for CommandExecutorFactory {
     }
 }
 
+impl HasCommandExecutor for CommandExecutorFactory {
+    /// Bind the selected backend and its cache policy to one executor.
+    fn get_command_executor(
+        &self,
+        artifact_fs: &ArtifactFs,
+        executor_config: &CommandExecutorConfig,
+    ) -> bsmr_error::Result<CommandExecutorResponse> {
+        self.get_command_executor_inner(artifact_fs, executor_config, true)
+    }
+
+    /// Construct a local executor for internal test-setup helpers without platform RE checks.
+    fn get_local_command_executor(
+        &self,
+        artifact_fs: &ArtifactFs,
+        options: &LocalExecutorOptions,
+    ) -> bsmr_error::Result<CommandExecutorResponse> {
+        let executor_config = CommandExecutorConfig {
+            executor: Executor::Local(options.dupe()),
+            options: CommandGenerationOptions {
+                path_separator: PathSeparatorKind::system_default(),
+                output_paths_behavior: Default::default(),
+                use_bazel_protocol_remote_persistent_workers: false,
+                network_access: None,
+            },
+        };
+        self.get_command_executor_inner(artifact_fs, &executor_config, false)
+    }
+}
+
 trait ExecutionStrategyExt {
     fn ban_local(&self) -> bool;
     fn ban_remote(&self) -> bool;
@@ -591,10 +632,30 @@ impl ExecutionStrategyExt for ExecutionStrategy {
     }
 }
 
-/// This is used when execution platforms are not configured.
-pub fn get_default_executor_config(host_platform: HostPlatformOverride) -> CommandExecutorConfig {
+/// Returns the fallback executor configuration used when `build.execution_platforms` is unset.
+pub fn get_default_executor_config(
+    host_platform: HostPlatformOverride,
+    remote_cache_enabled: bool,
+) -> CommandExecutorConfig {
     let executor = if bsmr_core::is_open_source() {
-        Executor::Local(LocalExecutorOptions::default())
+        if remote_cache_enabled {
+            Executor::RemoteEnabled(RemoteEnabledExecutorOptions {
+                executor: RemoteEnabledExecutor::Local(LocalExecutorOptions::default()),
+                re_properties: RePlatformFields::default(),
+                re_use_case: RemoteExecutorUseCase::bsmr_default(),
+                re_action_key: None,
+                cache_upload_behavior: CacheUploadBehavior::Enabled { max_bytes: None },
+                remote_cache_enabled: true,
+                remote_dep_file_cache_enabled: false,
+                dependencies: vec![],
+                gang_workers: vec![],
+                custom_image: None,
+                meta_internal_extra_params: MetaInternalExtraParams::default_arc(),
+                priority: None,
+            })
+        } else {
+            Executor::Local(LocalExecutorOptions::default())
+        }
     } else {
         Executor::RemoteEnabled(RemoteEnabledExecutorOptions {
             executor: RemoteEnabledExecutor::Hybrid {
