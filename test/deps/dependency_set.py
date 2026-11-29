@@ -316,6 +316,12 @@ def verify_equivalent_identities(cli: CliRunner) -> dict[str, object]:
 
     assert first["dependency_set_digest"] == second["dependency_set_digest"]
     assert first["dependency_lock_digest"] == second["dependency_lock_digest"]
+
+    # Unused manifest fields (`targets`, `catalog`) must fail closed as unknown fields.
+    for extra_field in ('targets = ["linux/amd64"]\n', 'catalog = "catalog.toml"\n'):
+        (cli.root / "bsmr.component.toml").write_text(manifest_text() + extra_field)
+        cli.run("deps", "verify", expect_ok=False)
+    (cli.root / "bsmr.component.toml").write_text(manifest_text())
     return first
 
 

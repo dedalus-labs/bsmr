@@ -133,10 +133,6 @@ fn structured_contract_ranges_validate_canonicalize_and_intersect() {
         validate_sha256_digest("tree", "md5:1234"),
         Err(DependencySetError::InvalidSha256Digest { .. })
     ));
-    assert!(matches!(
-        validate_target_platform("linux"),
-        Err(DependencySetError::InvalidTargetPlatform { .. })
-    ));
 }
 
 #[test]

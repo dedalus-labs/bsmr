@@ -177,14 +177,9 @@ pub enum DependencySetError {
         reason: String,
     },
 
-    /// A target platform identifier failed `<os>/<arch>` validation.
-    #[error("invalid target platform `{target}`: {reason}")]
-    InvalidTargetPlatform { target: String, reason: String },
-
     /// A repository URL or provenance allow-list entry failed URL validation.
     #[error("invalid repository URL `{url}`: {reason}")]
     InvalidRepositoryUrl { url: String, reason: String },
-
     /// A bound native lockfile path escaped the repository root or used invalid separators.
     #[error("invalid lockfile path `{path}`: {reason}")]
     InvalidLockfilePath { path: String, reason: String },
@@ -380,33 +375,6 @@ pub fn validate_sha256_digest(field: &'static str, value: &str) -> Result<(), De
     Ok(())
 }
 
-/// Validates a target platform identifier of the form `<os>/<arch>`.
-pub fn validate_target_platform(target: &str) -> Result<(), DependencySetError> {
-    let Some((os, arch)) = target.split_once('/') else {
-        return Err(DependencySetError::InvalidTargetPlatform {
-            target: target.to_owned(),
-            reason: "must have the form `<os>/<arch>`".to_owned(),
-        });
-    };
-    if os.is_empty() || arch.is_empty() || arch.contains('/') {
-        return Err(DependencySetError::InvalidTargetPlatform {
-            target: target.to_owned(),
-            reason: "must have the form `<os>/<arch>`".to_owned(),
-        });
-    }
-    if !os
-        .bytes()
-        .chain(arch.bytes())
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-    {
-        return Err(DependencySetError::InvalidTargetPlatform {
-            target: target.to_owned(),
-            reason: "contains invalid characters".to_owned(),
-        });
-    }
-    Ok(())
-}
-
 /// Validates a repository URL or allow-list entry and returns its parsed [`Url`].
 pub fn validate_repository_url(raw: &str) -> Result<Url, DependencySetError> {
     if raw.is_empty() {
@@ -460,7 +428,6 @@ pub(super) fn normalized_url_path_segments(url: &Url) -> Option<Vec<&str>> {
     }
     Some(segments)
 }
-
 /// Computes `sha256:<64 lowercase hex>` over `bytes`.
 #[must_use]
 pub fn sha256_prefixed(bytes: &[u8]) -> String {
