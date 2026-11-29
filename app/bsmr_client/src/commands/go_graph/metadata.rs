@@ -109,8 +109,25 @@ pub(super) struct ListedModule {
     /// Holds the selected version; Go leaves it empty for main and workspace modules.
     #[serde(default)]
     pub(super) version: String,
+    /// Records the module root directory on disk.
+    #[serde(default)]
+    pub(super) dir: PathBuf,
+    /// Carries the `go.sum` `h1:` hash when loaded from a module cache.
+    #[serde(default)]
+    pub(super) sum: String,
     /// Names the module that `replace` substitutes for this one.
     pub(super) replace: Option<Box<ListedModule>>,
+}
+
+impl ListedModule {
+    /// Returns the replacement module when replaced, otherwise this module itself.
+    pub(super) fn effective(&self) -> &ListedModule {
+        // Domain default: an unreplaced Go module is its own effective module.
+        match self.replace.as_deref() {
+            Some(replaced) => replaced,
+            None => self,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -8,8 +8,9 @@
 //! Normalizes the package graph selected by the official Go SDK.
 //!
 //! Go owns package-selection semantics; this module owns the trust boundary after
-//! `go list`. It rejects unsafe or non-vendored inputs, preserves distinct internal
-//! and external test packages, and orders local nodes for stable manifest output.
+//! `go list`. It validates repo-local and `go.sum`-verified external module inputs,
+//! preserves distinct internal and external test packages, and orders nodes for
+//! stable manifest output.
 
 mod build_info;
 mod metadata;
@@ -19,12 +20,47 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 
+use bsmr_common::go_manifests::VIRTUAL_MODULE_PREFIX;
+use bsmr_common::go_modules::GoSum;
+use bsmr_common::go_modules::short_key_hash;
 use metadata::ListedPackage;
 use metadata::base_packages;
 use metadata::deserialize_packages;
 use metadata::reject_package_errors;
 
 use crate::commands::go_graph_error::GoGraphError;
+
+/// Verified external-module context supplied when lowering non-vendored Go graphs.
+pub(crate) struct ExternalModuleContext<'a> {
+    pub(crate) module_scope: &'a str,
+    pub(crate) go_sum: &'a GoSum,
+    pub(crate) zip_urls: &'a BTreeMap<(String, String), String>,
+}
+
+/// One external Go package lowered inside its module's virtual package manifest.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ExternalGoPackage {
+    pub(crate) target_name: String,
+    pub(crate) import_path: String,
+    pub(crate) is_main: bool,
+    pub(crate) package_root: String,
+    pub(crate) srcs: Vec<String>,
+    pub(crate) embed_srcs: Vec<String>,
+    pub(crate) dependencies: Vec<String>,
+    pub(crate) modules: Vec<String>,
+}
+
+/// One `go.sum`-verified external Go module and the packages compiled from it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ExternalGoModule {
+    pub(crate) relative_dir: PathBuf,
+    pub(crate) module: String,
+    pub(crate) version: String,
+    pub(crate) h1: String,
+    pub(crate) url: String,
+    pub(crate) files: BTreeMap<String, String>,
+    pub(crate) packages: Vec<ExternalGoPackage>,
+}
 
 /// A package in the normalized, repository-local Go graph.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -39,7 +75,7 @@ pub(crate) struct GoPackage {
     target_name: &'static str,
     /// Contains every production input selected by the SDK, including cgo inputs.
     sources: Vec<String>,
-    /// Carries direct local or vendored edges into compile action keys.
+    /// Carries direct local, vendored, or verified external edges into compile action keys.
     dependencies: Vec<String>,
     /// Adds imports used only by tests compiled inside the package under test.
     test_dependencies: Vec<String>,
@@ -80,12 +116,12 @@ impl GoPackage {
         &self.sources
     }
 
-    /// Returns direct repository-local compilation dependencies.
+    /// Returns direct compilation dependencies.
     pub(crate) fn dependencies(&self) -> &[String] {
         &self.dependencies
     }
 
-    /// Returns direct repository-local test-only dependencies.
+    /// Returns direct test-only dependencies.
     pub(crate) fn test_dependencies(&self) -> &[String] {
         &self.test_dependencies
     }
@@ -129,33 +165,65 @@ impl GoPackage {
 /// A validated, topologically ordered Go package graph.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct GoGraph {
-    /// Stores dependencies before consumers so generated output is stable.
+    /// Stores repo-local packages with dependencies before consumers.
     packages: Vec<GoPackage>,
+    /// Stores verified external modules rendered as virtual package manifests.
+    external_modules: Vec<ExternalGoModule>,
 }
 
 impl GoGraph {
-    /// Parses concatenated `go list -deps -json -test` objects.
-    ///
-    /// `root_package` is the synchronization root's package path within its cell, such
-    /// as `tools` for a module in `<cell>/tools`. Labels are cell-relative, so every
-    /// generated dependency label starts from it.
+    /// Parses concatenated `go list -deps -json -test` objects for repo-local/vendored graphs.
+    #[cfg(test)]
     pub(crate) fn from_go_list(
         bytes: &[u8],
         root: &Path,
         root_package: &str,
     ) -> Result<Self, GoGraphError> {
+        Self::from_go_list_with_modules(bytes, root, root_package, None)
+    }
+
+    /// Parses `go list` output, lowering repo-local packages and optional `go.sum`-verified external modules.
+    pub(crate) fn from_go_list_with_modules(
+        bytes: &[u8],
+        root: &Path,
+        root_package: &str,
+        external: Option<&ExternalModuleContext<'_>>,
+    ) -> Result<Self, GoGraphError> {
         let listed = deserialize_packages(bytes)?;
         reject_package_errors(&listed)?;
         let base = base_packages(listed)?;
-        let packages = lower_packages(&base, &SyncRoot { root, root_package })?;
+        let (external_labels, grouped) = assign_external_labels(&base, root, external)?;
+        let sync_root = SyncRoot {
+            root,
+            root_package,
+            external_labels: &external_labels,
+        };
+        let local = lower_packages(&base, &sync_root)?;
+        let external_modules = lower_external_modules(&base, &sync_root, external, grouped)?;
         Ok(Self {
-            packages: topological_order(packages)?,
+            packages: topological_order(local, &external_modules)?,
+            external_modules,
         })
     }
 
-    /// Returns packages with every dependency before its consumers.
+    /// Returns repo-local packages with every dependency before its consumers.
     pub(crate) fn packages(&self) -> &[GoPackage] {
         &self.packages
+    }
+
+    /// Returns verified external Go modules lowered into virtual manifests.
+    pub(crate) fn external_modules(&self) -> &[ExternalGoModule] {
+        &self.external_modules
+    }
+
+    /// Returns total packages across repo-local and external modules.
+    pub(crate) fn total_packages(&self) -> usize {
+        self.packages.len()
+            + self
+                .external_modules
+                .iter()
+                .map(|m| m.packages.len())
+                .sum::<usize>()
     }
 }
 
@@ -165,9 +233,138 @@ struct SyncRoot<'a> {
     root: &'a Path,
     /// Prefixes every generated label; empty when the root is the cell root.
     root_package: &'a str,
+    /// Maps external Go import paths to verified virtual target labels.
+    external_labels: &'a BTreeMap<String, ExternalLabel>,
 }
 
-/// Lowers repository-local packages and resolves their direct dependency labels.
+/// Resolved virtual package location for one external Go package.
+struct ExternalLabel {
+    subpath: String,
+    target_name: String,
+    full_label: String,
+}
+
+type GroupedModules<'a> = BTreeMap<(String, String), (PathBuf, Vec<&'a ListedPackage>)>;
+
+/// Assigns deterministic virtual labels to every external package validated against `go.sum`.
+fn assign_external_labels<'a>(
+    listed: &'a BTreeMap<String, ListedPackage>,
+    root: &Path,
+    external: Option<&ExternalModuleContext<'_>>,
+) -> Result<(BTreeMap<String, ExternalLabel>, GroupedModules<'a>), GoGraphError> {
+    let Some(ext) = external else {
+        return Ok((BTreeMap::new(), BTreeMap::new()));
+    };
+    let mut by_module: BTreeMap<(String, String), Vec<(&ListedPackage, String)>> = BTreeMap::new();
+    for package in listed
+        .values()
+        .filter(|p| !p.standard && !p.dir.starts_with(root))
+    {
+        let unverified = || GoGraphError::UnverifiedExternalDependency {
+            package: package.import_path.clone(),
+            dependency: package.import_path.clone(),
+        };
+        let module = package
+            .module
+            .as_ref()
+            .map(|m| m.effective())
+            .filter(|m| !m.version.is_empty() && !m.dir.as_os_str().is_empty())
+            .ok_or_else(unverified)?;
+        let key = (module.path.clone(), module.version.clone());
+        if ext.go_sum.zip_hash(&module.path, &module.version).is_none()
+            || !ext.zip_urls.contains_key(&key)
+        {
+            return Err(GoGraphError::MissingGoSumEntry {
+                package: package.import_path.clone(),
+                module: module.path.clone(),
+                version: module.version.clone(),
+            });
+        }
+        let rel = package
+            .dir
+            .strip_prefix(&module.dir)
+            .map_err(|_| unverified())?;
+        let subpath = rel
+            .to_str()
+            .ok_or_else(|| GoGraphError::NonUtf8Directory(rel.to_owned()))?
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        by_module.entry(key).or_default().push((package, subpath));
+    }
+
+    let mut labels = BTreeMap::new();
+    let mut grouped = BTreeMap::new();
+    for ((mod_path, mod_ver), pkgs) in by_module {
+        let virtual_dir = external_module_dir(ext.module_scope, &mod_path, &mod_ver)?;
+        let dir_str = virtual_dir.to_string_lossy().replace('\\', "/");
+        let mut used_names = BTreeSet::from(["module".to_owned()]);
+        let mut mod_pkgs = Vec::with_capacity(pkgs.len());
+        for (package, subpath) in pkgs {
+            let base = external_target_name(&subpath, package.name == "main");
+            let target_name = if used_names.insert(base.clone()) {
+                base
+            } else {
+                let disambiguated = format!("{base}_{}", short_key_hash(&subpath));
+                used_names.insert(disambiguated.clone());
+                disambiguated
+            };
+            labels.insert(
+                package.import_path.clone(),
+                ExternalLabel {
+                    subpath,
+                    full_label: format!("//{dir_str}:{target_name}"),
+                    target_name,
+                },
+            );
+            mod_pkgs.push(package);
+        }
+        grouped.insert((mod_path, mod_ver), (virtual_dir, mod_pkgs));
+    }
+    Ok((labels, grouped))
+}
+
+/// Replaces non-identifier characters in a Go path segment for safe virtual package/target names.
+fn sanitize_segment(segment: &str) -> String {
+    segment
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Builds the cell-relative virtual package path for one external Go module.
+fn external_module_dir(scope: &str, module: &str, version: &str) -> Result<PathBuf, GoGraphError> {
+    let raw_tail = module
+        .rsplit('/')
+        .next()
+        .filter(|segment| !segment.is_empty())
+        .ok_or_else(|| GoGraphError::InvalidModulePath(module.to_owned()))?;
+    let leaf = format!(
+        "{VIRTUAL_MODULE_PREFIX}{}_{}",
+        sanitize_segment(raw_tail),
+        short_key_hash(&format!("{module}@{version}"))
+    );
+    Ok(if scope.is_empty() {
+        PathBuf::from(leaf)
+    } else {
+        Path::new(scope).join(leaf)
+    })
+}
+
+/// Builds a readable single-component target name for a package inside an external module.
+fn external_target_name(subpath: &str, is_main: bool) -> String {
+    if subpath.is_empty() {
+        return if is_main { "bin" } else { "lib" }.to_owned();
+    }
+    let prefix = if is_main { "bin" } else { "pkg" };
+    format!("{prefix}_{}", sanitize_segment(subpath))
+}
+
+/// Filters out the standard library and validates every package under `root`.
 fn lower_packages(
     listed: &BTreeMap<String, ListedPackage>,
     root: &SyncRoot<'_>,
@@ -185,7 +382,7 @@ fn lower_packages(
     Ok(lowered)
 }
 
-/// Converts one SDK package into a repository-relative Bessemer package.
+/// Converts one SDK package into a validated Bessemer package.
 fn lower_package(
     package: &ListedPackage,
     listed: &BTreeMap<String, ListedPackage>,
@@ -220,6 +417,102 @@ fn lower_package(
         external_test_embed_files: selected_files(package, &package.x_test_embed_files),
         modules,
     })
+}
+
+/// Groups verified external packages by module and assigns archive sub-target keys.
+fn lower_external_modules(
+    listed: &BTreeMap<String, ListedPackage>,
+    root: &SyncRoot<'_>,
+    external: Option<&ExternalModuleContext<'_>>,
+    grouped: GroupedModules<'_>,
+) -> Result<Vec<ExternalGoModule>, GoGraphError> {
+    let Some(ext) = external else {
+        return Ok(Vec::new());
+    };
+    let mut modules = Vec::with_capacity(grouped.len());
+    for ((mod_path, mod_ver), (virtual_dir, pkg_list)) in grouped {
+        let missing = || GoGraphError::MissingGoSumEntry {
+            package: mod_path.clone(),
+            module: mod_path.clone(),
+            version: mod_ver.clone(),
+        };
+        let key = (mod_path.clone(), mod_ver.clone());
+        let h1 = ext
+            .go_sum
+            .zip_hash(&mod_path, &mod_ver)
+            .ok_or_else(missing)?
+            .to_owned();
+        let url = ext.zip_urls.get(&key).ok_or_else(missing)?.clone();
+
+        let mut all_rel_paths = BTreeSet::new();
+        let mut prepared = Vec::with_capacity(pkg_list.len());
+        for package in pkg_list {
+            let ext_label = &root.external_labels[&package.import_path];
+            reject_unsupported_sources(package)?;
+            let sources = package_sources(package);
+            validate_package_sources(package, &sources)?;
+            let map_rels = |files: &[String]| -> Vec<String> {
+                files
+                    .iter()
+                    .map(|f| join_module_rel(&ext_label.subpath, f))
+                    .collect()
+            };
+            let src_rels = map_rels(&sources);
+            let embed_rels = map_rels(&package.embed_files);
+            all_rel_paths.extend(src_rels.iter().chain(&embed_rels).cloned());
+            let deps = dependency_labels(package, &package.imports, listed, root)?;
+            prepared.push((package, ext_label, src_rels, embed_rels, deps));
+        }
+
+        let mut path_to_key = BTreeMap::new();
+        let mut files = BTreeMap::new();
+        for (index, rel) in all_rel_paths.into_iter().enumerate() {
+            let key = format!("f{index}");
+            path_to_key.insert(rel.clone(), key.clone());
+            files.insert(key, rel);
+        }
+
+        let subtarget_refs = |rels: &[String]| {
+            rels.iter()
+                .map(|r| format!(":module[{}]", path_to_key[r]))
+                .collect()
+        };
+        let packages = prepared
+            .into_iter()
+            .map(
+                |(package, ext_label, src_rels, embed_rels, dependencies)| ExternalGoPackage {
+                    target_name: ext_label.target_name.clone(),
+                    import_path: package.import_path.clone(),
+                    is_main: package.name == "main",
+                    package_root: join_module_rel("src", &ext_label.subpath),
+                    srcs: subtarget_refs(&src_rels),
+                    embed_srcs: subtarget_refs(&embed_rels),
+                    dependencies,
+                    modules: build_info::module_lines(package),
+                },
+            )
+            .collect();
+
+        modules.push(ExternalGoModule {
+            relative_dir: virtual_dir,
+            module: mod_path,
+            version: mod_ver,
+            h1,
+            url,
+            files,
+            packages,
+        });
+    }
+    Ok(modules)
+}
+
+/// Joins a non-empty prefix with a relative path component.
+fn join_module_rel(prefix: &str, suffix: &str) -> String {
+    match (prefix.is_empty(), suffix.is_empty()) {
+        (true, _) => suffix.to_owned(),
+        (_, true) => prefix.to_owned(),
+        (false, false) => format!("{prefix}/{suffix}"),
+    }
 }
 
 /// Rejects source classes that Bessemer's Go rules cannot compile correctly.
@@ -331,7 +624,7 @@ fn package_sources(package: &ListedPackage) -> Vec<String> {
     sources.into_iter().collect()
 }
 
-/// Maps Go imports to stable labels while rejecting packages outside the repository.
+/// Maps Go imports to stable local or verified external labels.
 fn dependency_labels(
     package: &ListedPackage,
     imports: &[String],
@@ -349,13 +642,16 @@ fn dependency_labels(
         if dependency.standard {
             continue;
         }
-        if !dependency.dir.starts_with(root.root) {
-            return Err(GoGraphError::NonVendoredDependency {
+        if dependency.dir.starts_with(root.root) {
+            labels.insert(target_label(&dependency.dir, &dependency.name, root)?);
+        } else if let Some(ext) = root.external_labels.get(import) {
+            labels.insert(ext.full_label.clone());
+        } else {
+            return Err(GoGraphError::UnverifiedExternalDependency {
                 package: package.import_path.clone(),
                 dependency: import.clone(),
             });
         }
-        labels.insert(target_label(&dependency.dir, &dependency.name, root)?);
     }
     Ok(labels.into_iter().collect())
 }
@@ -381,21 +677,34 @@ fn target_label(dir: &Path, name: &str, root: &SyncRoot<'_>) -> Result<String, G
     Ok(format!("//{path}:{target}"))
 }
 
-/// Orders packages with Kahn's algorithm and fails if the SDK graph is cyclic.
+/// Orders repo-local packages with Kahn's algorithm and rejects cycles across local and external nodes.
 fn topological_order(
     packages: BTreeMap<String, GoPackage>,
+    external_modules: &[ExternalGoModule],
 ) -> Result<Vec<GoPackage>, GoGraphError> {
-    let label_to_import = packages
+    let mut label_to_import: BTreeMap<String, String> = packages
         .iter()
         .map(|(import, package)| (package.label.clone(), import.clone()))
-        .collect::<BTreeMap<_, _>>();
-    let mut incoming = packages
-        .keys()
-        .map(|import| (import.clone(), 0))
-        .collect::<BTreeMap<_, _>>();
+        .collect();
+    let mut deps_by_import: BTreeMap<String, &[String]> = packages
+        .iter()
+        .map(|(import, package)| (import.clone(), package.dependencies.as_slice()))
+        .collect();
+    for module in external_modules {
+        let dir = module.relative_dir.to_string_lossy().replace('\\', "/");
+        for pkg in &module.packages {
+            label_to_import.insert(
+                format!("//{dir}:{}", pkg.target_name),
+                pkg.import_path.clone(),
+            );
+            deps_by_import.insert(pkg.import_path.clone(), pkg.dependencies.as_slice());
+        }
+    }
+    let mut incoming: BTreeMap<String, usize> =
+        deps_by_import.keys().map(|i| (i.clone(), 0)).collect();
     let mut consumers = BTreeMap::<String, BTreeSet<String>>::new();
-    for (consumer, package) in &packages {
-        for dependency in &package.dependencies {
+    for (consumer, deps) in &deps_by_import {
+        for dependency in *deps {
             let Some(dependency) = label_to_import.get(dependency) else {
                 continue;
             };
@@ -414,8 +723,12 @@ fn topological_order(
         .map(|(import, _)| import.clone())
         .collect::<BTreeSet<_>>();
     let mut ordered = Vec::with_capacity(packages.len());
+    let mut visited = 0usize;
     while let Some(import) = ready.pop_first() {
-        ordered.push(packages[&import].clone());
+        visited += 1;
+        if let Some(pkg) = packages.get(&import) {
+            ordered.push(pkg.clone());
+        }
         for consumer in consumers.get(&import).into_iter().flatten() {
             let count = incoming
                 .get_mut(consumer)
@@ -426,7 +739,7 @@ fn topological_order(
             }
         }
     }
-    if ordered.len() != packages.len() {
+    if visited != deps_by_import.len() {
         let cycle = incoming
             .into_iter()
             .filter(|(_, count)| *count > 0)

@@ -28,11 +28,21 @@ pub(crate) enum GoGraphError {
     )]
     MissingDependency { package: String, dependency: String },
     #[error(
-        "Go dependency `{dependency}` imported by `{package}` is outside the repository; run `go mod vendor` before `bsmr go sync`"
+        "Go module `{module}@{version}` required by `{package}` has no `h1:` entry in `go.sum`; run `go mod tidy`"
     )]
-    NonVendoredDependency { package: String, dependency: String },
+    MissingGoSumEntry {
+        package: String,
+        module: String,
+        version: String,
+    },
+    #[error(
+        "Go dependency `{dependency}` imported by `{package}` is outside the repository and has no verified `go.sum` module archive; run `go mod tidy`"
+    )]
+    UnverifiedExternalDependency { package: String, dependency: String },
     #[error("Go package `{package}` contains unsupported source files: {files:?}")]
     UnsupportedSources { package: String, files: Vec<String> },
+    #[error("Go module path `{0}` has an empty final path segment")]
+    InvalidModulePath(String),
     #[error("Go package `{package}` returned an unsafe {kind} path `{path}`")]
     UnsafeSourcePath {
         package: String,

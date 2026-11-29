@@ -22,6 +22,7 @@ use bsmr_common::go_manifests::manifest_path;
 use bsmr_common::go_manifests::module_index_path;
 
 use crate::commands::go::GoTarget;
+use crate::commands::go_graph::ExternalGoModule;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_graph::GoPackage;
 
@@ -177,7 +178,63 @@ fn expected_manifests(
             render_manifest(package, build_tags, cgo_enabled, target)?,
         );
     }
+    for module in graph.external_modules() {
+        let path = manifest_path(state_dir, cell_name, &module.relative_dir);
+        expected.insert(
+            path,
+            render_external_module_manifest(module, build_tags, cgo_enabled, target)?,
+        );
+    }
     Ok(expected)
+}
+
+/// Renders one `go.sum`-verified external Go module as a `go_module_archive` plus package rules.
+fn render_external_module_manifest(
+    module: &ExternalGoModule,
+    build_tags: &[String],
+    cgo_enabled: bool,
+    target: GoTarget,
+) -> Result<String, GoManifestError> {
+    let mut out = format!(
+        "{GENERATED_MARKER}\n\nload(\"@prelude//go/native:module.bzl\", \"go_module_archive\")\n\ngo_module_archive(\n"
+    );
+    render_scalar(&mut out, "name", "module")?;
+    render_scalar(&mut out, "module", &module.module)?;
+    render_scalar(&mut out, "version", &module.version)?;
+    render_scalar(&mut out, "h1", &module.h1)?;
+    render_scalar(&mut out, "url", &module.url)?;
+    render_dict(&mut out, "files", &module.files)?;
+    out.push_str(")\n");
+    for pkg in &module.packages {
+        out.push_str(if pkg.is_main {
+            "\ngo_binary(\n"
+        } else {
+            "\ngo_library(\n"
+        });
+        render_scalar(&mut out, "name", &pkg.target_name)?;
+        render_scalar(&mut out, "package_name", &pkg.import_path)?;
+        render_scalar(&mut out, "package_root", &pkg.package_root)?;
+        render_list(&mut out, "srcs", &pkg.srcs)?;
+        render_list(&mut out, "embed_srcs", &pkg.embed_srcs)?;
+        if cgo_enabled {
+            render_scalar(&mut out, "header_namespace", "")?;
+        }
+        if pkg.is_main {
+            render_list(&mut out, "build_tags", build_tags)?;
+        }
+        render_list(&mut out, "modules", &pkg.modules)?;
+        render_list(&mut out, "deps", &pkg.dependencies)?;
+        let cgo_attr = if pkg.is_main {
+            "cgo_enabled"
+        } else {
+            "override_cgo_enabled"
+        };
+        render_bool(&mut out, cgo_attr, cgo_enabled);
+        render_list(&mut out, "visibility", &["PUBLIC".to_owned()])?;
+        render_list(&mut out, "target_compatible_with", &target.constraints())?;
+        out.push_str(")\n");
+    }
+    Ok(out)
 }
 
 /// Validates previously synced state-root manifests without mutating disk.
@@ -465,6 +522,27 @@ fn render_list(output: &mut String, name: &str, values: &[String]) -> Result<(),
         output.push_str(&format!("        {value},\n"));
     }
     output.push_str("    ],\n");
+    Ok(())
+}
+
+/// Renders a quoted string dictionary attribute in sorted key order.
+fn render_dict(
+    output: &mut String,
+    name: &str,
+    entries: &BTreeMap<String, String>,
+) -> Result<(), GoManifestError> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    output.push_str(&format!("    {name} = {{\n"));
+    for (key, value) in entries {
+        let key =
+            serde_json::to_string(key).map_err(|e| GoManifestError::Serialize(e.to_string()))?;
+        let value =
+            serde_json::to_string(value).map_err(|e| GoManifestError::Serialize(e.to_string()))?;
+        output.push_str(&format!("        {key}: {value},\n"));
+    }
+    output.push_str("    },\n");
     Ok(())
 }
 

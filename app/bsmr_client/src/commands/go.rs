@@ -34,6 +34,7 @@ use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 
+use crate::commands::go_graph::ExternalModuleContext;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_manifest::SyncMode;
 use crate::commands::go_manifest::SyncReport;
@@ -269,9 +270,11 @@ async fn sync_module(
             message: error.to_string(),
         })?;
     let gomodcache = scratch.path().join("modules");
-    if !vendored {
-        go_mod_cache::prepare_verified_gomodcache(&root, &go, &gomodcache).await?;
-    }
+    let verified = if vendored {
+        None
+    } else {
+        Some(go_mod_cache::prepare_verified_gomodcache(&root, &go, &gomodcache).await?)
+    };
     // An empty graph is a valid SDK answer: synchronization then retires every manifest it
     // owns. `go list` without patterns would list `.`, which fails in a root without Go files.
     let output = if patterns.is_empty() {
@@ -290,7 +293,21 @@ async fn sync_module(
         )?
     };
     let (cell_name, cell_root, module_rel) = module_cell_context(&root, project_root)?;
-    let graph = GoGraph::from_go_list(&output, &cell_root, "")?;
+    let scope = root
+        .strip_prefix(&cell_root)
+        .map_err(|_| GoCommandError::Io {
+            operation: "resolve module path within cell root",
+            path: root.clone(),
+            message: format!("not inside {}", cell_root.display()),
+        })?
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    let ext_ctx = verified.as_ref().map(|c| ExternalModuleContext {
+        module_scope: &scope,
+        go_sum: &c.go_sum,
+        zip_urls: &c.zip_urls,
+    });
+    let graph = GoGraph::from_go_list_with_modules(&output, &cell_root, "", ext_ctx.as_ref())?;
     refuse_in_tree_manifests(&cell_root, &buildfile, &graph)?;
     let state_dir = go_manifests_directory(project_root.root())?;
     let report = sync_manifests(
@@ -303,7 +320,7 @@ async fn sync_module(
         target,
         mode,
     )?;
-    Ok((graph.packages().len(), report))
+    Ok((graph.total_packages(), report))
 }
 
 /// Synchronizes the SDK graph into frontend-owned build manifests in the state root.

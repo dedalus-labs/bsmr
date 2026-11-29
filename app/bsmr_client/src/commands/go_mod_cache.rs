@@ -5,6 +5,7 @@
 
 // Fetches, h1-verifies, and caches Go modules from go.sum into Bessemer state.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -35,6 +36,14 @@ use futures::stream;
 
 const MAX_CONCURRENT_FETCHES: usize = 16;
 const VERIFIED_MARKER: &str = ".bsmr-verified";
+
+/// Verified `go.sum` table and resolved proxy download URLs for one synchronization.
+pub(crate) struct VerifiedModCache {
+    /// Parsed `go.sum` hashes used to validate every external package returned by `go list`.
+    pub(crate) go_sum: GoSum,
+    /// Proxy `.zip` URL that satisfied each `(module, version)` entry.
+    pub(crate) zip_urls: BTreeMap<(String, String), String>,
+}
 
 /// Shared state passed to concurrent module fetch tasks.
 struct FetchContext {
@@ -97,10 +106,13 @@ pub(crate) async fn prepare_verified_gomodcache(
     module_root: &Path,
     go_binary: &Path,
     gomodcache: &Path,
-) -> Result<(), GoModCacheError> {
+) -> Result<VerifiedModCache, GoModCacheError> {
     let go_sum = GoSum::load_from_root(module_root, go_binary)?;
     if go_sum.zip_hashes().is_empty() && go_sum.mod_hashes().is_empty() {
-        return Ok(());
+        return Ok(VerifiedModCache {
+            go_sum,
+            zip_urls: BTreeMap::new(),
+        });
     }
     let proxies = go_proxy_from_toolchain(go_binary)?;
     let digest_config = http_cache_digest_config()?;
@@ -133,19 +145,25 @@ pub(crate) async fn prepare_verified_gomodcache(
         result?;
     }
 
-    let zip_results: Vec<Result<String, GoModCacheError>> =
+    let zip_results: Vec<Result<((String, String), String), GoModCacheError>> =
         stream::iter(go_sum.zip_hashes().iter())
             .map(|((m, v), h)| {
                 let (ctx, m, v, h) = (Arc::clone(&ctx), m.clone(), v.clone(), h.clone());
-                async move { ensure_zip_module(&ctx, &m, &v, &h).await }
+                async move {
+                    let url = ensure_zip_module(&ctx, &m, &v, &h).await?;
+                    Ok(((m, v), url))
+                }
             })
             .buffer_unordered(MAX_CONCURRENT_FETCHES)
             .collect()
             .await;
+
+    let mut zip_urls = BTreeMap::new();
     for result in zip_results {
-        drop(result?);
+        let (key, url) = result?;
+        zip_urls.insert(key, url);
     }
-    Ok(())
+    Ok(VerifiedModCache { go_sum, zip_urls })
 }
 
 /// Ensures one verified `.mod` file is cached and linked into `gomodcache`.
