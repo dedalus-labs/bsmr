@@ -138,13 +138,13 @@ try {
 	await run(executable, ["init"], options);
 	const configPath = join(cwd, ".bsmr");
 	const config = readFileSync(configPath, "utf8");
-	assert.match(config, /toolchains = root/);
+	assert.equal(config, "");
 	await run(executable, ["go", "toolchain", "--version", version], options);
 	await run(executable, ["kill"], options);
 	await run(executable, ["go", "sync"], options);
 	if (prelude !== undefined) {
 		await run(executable, ["expand-external-cell", "prelude"], options);
-		writeFileSync(configPath, readFileSync(configPath, "utf8").replace("  prelude = bundled\n", ""));
+		writeFileSync(configPath, readFileSync(configPath, "utf8") + "\n[external_cells]\nprelude = disabled\n");
 		for (const directory of ["go", "go_bootstrap", "toolchains/go"]) {
 			cpSync(join(prelude, directory), join(cwd, "prelude", directory), { recursive: true });
 		}
