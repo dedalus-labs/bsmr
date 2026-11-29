@@ -48,7 +48,6 @@ use bsmr_client_ctx::argfiles::expand_argv;
 use bsmr_client_ctx::client_ctx::BsmrSubcommand;
 use bsmr_client_ctx::client_ctx::ClientCommandContext;
 use bsmr_client_ctx::client_metadata::ClientMetadata;
-use bsmr_client_ctx::client_metadata::parse_client_metadata;
 use bsmr_client_ctx::common::BsmrArgMatches;
 use bsmr_client_ctx::exit_result::ExitResult;
 use bsmr_client_ctx::immediate_config::ImmediateConfigContext;
@@ -92,12 +91,10 @@ fn parse_isolation_dir(s: &str) -> bsmr_error::Result<FileNameBuf> {
 #[derive(Clone, Debug, clap::Parser)]
 #[clap(next_help_heading = "Universal Options")]
 struct BeforeSubcommandOptions {
-    /// The name of the directory that Bessemer creates within bsmr-out for writing outputs and daemon
-    /// information. If one is not provided, Bessemer creates a directory with the default name.
+    /// Isolation directory name for build outputs and daemon state under the user output root.
     ///
     /// Instances of Bessemer share a daemon if and only if their isolation directory is identical.
-    /// The isolation directory also influences the output paths provided by Bessemer,
-    /// and as a result using a non-default isolation dir will cause cache misses (and slower builds).
+    /// Using a non-default isolation directory isolates outputs and caches.
     #[clap(
         value_parser = bsmr_error_clap_parser(parse_isolation_dir),
         env("BSMR_ISOLATION_DIR"),
@@ -128,18 +125,7 @@ struct BeforeSubcommandOptions {
     )]
     verbosity: Verbosity,
 
-    /// The oncall executing this command
-    #[clap(long, global = true)]
-    oncall: Option<String>,
-
-    /// Metadata key-value pairs to inject into Bessemer's logging. Client metadata must be of the
-    /// form `key=value`, where `key` is a snake_case identifier, and will be sent to backend
-    /// datasets.
-    #[clap(long, global = true, value_parser = bsmr_error_clap_parser(parse_client_metadata))]
-    client_metadata: Vec<ClientMetadata>,
-
-    /// Agent context key=value pairs for telemetry.
-    /// Used by AI agents to pass structured metadata. Schema is defined via bsmrconfig.
+    /// Agent context key=value pairs for structured metadata (schema defined in `.bsmr`).
     /// Entries can be comma-separated or passed as separate flags.
     /// Examples:
     ///   --agent-context intent=fix,attempt=2,prior_error=missing_target
@@ -149,15 +135,8 @@ struct BeforeSubcommandOptions {
 
     /// Do not launch a daemon process, run bsmr server in client process.
     ///
-    /// Note even when running in no-bsmrd mode, it still writes state files.
-    /// In particular, this command effectively kills bsmrd process
-    /// running with the same isolation directory.
-    ///
     /// This is an unsupported option used only for development work.
     #[clap(env("BSMR_NO_BSMRD"), long, global(true), hide(true))]
-    // Env var is BSMR_NO_BSMRD instead of NO_BSMRD env var from legacy because no bsmrd
-    // is not supported for production work for bsmr and lots of places already set
-    // NO_BSMRD=1 for legacy.
     no_daemon: bool,
 
     /// Print bsmr wrapper help.
@@ -266,15 +245,6 @@ pub fn exec(process: ProcessContext<'_>) -> ExitResult {
     };
     let mut opt = ParsedArgv::parse(argv, matches)?;
 
-    let client_metadata = ClientMetadata::from_env()?;
-    if !client_metadata.is_empty() {
-        // insert the `client_metadata` at the beginning of the list, so that the client id metadata from the env var could be overridden by the cli arg
-        opt.opt
-            .common_opts
-            .client_metadata
-            .splice(0..0, client_metadata);
-    }
-
     let agent_env_metadata = AgentContextEntry::from_env()?;
     if !agent_env_metadata.is_empty() {
         opt.opt
@@ -283,41 +253,6 @@ pub fn exec(process: ProcessContext<'_>) -> ExitResult {
             .splice(0..0, agent_env_metadata);
     }
 
-    // If --client-metadata=? was not set and from_env did not find "id", then
-    // if we are running in a terminal, we add id=terminal-fallback to
-    // opt.opt.common_opts.client_metadata to transmit to scuba that the client
-    // is an end user: https://fburl.com/scuba/bsmr_builds/n4klo51d
-    let has_client_id = opt
-        .opt
-        .common_opts
-        .client_metadata
-        .iter()
-        .any(|m| m.key == "id");
-
-    if !has_client_id {
-        use std::io::IsTerminal;
-        let client_id = if std::io::stdin().is_terminal() {
-            Some("terminal-fallback")
-        } else {
-            // Check if running from VSCode
-            let is_vscode = std::env::var("VSCODE_PID")
-                .ok()
-                .is_some_and(|v| !v.is_empty())
-                || std::env::var("TERM_PROGRAM").ok().as_deref() == Some("vscode");
-            if is_vscode {
-                Some("vscode-fallback")
-            } else {
-                None
-            }
-        };
-
-        if let Some(val) = client_id {
-            opt.opt.common_opts.client_metadata.push(ClientMetadata {
-                key: "id".to_owned(),
-                value: val.to_owned(),
-            });
-        }
-    }
     opt.exec(process, &immediate_config)
 }
 
@@ -376,48 +311,55 @@ pub(crate) enum CommandKind {
     #[cfg(not(client_only))]
     #[clap(hide = true)]
     InternalTestRunner(crate::commands::internal_test_runner::InternalTestRunnerCommand),
-    #[clap(subcommand)]
-    Audit(AuditCommand),
-    Aquery(AqueryCommand),
     Build(BuildCommand),
-    Bxl(BxlCommand),
-    // TODO(nga): implement `bsmr help-bsmrconfig` too
-    //   https://www.internalfb.com/tasks/?t=183528129
-    HelpEnv(HelpEnvCommand),
     Test(TestCommand),
-    Cquery(CqueryCommand),
-    Init(InitCommand),
-    Deps(DepsCommand),
-    ExpandExternalCell(ExpandExternalCellsCommand),
-    Go(GoCommand),
-    Install(InstallCommand),
-    Kill(KillCommand),
-    Killall(KillallCommand),
-    Root(RootCommand),
-    /// Alias for `uquery`.
-    Query(UqueryCommand),
     Run(RunCommand),
-    Server(ServerCommand),
-    Status(StatusCommand),
-    #[clap(subcommand)]
-    Starlark(StarlarkCommand),
-    /// Alias for `utargets`.
+    Clean(CleanCommand),
+    Init(InitCommand),
     Targets(TargetsCommand),
-    Utargets(TargetsCommand),
+    Query(UqueryCommand),
+    Deps(DepsCommand),
+    Go(GoCommand),
+    Root(RootCommand),
+    Status(StatusCommand),
+    Kill(KillCommand),
+    #[clap(subcommand)]
+    Log(LogCommand),
+    #[clap(subcommand, hide = true)]
+    Audit(AuditCommand),
+    #[clap(hide = true)]
+    Aquery(AqueryCommand),
+    #[clap(hide = true)]
+    Bxl(BxlCommand),
+    #[clap(hide = true)]
+    HelpEnv(HelpEnvCommand),
+    #[clap(hide = true)]
+    Cquery(CqueryCommand),
+    #[clap(hide = true)]
+    ExpandExternalCell(ExpandExternalCellsCommand),
+    #[clap(hide = true)]
+    Install(InstallCommand),
+    #[clap(hide = true)]
+    Killall(KillallCommand),
+    #[clap(hide = true)]
+    Server(ServerCommand),
+    #[clap(subcommand, hide = true)]
+    Starlark(StarlarkCommand),
+    #[clap(hide = true)]
     Ctargets(ConfiguredTargetsCommand),
-    Uquery(UqueryCommand),
     #[clap(subcommand, hide = true)]
     Debug(DebugCommand),
     #[clap(hide = true)]
     Complete(bsmr_cmd_completion_client::complete::CompleteCommand),
+    #[clap(hide = true)]
     Completion(bsmr_cmd_completion_client::completion::CompletionCommand),
+    #[clap(hide = true)]
     Docs(bsmr_cmd_docs_client::DocsCommand),
-    #[clap(subcommand)]
+    #[clap(subcommand, hide = true)]
     Profile(ProfileCommand),
-    Clean(CleanCommand),
-    #[clap(subcommand)]
-    Log(LogCommand),
+    #[clap(hide = true)]
     Lsp(LspCommand),
+    #[clap(hide = true)]
     Subscribe(SubscribeCommand),
 }
 
@@ -522,6 +464,7 @@ impl CommandKind {
             None
         };
 
+        let client_metadata = ClientMetadata::from_env()?;
         let command_ctx = ClientCommandContext::new(
             fb,
             immediate_config,
@@ -535,8 +478,8 @@ impl CommandKind {
             &mut shared.stdin,
             &mut shared.restarter,
             runtime,
-            common_opts.oncall,
-            common_opts.client_metadata,
+            None,
+            client_metadata,
             common_opts.isolation_dir,
             common_opts.agent_context,
         );
@@ -566,21 +509,14 @@ impl CommandKind {
             CommandKind::Killall(cmd) => command_ctx.exec(cmd, matches, events_ctx),
             CommandKind::Clean(cmd) => cmd.exec(matches, command_ctx, events_ctx),
             CommandKind::Root(cmd) => cmd.exec(matches, command_ctx).into(),
-            CommandKind::Query(cmd) => {
-                bsmr_client_ctx::eprintln!(
-                    "WARNING: \"bsmr query\" is an alias for \"bsmr uquery\". Consider using \"bsmr cquery\" or \"bsmr uquery\" explicitly."
-                )?;
-                command_ctx.exec(cmd, matches, events_ctx)
-            }
+            CommandKind::Query(cmd) => command_ctx.exec(cmd, matches, events_ctx),
             CommandKind::Server(cmd) => command_ctx.exec(cmd, matches, events_ctx),
             CommandKind::Status(cmd) => cmd.exec(matches, command_ctx).into(),
             CommandKind::Targets(cmd) => command_ctx.exec(cmd, matches, events_ctx),
-            CommandKind::Utargets(cmd) => command_ctx.exec(cmd, matches, events_ctx),
             CommandKind::Ctargets(cmd) => command_ctx.exec(cmd, matches, events_ctx),
             CommandKind::Audit(cmd) => command_ctx.exec(cmd, matches, events_ctx),
             CommandKind::Starlark(cmd) => cmd.exec(matches, command_ctx, events_ctx),
             CommandKind::Run(cmd) => command_ctx.exec(cmd, matches, events_ctx),
-            CommandKind::Uquery(cmd) => command_ctx.exec(cmd, matches, events_ctx),
             CommandKind::Debug(cmd) => cmd.exec(matches, command_ctx, events_ctx),
             CommandKind::Complete(cmd) => cmd.exec(matches, command_ctx, events_ctx),
             CommandKind::Completion(cmd) => cmd.exec(Opt::command(), matches, command_ctx),
@@ -619,12 +555,10 @@ impl CommandKind {
             CommandKind::Server(cmd) => cmd.logging_name(),
             CommandKind::Status(_) => "status",
             CommandKind::Targets(cmd) => cmd.logging_name(),
-            CommandKind::Utargets(cmd) => cmd.logging_name(),
             CommandKind::Ctargets(cmd) => cmd.logging_name(),
             CommandKind::Audit(cmd) => cmd.logging_name(),
             CommandKind::Starlark(cmd) => cmd.command_name(),
             CommandKind::Run(cmd) => cmd.logging_name(),
-            CommandKind::Uquery(cmd) => cmd.logging_name(),
             CommandKind::Debug(_) => "debug",
             CommandKind::Complete(_) => "complete",
             CommandKind::Completion(_) => "completion",
@@ -664,7 +598,7 @@ mod tests {
         for command in ["build", "clean", "init", "test"] {
             assert!(help.contains(&format!("  {command} ")), "{help}");
         }
-        for command in ["audit", "cquery", "run", "starlark", "targets"] {
+        for command in ["deps", "go", "query", "run", "targets"] {
             assert!(!help.contains(&format!("  {command} ")), "{help}");
         }
         assert!(help.contains("bsmr --help"), "{help}");
@@ -672,12 +606,36 @@ mod tests {
     }
 
     #[test]
-    fn long_help_shows_the_complete_interface() {
+    fn long_help_shows_core_commands_only() {
         let help = help(&["bsmr", "--help"]);
 
-        for command in ["audit", "build", "cquery", "starlark", "targets"] {
+        for command in [
+            "build", "clean", "deps", "go", "init", "kill", "log", "query", "root", "run",
+            "status", "targets", "test",
+        ] {
             assert!(help.contains(&format!("  {command} ")), "{help}");
         }
+        for hidden in [
+            "uquery",
+            "utargets",
+            "aquery",
+            "cquery",
+            "ctargets",
+            "bxl",
+            "starlark",
+            "lsp",
+            "profile",
+            "subscribe",
+            "server",
+            "killall",
+            "help-env",
+            "expand-external-cell",
+        ] {
+            assert!(!help.contains(&format!("  {hidden} ")), "{help}");
+        }
         assert!(help.contains("--isolation-dir"), "{help}");
+        assert!(!help.contains("--oncall"), "{help}");
+        assert!(!help.contains("--client-metadata"), "{help}");
+        assert!(!help.contains("bsmr-out"), "{help}");
     }
 }

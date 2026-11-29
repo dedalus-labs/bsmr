@@ -36,18 +36,23 @@ workspace root has none, because its dependencies are shared workspace tooling.
 BSMR runs the package-local `vitest run` over the frozen install and the
 declared sources. The vitest exit status decides the result, so a failing test
 or a suite without test files fails `bsmr test`. A package that does not
-declare vitest has no test target, and `bsmr test` reports that no tests ran.
+declare vitest has no test target, and `bsmr test` fails because no tests ran.
 A package without `tsdown.config.ts` has no package target, so name its test
 target directly: `bsmr test apps/api:test`.
 
 Pass vitest options after `--test-arg`, for example
 `bsmr test apps/api -- --test-arg --testNamePattern adds`.
 
-vitest runs with a fixed environment: `CI=1`, `TZ=UTC`, the C locale, and no
-`PATH`, `HOME` or user variables. A workspace dependency is available as
-source only, so a test cannot import a dependency whose `exports` points at
-unbuilt output such as `dist`. BSMR caches a passing result and replays it
-until the package's sources or install change.
+vitest runs with a fixed environment: `CI=1`, `TZ=UTC`, the C locale, a scratch
+`HOME`, and a deterministic `PATH` containing only the pinned Node runtime, the
+package's `node_modules/.bin`, and `/usr/bin:/bin`. Workspace dependencies are
+available as source; a dependency without `tsdown.config.ts` whose
+`package.json` declares a `build` script and `exports`, `main`, or `types`
+under `dist/` is built automatically via `pnpm_task` and its `dist/` output is
+overlaid into consumers. Packages whose tests read files outside their package
+root may declare workspace-relative paths under `[typescript] test_inputs` in
+`.bsmr`. BSMR caches a passing result and replays it until the package's sources
+or install change.
 
 Run `bsmr build --help` for build options. The requirements below describe the
 supported workspace. Conventional packages need no `BUILD.bsmr` or Starlark file.

@@ -106,17 +106,6 @@ builds use, for example with `system_demo_toolchains(include_go = False)`.
 In both layouts the pin owns the names `go`, `go_bootstrap`, and
 `go_sdk_archive`; a build file that also declares one fails to load.
 
-Earlier releases generated `toolchains/BUILD.bsmr` and
-`toolchains/bsmr_go_toolchain.bzl` and acquired the SDK under `toolchains/`,
-whatever `toolchains//` named; later ones copied it into `.bsmr-go-sdk` beside
-the `toolchains//` package and committed `.bsmr-go-toolchain.json`. Add the
-`toolchain` pin to `go.mod` first. `bsmr go toolchain` then removes each of those files
-that still carries the generator's exact marker, and until it runs,
-`bsmr go toolchain --check` and `bsmr go sync` fail and name them. In a
-declared `toolchains` cell at `toolchains/`, the generated `BUILD.bsmr` defines
-the cell's package, so the command rewrites it to the toolchains it declared
-besides Go: `system_demo_toolchains(include_go = False)`.
-
 Generated manifests carry their source files, embed files, direct imports,
 build tags, cgo mode, canonical import path, and a strict ownership marker.
 Synchronization refuses to overwrite a human-owned build file. The

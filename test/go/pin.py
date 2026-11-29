@@ -120,7 +120,7 @@ def test_acquisition_uses_module_pin(project: Project) -> None:
 
 
 def test_acquisition_writes_no_sdk_copy(project: Project) -> None:
-    """Acquire and sync from the archive output, retiring only a marked earlier SDK copy."""
+    """Acquire and sync from the archive output without modifying project-tree files."""
     project.pin(directive="toolchain go1.26.1")
     shutil.copyfile(
         Path(__file__).parents[1] / "fixtures/go-action/main.go",
@@ -132,19 +132,7 @@ def test_acquisition_writes_no_sdk_copy(project: Project) -> None:
     project.succeed("go", "toolchain")
     assert "Go graph: 1 packages" in project.succeed("go", "sync")
     assert [path.name for path in user.iterdir()] == ["notes.txt"]
-    earlier = project.root / ".bsmr-go-tools"
-    assert not earlier.exists()
-    earlier.mkdir()
-    (earlier / ".bsmr-metadata.json").write_text(
-        json.dumps({"generated_by": "bsmr go toolchain", "state": "acquired"})
-    )
-    for command in [("toolchain", "--check"), ("sync", "--check")]:
-        result = project.run("go", *command)
-        assert result.returncode != 0
-        assert "run `bsmr go toolchain` to retire them" in result.stderr
-    project.succeed("go", "toolchain")
-    assert not earlier.exists()
-    assert (user / "notes.txt").read_bytes() == b"user-owned\n"
+    assert not (project.root / ".bsmr-go-tools").exists()
     assert "Go SDK verified: 1.26.1" in project.succeed("go", "toolchain", "--check")
     project.succeed("go", "sync", "--check")
 
@@ -208,22 +196,16 @@ def test_module_root_defines_the_toolchains_package(project: Project) -> None:
 
 
 def test_toolchain_commits_no_project_lock(project: Project) -> None:
-    """Acquire without a project lock, and retire only an earlier release's marked lock."""
+    """Acquire without writing a project lock and never delete an existing file."""
     project.pin(directive="toolchain go1.26.1")
     project.succeed("go", "toolchain")
     lock = project.root / ".bsmr-go-toolchain.json"
     assert not lock.exists()
-    lock.write_text(json.dumps({"generated_by": "bsmr go toolchain", "schema": 1}))
-    for command in [("toolchain", "--check"), ("sync", "--check")]:
-        result = project.run("go", *command)
-        assert result.returncode != 0
-        assert "run `bsmr go toolchain` to retire them" in result.stderr
-    project.succeed("go", "toolchain")
-    assert not lock.exists()
-    lock.write_text('{"note": "bsmr go toolchain"}\n')
+    existing = json.dumps({"generated_by": "bsmr go toolchain", "schema": 1})
+    lock.write_text(existing)
     assert "Go SDK verified: 1.26.1" in project.succeed("go", "toolchain", "--check")
     project.succeed("go", "toolchain")
-    assert lock.read_text() == '{"note": "bsmr go toolchain"}\n'
+    assert lock.read_text() == existing
 
 
 def test_sdk_is_an_action_input(project: Project) -> None:

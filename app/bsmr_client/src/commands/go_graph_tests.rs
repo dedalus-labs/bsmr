@@ -125,39 +125,44 @@ const MODULE_GRAPH: &str = r#"
 {"Dir":"/goroot/src/fmt","ImportPath":"fmt","Name":"fmt","Goroot":true,"Standard":true}
 "#;
 
-/// Invariant: an executable's module lines are those `go build` records in
-/// `debug.BuildInfo`: its own module as `mod`, `(devel)` when Go reports no version,
-/// then each other module reachable through production imports as `dep` in path
-/// order, a replaced module followed by its `=>` line, and no sums under vendoring.
+/// Invariant: each package records only its own `debug.BuildInfo` module lines
+/// (`mod` for executables, `dep` for libraries, `(devel)` when unversioned,
+/// followed by `=>` for replacements), so link rules can assemble transitive
+/// module info without repeating every dependency in binary manifests.
 ///
-/// Witness: `cmd/app` reaches `example.com/leaf` through two paths and
-/// `example.com/testonly` only through a test import; the first appears once with its
-/// replacement, the second not at all, and the library records no module lines.
+/// Witness: `cmd/app` records `mod`, `lib` and `dep/api` record `dep`, and
+/// `leaf` records `dep` plus its `=>` replacement.
 #[test]
-fn invariant_executable_records_linked_modules() {
+fn invariant_packages_record_their_own_module_lines() {
     let graph = GoGraph::from_go_list(MODULE_GRAPH.as_bytes(), Path::new("/repo"), "")
         .expect("valid graph");
-    let binary = graph
-        .packages()
-        .iter()
-        .find(|package| package.import_path() == "example.com/repo/cmd/app")
-        .expect("binary package");
-    let library = graph
-        .packages()
-        .iter()
-        .find(|package| package.import_path() == "example.com/repo/lib")
-        .expect("library package");
+    let find = |path: &str| {
+        graph
+            .packages()
+            .iter()
+            .find(|package| package.import_path() == path)
+            .expect(path)
+    };
 
     assert_eq!(
-        binary.modules(),
+        find("example.com/repo/cmd/app").modules(),
+        ["mod\texample.com/repo\t(devel)\t"]
+    );
+    assert_eq!(
+        find("example.com/repo/lib").modules(),
+        ["dep\texample.com/repo\t(devel)\t"]
+    );
+    assert_eq!(
+        find("example.com/dep/api").modules(),
+        ["dep\texample.com/dep\tv1.2.0\t"]
+    );
+    assert_eq!(
+        find("example.com/leaf").modules(),
         [
-            "mod\texample.com/repo\t(devel)\t",
-            "dep\texample.com/dep\tv1.2.0\t",
             "dep\texample.com/leaf\tv0.1.0",
             "=>\texample.com/fork\tv0.1.1\t",
         ]
     );
-    assert!(library.modules().is_empty());
 }
 
 /// Invariant: a tool built from a vendored module records that module, with its
