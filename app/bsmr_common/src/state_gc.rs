@@ -107,7 +107,7 @@ pub fn maintain_state_root(
     report.removed_http_blobs = removed_http;
     report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(reclaimed_http);
 
-    let _ = FileExt::unlock(&lock_file);
+    drop(FileExt::unlock(&lock_file));
     Ok(report)
 }
 
@@ -218,7 +218,7 @@ fn migrate_legacy_cache_root(state_root: &Path) -> bsmr_error::Result<usize> {
     }
 
     // Remove legacy_root only if completely empty so unknown user files are never deleted.
-    let _ = fs::remove_dir(&legacy_root);
+    drop(fs::remove_dir(&legacy_root));
     Ok(migrated)
 }
 
@@ -350,7 +350,7 @@ fn checkout_has_live_daemon(state_root: &Path, project_root: &Path) -> bool {
         };
         match FileExt::try_lock_exclusive(&file) {
             Ok(()) => {
-                let _ = FileExt::unlock(&file);
+                drop(FileExt::unlock(&file));
             }
             Err(error) if is_lock_contended(&error) => return true,
             Err(_) => return true,
@@ -399,7 +399,7 @@ fn collect_http_cache(state_root: &Path, max_bytes: u64) -> bsmr_error::Result<(
             if let Some(parent) = path.parent()
                 && parent != http_dir
             {
-                let _ = fs::remove_dir(parent);
+                drop(fs::remove_dir(parent));
             }
         }
     }
