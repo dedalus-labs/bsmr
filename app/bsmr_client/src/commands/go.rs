@@ -26,6 +26,7 @@ use bsmr_common::argv::Argv;
 use bsmr_common::argv::SanitizedArgv;
 use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
 use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use bsmr_common::native_toolchains::go_sdk_metadata_directory;
 use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
 
@@ -54,11 +55,11 @@ enum GoSubcommand {
 /// Options controlling exact official Go SDK selection.
 #[derive(Debug, clap::Parser)]
 struct GoToolchainCommand {
-    /// Exact stable release to select and acquire.
+    /// Require this version to match the exact Go pin in go.mod or go.work.
     #[clap(long)]
     version: Option<String>,
 
-    /// Update an existing lock to the latest stable release from go.dev.
+    /// Rejected: edit the Go pin in go.mod or go.work instead.
     #[clap(long, conflicts_with_all = ["check", "version"])]
     update: bool,
 
@@ -67,9 +68,65 @@ struct GoToolchainCommand {
     check: bool,
 }
 
+/// A supported Go source-selection target, independent of the SDK execution host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub(crate) enum GoTarget {
+    #[clap(name = "darwin/amd64")]
+    DarwinAmd64,
+    #[clap(name = "darwin/arm64")]
+    DarwinArm64,
+    #[clap(name = "linux/amd64")]
+    LinuxAmd64,
+    #[clap(name = "linux/arm64")]
+    LinuxArm64,
+}
+
+impl GoTarget {
+    /// Selects the Go target matching the current execution host.
+    fn host() -> Result<Self, GoCommandError> {
+        match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", "x86_64") => Ok(Self::DarwinAmd64),
+            ("macos", "aarch64") => Ok(Self::DarwinArm64),
+            ("linux", "x86_64") => Ok(Self::LinuxAmd64),
+            ("linux", "aarch64") => Ok(Self::LinuxArm64),
+            (os, arch) => Err(GoCommandError::UnsupportedTarget(format!("{os}/{arch}"))),
+        }
+    }
+
+    /// Returns the target names understood by the official Go SDK.
+    pub(crate) fn platform(self) -> (&'static str, &'static str) {
+        match self {
+            Self::DarwinAmd64 => ("darwin", "amd64"),
+            Self::DarwinArm64 => ("darwin", "arm64"),
+            Self::LinuxAmd64 => ("linux", "amd64"),
+            Self::LinuxArm64 => ("linux", "arm64"),
+        }
+    }
+
+    /// Constrains generated rules to the platform that selected their source files.
+    pub(crate) fn constraints(self) -> [String; 2] {
+        let os = match self {
+            Self::DarwinAmd64 | Self::DarwinArm64 => "macos",
+            Self::LinuxAmd64 | Self::LinuxArm64 => "linux",
+        };
+        let cpu = match self {
+            Self::DarwinAmd64 | Self::LinuxAmd64 => "x86_64",
+            Self::DarwinArm64 | Self::LinuxArm64 => "arm64",
+        };
+        [
+            format!("config//os/constraints:{os}"),
+            format!("config//cpu/constraints:{cpu}"),
+        ]
+    }
+}
+
 /// Options controlling deterministic Go package-graph synchronization.
 #[derive(Debug, clap::Parser)]
 struct GoSyncCommand {
+    /// Target GOOS/GOARCH for package selection. Defaults to the SDK execution host.
+    #[clap(long, value_enum)]
+    target: Option<GoTarget>,
+
     /// Verify generated manifests and their ownership index without changing files.
     #[clap(long)]
     check: bool,
@@ -108,34 +165,41 @@ impl GoCommand {
     }
 }
 
-/// Pins or verifies the SDK lock and the acquisition beside the `toolchains//` package.
+/// Records or verifies the pinned SDK's metadata; recording also materializes the archive.
+///
+/// Every flag check runs before the checkout changes, so a rejected request leaves
+/// earlier generated files in place.
 async fn configure_toolchain(
     command: GoToolchainCommand,
     ctx: &ClientCommandContext<'_>,
 ) -> bsmr_error::Result<()> {
+    let working_dir = ctx.working_dir.path().as_path();
+    if command.update {
+        return Err(
+            go_toolchain::GoToolchainError::ImplicitUpdate(go_toolchain::pin_file_name(
+                working_dir,
+            ))
+            .into(),
+        );
+    }
+    let pinned = go_toolchain::module_pin(working_dir)?;
+    if let Some(requested) = command.version.as_deref() {
+        go_toolchain::require_pin(&pinned, requested)?;
+    }
     let project_root = ctx.paths()?.project_root();
     let root = project_root.root().as_path();
     let toolchains = toolchains_directory(project_root).await?;
-    if command.check {
+    let lock = if command.check {
         go_toolchain::reject_leftovers(root, &toolchains)?;
+        go_toolchain::require_metadata(&go_sdk_metadata_directory()?, pinned.version())?
     } else {
+        let lock =
+            go_toolchain::select_metadata(&go_sdk_metadata_directory()?, pinned.version()).await?;
         go_toolchain::remove_leftovers(root, &toolchains)?;
-    }
-    let lock = go_toolchain::configure(
-        root,
-        command.version.as_deref(),
-        command.update,
-        command.check,
-    )
-    .await?;
-    if command.check {
-        go_toolchain::acquired_go(&toolchains, &lock)?;
-    } else {
-        go_toolchain::validate_acquisition_owners(&toolchains)?;
         go_toolchain::create_toolchains_package(&toolchains)?;
-        let sdk = materialize_sdk_archive(root)?;
-        go_toolchain::install_sdk(&toolchains, &sdk, &lock)?;
-    }
+        go_toolchain::sdk_go(&materialize_sdk_archive(root)?, &lock)?;
+        lock
+    };
     bsmr_client_ctx::println!(
         "Go SDK {}: {}",
         if command.check { "verified" } else { "pinned" },
@@ -159,10 +223,17 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
         return Err(GoCommandError::NoModule(root).into());
     }
     let project_root = ctx.paths()?.project_root();
+    let pinned = go_toolchain::module_pin(&root)?;
     let toolchains = futures::executor::block_on(toolchains_directory(project_root))?;
     go_toolchain::reject_leftovers(project_root.root().as_path(), &toolchains)?;
-    let lock = go_toolchain::read_lock(project_root.root().as_path())?;
-    let go = go_toolchain::acquired_go(&toolchains, &lock)?;
+    let lock = go_toolchain::require_metadata(&go_sdk_metadata_directory()?, pinned.version())?;
+    let host_target = GoTarget::host()?;
+    let target = command.target.unwrap_or(host_target);
+    if command.cgo && target != host_target {
+        return Err(GoCommandError::CrossCgoTarget.into());
+    }
+    let sdk = materialize_sdk_archive(project_root.root().as_path())?;
+    let go = go_toolchain::sdk_go(&sdk, &lock)?;
     let mut patterns = discover_patterns(&root)?;
     // Tool directives are part of the module's graph, so their packages are roots even
     // when they live only in the vendor tree that directory discovery skips.
@@ -174,7 +245,7 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
     let output = if patterns.is_empty() {
         Vec::new()
     } else {
-        run_go_list(&command, &root, &go, &patterns)?
+        run_go_list(&command, target, &root, &go, &patterns)?
     };
     let graph = GoGraph::from_go_list(&output, &root, &root_package(ctx)?)?;
     let mode = if command.check {
@@ -182,7 +253,15 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
     } else {
         SyncMode::Write
     };
-    let report = sync_manifests(&root, &graph, &buildfile, &command.tags, command.cgo, mode)?;
+    let report = sync_manifests(
+        &root,
+        &graph,
+        &buildfile,
+        &command.tags,
+        command.cgo,
+        target,
+        mode,
+    )?;
     bsmr_client_ctx::println!(
         "Go graph: {} packages, {} manifests written, {} removed",
         graph.packages().len(),
@@ -194,9 +273,9 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
 
 /// Resolves the directory of the package `toolchains//` names in the project configuration.
 ///
-/// The locked Go toolchain targets join that package when it is evaluated and read the SDK and
-/// bootstrap wrapper from these package-relative directories. `bsmr init` aliases `toolchains`
-/// to the root cell, so this is the project root unless a project declares its own cell.
+/// The locked Go toolchain targets join that package when it is evaluated, and earlier releases
+/// acquired the SDK beside them. `bsmr init` aliases `toolchains` to the root cell, so this is
+/// the project root unless a project declares its own cell.
 pub(super) async fn toolchains_directory(
     project_root: &ProjectRoot,
 ) -> bsmr_error::Result<PathBuf> {
@@ -295,6 +374,7 @@ pub(super) fn select_buildfile(
 /// Runs the exact Go SDK in offline, non-auto-upgrading mode.
 fn run_go_list(
     command: &GoSyncCommand,
+    target: GoTarget,
     root: &Path,
     go: &Path,
     patterns: &[String],
@@ -318,10 +398,13 @@ fn run_go_list(
         process.args(["-tags", &command.tags.join(",")]);
     }
     process.args(patterns);
+    let (os, arch) = target.platform();
     process
         .current_dir(root)
         .env_clear()
         .env("CGO_ENABLED", if command.cgo { "1" } else { "0" })
+        .env("GOOS", os)
+        .env("GOARCH", arch)
         .env("GOCACHE", scratch.path().join("cache"))
         .env("GOENV", "off")
         .env("GOFLAGS", "")
@@ -346,7 +429,7 @@ fn run_go_list(
     Ok(output.stdout)
 }
 
-/// Materializes the selected official archive during the explicit acquisition command.
+/// Materializes the locked official archive, which the build verifies against the lock.
 fn materialize_sdk_archive(root: &Path) -> Result<PathBuf, GoCommandError> {
     let executable =
         std::env::current_exe().map_err(|error| GoCommandError::CurrentExecutable {
@@ -493,6 +576,10 @@ fn validate_buildfile(buildfile: &str) -> Result<(), GoCommandError> {
 #[derive(Debug, bsmr_error::Error)]
 #[bsmr(tag = Input)]
 pub(super) enum GoCommandError {
+    #[error("unsupported Go synchronization target: {0}")]
+    UnsupportedTarget(String),
+    #[error("Go synchronization with --cgo requires the SDK execution host target")]
+    CrossCgoTarget,
     #[error("Go synchronization root `{0:?}` has neither go.mod nor go.work")]
     NoModule(PathBuf),
     #[error("Go synchronization root contains a non-UTF-8 entry `{0:?}`")]

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -18,44 +18,26 @@ assert.ok(binary, "pass the BSMR binary under test");
 const executable = resolve(binary);
 const version = process.argv[3] ?? "1.26.7";
 const prelude = process.argv[4];
+const fixtures = resolve(import.meta.dirname, "fixtures/go-native");
+const os = process.platform === "darwin" ? "darwin" : "linux";
+const arch = process.arch === "arm64" ? "arm64" : "amd64";
 const run = promisify(execFile);
 const root = realpathSync(mkdtempSync(join(tmpdir(), "bsmr-go-build-")));
 const cwd = join(root, "workspace");
 const env: NodeJS.ProcessEnv = { ...process.env, BSMR_LOCAL_CACHE_DIR: join(root, "cache") };
 const options = { cwd, env, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 };
 const workspaces = [cwd];
-mkdirSync(join(cwd, "cmd/probe"), { recursive: true });
-writeFileSync(join(cwd, "go.mod"), "module example.com/cache-probe\n\ngo 1.26.0\n");
-writeFileSync(join(cwd, "cmd/probe/main.go"), `package main
-import ("fmt"; _ "embed")
-//go:embed message.txt
-var message string
-func main() { fmt.Print(message) }
-`);
-writeFileSync(join(cwd, "cmd/probe/message.txt"), "original\n");
-writeFileSync(join(cwd, "cmd/probe/main_test.go"), `package main
-import "testing"
-func TestMessage(t *testing.T) { if message == "" { t.Fatal("empty embedded message") } }
-`);
+cpSync(join(fixtures, "workspace"), cwd, { recursive: true });
+writeFileSync(join(cwd, "go.mod"), `${readFileSync(join(cwd, "go.mod"), "utf8")}toolchain go${version}\n`);
 
 /** Build Go beside the Cargo and pnpm manifests that already define the root `toolchains//` package. */
 async function monorepo() {
 	const directory = join(root, "monorepo");
 	workspaces.push(directory);
 	cpSync(resolve(import.meta.dirname, "fixtures/go-tools"), directory, { recursive: true });
-	const files: Record<string, string> = {
-		"go.mod": readFileSync(join(directory, "go.mod"), "utf8").replace("module example.com/tools", "module example.com/monorepo"),
-		"svc/main.go": 'package main\nimport "fmt"\nfunc main() { fmt.Print("go beside rust\\n") }\n',
-		"Cargo.toml": '[package]\nname = "monorepo"\nversion = "0.1.0"\nedition = "2024"\n',
-		"Cargo.lock": 'version = 4\n\n[[package]]\nname = "monorepo"\nversion = "0.1.0"\n',
-		"rust-toolchain.toml": '[toolchain]\nchannel = "1.97.1"\n',
-		"src/main.rs": 'fn main() { println!("rust beside go"); }\n',
-		"package.json": '{ "name": "monorepo", "private": true }\n',
-	};
-	for (const [path, text] of Object.entries(files)) {
-		mkdirSync(resolve(directory, path, ".."), { recursive: true });
-		writeFileSync(join(directory, path), text);
-	}
+	cpSync(join(fixtures, "monorepo"), directory, { recursive: true });
+	const module = join(directory, "go.mod");
+	writeFileSync(module, readFileSync(module, "utf8").replace("module example.com/tools", "module example.com/monorepo") + `\ntoolchain go${version}\n`);
 	const context = { ...options, cwd: directory };
 	await run(executable, ["init"], context);
 	await run(executable, ["go", "toolchain", "--version", version], context);
@@ -72,18 +54,26 @@ async function monorepo() {
 }
 
 type Action = { identity: string; reproducer: { executor: string } };
+type BuildOptions = Readonly<{ internal?: boolean; target?: "amd64" | "arm64"; strip?: boolean }>;
 
-/** Execute the resulting program and internal test, then inspect this build's actions. */
-async function build(directory: string, phase: string, message = "original\n", internal = true) {
+/** Execute native outputs or inspect foreign ELF outputs, then read this build's actions. */
+async function build(directory: string, phase: string, message = "original\n", { internal = true, target, strip = false }: BuildOptions = {}) {
 	const flags = internal ? ["-c", "go.link_mode=internal"] : [];
+	if (target !== undefined) flags.push("--target-platforms", `//platforms:linux_${target}`);
+	if (strip) flags.push("-c", "go.strip=true");
 	const context = { ...options, cwd: directory };
 	const { stdout, stderr } = await run(executable, ["build", "//cmd/probe:bin", "//cmd/probe:test", ...flags, "--show-full-json-output", "--console", "simple"], context);
 	const outputs: Record<string, string> = JSON.parse(stdout);
 	const program = outputs["root//cmd/probe:bin"];
 	const test = outputs["root//cmd/probe:test"];
 	assert.ok(program && test, stdout);
-	assert.equal((await run(program, [])).stdout, message);
-	assert.match((await run(test, ["-test.run=^TestMessage$", "-test.v"])).stdout, /--- PASS: TestMessage/);
+	if (target === undefined) {
+		assert.equal((await run(program, [])).stdout, message);
+		assert.match((await run(test, ["-test.run=^TestMessage$", "-test.v"])).stdout, /--- PASS: TestMessage/);
+	} else for (const output of [program, test]) {
+		const inspected = JSON.parse((await run(join(root, "elf-probe"), ["linux", output])).stdout);
+		assert.equal(inspected.machine, target === "arm64" ? 183 : 62);
+	}
 	const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];
 	assert.ok(trace, stderr);
 	const log = await run(executable, ["log", "what-ran", "--trace-id", trace, "--format", "json", "--filter-category", "go_.*", "--no-remote"], context);
@@ -93,7 +83,32 @@ async function build(directory: string, phase: string, message = "original\n", i
 	assert.equal(actions.length, local.length + cached.length);
 	const digest = createHash("sha256").update(readFileSync(program)).digest("hex");
 	process.stdout.write(`${JSON.stringify({ phase, trace, local: local.length, cached: cached.length, digest })}\n`);
-	return { digest, local, cached, actions };
+	return { digest, local, cached, actions, program };
+}
+
+/** Select tagged sources for each Linux target and reject a graph used for another target. */
+async function crossTargets(program: string) {
+	cpSync(program, join(root, "elf-probe"));
+	const directory = join(root, "cross");
+	mkdirSync(directory);
+	workspaces.push(directory);
+	for (const name of ["go.mod", "cmd", "platform"])
+		cpSync(join(cwd, name), join(directory, name), { recursive: true });
+	const context = { ...options, cwd: directory };
+	await run(executable, ["init"], context);
+	cpSync(join(fixtures, "platforms"), join(directory, "platforms"), { recursive: true });
+	for (const target of ["amd64", "arm64"] as const) {
+		await run(executable, ["go", "sync", "--target", `linux/${target}`], context);
+		await run(executable, ["go", "sync", "--target", `linux/${target}`, "--check"], context);
+		const manifest = readFileSync(join(directory, "platform/BUILD.bsmr"), "utf8");
+		assert.ok(manifest.includes(`target_linux_${target}.go`));
+		assert.ok(!manifest.includes("target_darwin"));
+		const other = target === "amd64" ? "arm64" : "amd64";
+		await assert.rejects(run(executable, ["go", "sync", "--target", `linux/${other}`, "--check"], context), /stale/);
+		assert.equal(readFileSync(join(directory, "platform/BUILD.bsmr"), "utf8"), manifest);
+		await assert.rejects(run(executable, ["build", "//cmd/probe:bin", "--target-platforms", `//platforms:linux_${other}`], context), /incompatible/);
+		await build(directory, `target-linux-${target}`, "original\n", { target });
+	}
 }
 
 /** Drop this workspace's outputs and daemon while retaining the independent shared cache. */
@@ -143,6 +158,20 @@ try {
 	assert.equal(restored.local.length, 0, "deleted outputs must restore after a daemon restart");
 	assert.ok(restored.cached.length > 0);
 	assert.equal(restored.digest, cold.digest);
+	await crossTargets(restored.program);
+	const inspect = async (program: string) => JSON.parse((await run(join(root, "elf-probe"), [os, program])).stdout);
+	const originalSize = readFileSync(restored.program).length;
+	assert.ok((await inspect(restored.program)).dwarf_bytes > 0, "default links retain DWARF");
+	const stripped = await build(cwd, "stripped", "original\n", { strip: true });
+	assert.equal((await inspect(stripped.program)).dwarf_bytes, 0);
+	assert.ok(readFileSync(stripped.program).length < originalSize);
+	assert.notEqual(stripped.digest, cold.digest);
+	await clean(cwd);
+	const strippedRestored = await build(cwd, "stripped-restored", "original\n", { strip: true });
+	assert.equal(strippedRestored.local.length, 0, "stripped outputs retain internal-link cache eligibility");
+	assert.ok(strippedRestored.cached.length > 0);
+	assert.equal(strippedRestored.digest, stripped.digest);
+	await assert.rejects(run(executable, ["build", "//cmd/probe:bin", "-c", "go.strip=invalid"], options), /cannot coerce.*bool/);
 	await clean(cwd);
 	const second = join(root, "second");
 	cpSync(cwd, second, { recursive: true, filter: (path) => basename(path) !== "bsmr-out" });
@@ -153,38 +182,44 @@ try {
 	writeFileSync(join(second, "furl-policy.yaml"), "readiness: healthy\n");
 	await clean(second);
 	assert.equal((await build(second, "policy-only")).local.length, 0);
-	const sourcePath = join(second, "cmd/probe/main.go");
-	writeFileSync(sourcePath, readFileSync(sourcePath, "utf8").replace("fmt.Print(message)", 'fmt.Print("compiled:" + message)'));
+	cpSync(join(fixtures, "compiled-prefix.go"), join(second, "cmd/probe/prefix.go"));
 	await clean(second);
 	const compiled = await build(second, "compiled-source", "compiled:original\n");
 	assert.ok(compiled.local.some(({ identity }) => identity.includes("go_compile") && identity.includes("cmd/probe")));
 	assert.notEqual(compiled.digest, cold.digest);
-	const sdkSource = join(second, ".bsmr-go-sdk/src/fmt/print.go");
-	writeFileSync(sdkSource, `${readFileSync(sdkSource, "utf8")}\n// changed SDK input\n`);
+	const nextVersion = version === "1.26.1" ? "1.26.2" : "1.26.1";
+	const module = join(second, "go.mod");
+	writeFileSync(module, readFileSync(module, "utf8").replace(`toolchain go${version}`, `toolchain go${nextVersion}`));
+	await run(executable, ["go", "toolchain"], { ...options, cwd: second });
+	await run(executable, ["go", "sync"], { ...options, cwd: second });
 	await clean(second);
 	const sdk = await build(second, "sdk-input", "compiled:original\n");
 	assert.ok(sdk.local.some(({ identity }) => identity.includes("go_bootstrap_binary")));
 	await clean(second);
-	const automatic = await build(second, "automatic-link", "compiled:original\n", false);
+	const automatic = await build(second, "automatic-link", "compiled:original\n", { internal: false });
 	assert.ok(automatic.local.filter(({ identity }) => identity.includes("(go_link ")).length === 2);
 	assert.equal(automatic.cached.filter(({ identity }) => identity.includes("(go_link ")).length, 0);
-	// Without the lock, the root build file alone declares the toolchains the system phases select.
-	rmSync(join(second, ".bsmr-go-toolchain.json"));
-	writeFileSync(join(second, "BUILD.bsmr"), 'load("@prelude//toolchains:demo.bzl", "system_demo_toolchains")\nsystem_demo_toolchains()\n');
-	env["PATH"] = `${join(second, ".bsmr-go-sdk/bin")}${delimiter}${process.env["PATH"]}`;
+	// The system phases run the locked SDK from outside the source tree, which never holds a copy.
+	const archive = await run(executable, ["build", "toolchains//:go_sdk_archive", "--show-full-json-output", "--console", "none"], { ...options, cwd: second });
+	const sdkRoot = join(root, "sdk");
+	cpSync(Object.values(JSON.parse(archive.stdout) as Record<string, string>)[0] ?? "", sdkRoot, { recursive: true, verbatimSymlinks: true });
+	assert.equal(existsSync(join(second, ".bsmr-go-sdk")), false);
+	assert.equal(existsSync(join(second, ".bsmr-go-toolchain.json")), false);
+	const record = join(homedir(), ".bsmr/bootstrap/go", `go${nextVersion}.json`);
+	const host = (JSON.parse(readFileSync(record, "utf8")) as { archives: { os: string; arch: string; filename: string; sha256: string }[] }).archives.find((entry) => entry.os === os && entry.arch === arch);
+	assert.ok(host);
+	// Without an exact pin, the root build file alone declares the toolchains the system phases select.
+	writeFileSync(module, readFileSync(module, "utf8").replace(`go 1.26.0\ntoolchain go${nextVersion}\n`, "go 1.26\n"));
+	cpSync(join(fixtures, "system-go/BUILD.bsmr"), join(second, "BUILD.bsmr"));
+	env["PATH"] = `${join(sdkRoot, "bin")}${delimiter}${process.env["PATH"]}`;
 	await systemBootstrap(second, "system-go");
-	const os = process.platform === "darwin" ? "darwin" : "linux";
-	const arch = process.arch === "arm64" ? "arm64" : "amd64";
-	writeFileSync(join(second, "BUILD.bsmr"), `load("@prelude//toolchains:demo.bzl", "system_demo_toolchains")
-load("@prelude//toolchains/go:go_bootstrap_toolchain.bzl", "go_bootstrap_distr", "go_bootstrap_toolchain")
-system_demo_toolchains(include_go = False)
-go_bootstrap_distr(name = "sdk", go_root = ".bsmr-go-sdk", go_os_arch = ("${os}", "${arch}"))
-go_bootstrap_toolchain(name = "go_bootstrap", go_bootstrap_distr = ":sdk", env_go_os = "${os}", env_go_arch = "${arch}", visibility = ["PUBLIC"])
-`);
+	writeFileSync(join(second, "BUILD.bsmr"), readFileSync(join(fixtures, "system-python/BUILD.bsmr.in"), "utf8")
+		.replaceAll("@OS@", os).replaceAll("@ARCH@", arch).replaceAll("@FILENAME@", host.filename).replaceAll("@SHA256@", host.sha256));
 	await systemBootstrap(second, "system-python");
 	// A module whose only packages come from `tool` directives must still sync its tool binaries.
 	const tools = join(cwd, "tools");
 	cpSync(resolve(import.meta.dirname, "fixtures/go-tools"), tools, { recursive: true });
+	writeFileSync(join(tools, "go.mod"), readFileSync(join(tools, "go.mod"), "utf8") + `\ntoolchain go${version}\n`);
 	await run(executable, ["go", "sync"], { ...options, cwd: tools });
 	// The tool prints its debug.BuildInfo, which must match `go build -trimpath` for the same
 	// vendored graph, less VCS stamps and DefaultGODEBUG that Bessemer does not record. The
@@ -224,7 +259,7 @@ build\t${arch === "arm64" ? "GOARM64=v8.0" : "GOAMD64=v1"}
 	await run(executable, ["go", "sync", "--check"], { ...options, cwd: tools });
 	assert.ok(!existsSync(join(tools, "vendor/example.com/greeter/cmd/greet/BUILD.bsmr")));
 	await monorepo();
-	process.stdout.write(`ok: Go ${version} embeds, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots\n`);
+	process.stdout.write(`ok: Go ${version} embeds, target selection, stripping, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots\n`);
 } finally {
 	await Promise.all(workspaces.map((directory) => run(executable, ["kill"], { ...options, cwd: directory })));
 	rmSync(root, { recursive: true });

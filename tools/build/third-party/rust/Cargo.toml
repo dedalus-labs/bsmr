@@ -55,7 +55,7 @@ blake3 = { version = "=1.8.2", features = ["mmap", "rayon", "traits-preview"] } 
 bstr = { version = "1.10.0", features = ["serde", "std", "unicode"] }
 bumpalo = { version = "3.20.2", features = ["allocator_api", "collections"] }
 byteorder = "1.5"
-bytemuck = { version = "1.25", features = ["const_zeroed", "derive", "min_const_generics", "must_cast", "nightly_portable_simd", "nightly_stdsimd"] }
+bytemuck = { version = "1.25", features = ["const_zeroed", "derive", "min_const_generics", "must_cast"] }
 bytes = "1.11.1"
 bytesize = "2.3.1"
 chrono = { version = "0.4.44", features = ["serde"] }
