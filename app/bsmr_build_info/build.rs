@@ -53,9 +53,11 @@ fn watch_git_state(repo_root: &Path) {
     watch(&git_dir.join("HEAD"));
     watch(&git_dir.join("index"));
     watch(&common_dir.join("packed-refs"));
-    // A detached HEAD names no ref, so symbolic-ref fails and HEAD itself is the only input.
-    if let Ok(reference) = git(repo_root, &["symbolic-ref", "-q", "HEAD"]) {
-        watch(&common_dir.join(reference));
+    // `-q` makes a detached HEAD exit non-zero with empty stderr; HEAD is then the only input.
+    match git(repo_root, &["symbolic-ref", "-q", "HEAD"]) {
+        Ok(reference) => watch(&common_dir.join(reference)),
+        Err(stderr) if stderr.trim().is_empty() => {}
+        Err(stderr) => panic!("`git symbolic-ref -q HEAD` failed: {stderr}"),
     }
 }
 
