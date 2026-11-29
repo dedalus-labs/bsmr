@@ -31,7 +31,13 @@ use bsmr_core::cells::cell_path::CellPath;
 use bsmr_core::cells::cell_path::CellPathRef;
 use bsmr_core::cells::name::CellName;
 use bsmr_core::cells::paths::CellRelativePath;
+use bsmr_core::fs::project_rel_path::ProjectRelativePath;
+use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use bsmr_core::package::PackageLabel;
+use bsmr_core::pattern::pattern::ParsedPattern;
+use bsmr_core::pattern::pattern::ParsedPatternWithModifiers;
+use bsmr_core::pattern::pattern_type::ConfiguredProvidersPatternExtra;
+use bsmr_core::target_aliases::TargetAliasResolver;
 use bsmr_fs::paths::abs_norm_path::AbsNormPath;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use bsmr_fs::paths::file_name::FileName;
@@ -266,4 +272,39 @@ pub async fn directory(
         return Ok(None);
     }
     Ok(Some(vec![format!("{path}:")]))
+}
+
+/// Resolves a CLI target pattern to the project directory it names and whether it recurses.
+///
+/// Returns `None` for a pattern this resolver cannot parse, such as a configured target alias:
+/// the build parses every pattern itself with the full alias table and reports the error there.
+pub fn resolve_pattern_dir(
+    pattern: &str,
+    working_dir: &ProjectRelativePath,
+    cells: &CellResolver,
+) -> bsmr_error::Result<Option<(ProjectRelativePathBuf, bool)>> {
+    struct NoAliases;
+    impl TargetAliasResolver for NoAliases {
+        fn get<'a>(&'a self, _: &str) -> bsmr_error::Result<Option<&'a str>> {
+            Ok(None)
+        }
+    }
+    let cwd = cells.get_cell_path(working_dir);
+    let alias_resolver = cells.root_cell_cell_alias_resolver();
+    let Ok(parsed) = ParsedPatternWithModifiers::<ConfiguredProvidersPatternExtra>::parse_relaxed(
+        &NoAliases,
+        cwd.as_ref(),
+        pattern,
+        cells,
+        alias_resolver,
+    ) else {
+        return Ok(None);
+    };
+    let (cell_path, recursive) = match parsed.parsed_pattern {
+        ParsedPattern::Target(pkg, _, _) | ParsedPattern::Package(pkg) => {
+            (pkg.as_cell_path().to_owned(), false)
+        }
+        ParsedPattern::Recursive(path) => (path, true),
+    };
+    Ok(Some((cells.resolve_path(cell_path.as_ref())?, recursive)))
 }

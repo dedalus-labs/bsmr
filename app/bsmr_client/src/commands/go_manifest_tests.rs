@@ -7,6 +7,9 @@
 
 use std::fs;
 
+use bsmr_common::go_manifests::manifest_path;
+use bsmr_common::go_manifests::module_index_path;
+
 use crate::commands::go::GoTarget;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_manifest::GoManifestError;
@@ -40,15 +43,6 @@ fn cgo_graph(root: &std::path::Path) -> GoGraph {
         "{{\"Dir\":\"{display}/native\",\"ImportPath\":\"example.com/repo/native\",\"Name\":\"native\",\"CgoFiles\":[\"native.go\"],\"CFiles\":[\"native.c\"],\"HFiles\":[\"native.h\"]}}\n"
     );
     GoGraph::from_go_list(json.as_bytes(), root, "").expect("valid cgo graph")
-}
-
-/// Builds SDK metadata for a package at the repository root.
-fn root_graph(root: &std::path::Path) -> GoGraph {
-    let display = root.display();
-    let json = format!(
-        "{{\"Dir\":\"{display}\",\"ImportPath\":\"example.com/repo\",\"Name\":\"main\",\"GoFiles\":[\"main.go\"]}}\n"
-    );
-    GoGraph::from_go_list(json.as_bytes(), root, "").expect("valid root graph")
 }
 
 /// Confirms native metadata renders conventional Go rules without a handwritten DSL.
@@ -126,15 +120,32 @@ fn invariant_cgo_headers_are_addressable_by_package_local_name() {
     assert!(manifest.contains("override_cgo_enabled = True"));
 }
 
-/// Confirms synchronization is idempotent and refuses user-owned manifests.
+/// Confirms synchronization writes only to the state root and passes `--check` on a clean tree.
 #[test]
-fn synchronizes_owned_manifests_only() {
+fn synchronizes_into_state_root_without_touching_project_tree() {
     let root = tempfile::tempdir().expect("temporary repository");
+    let state = tempfile::tempdir().expect("temporary state root");
     let graph = graph(root.path());
-    let first = sync_manifests(
-        root.path(),
+
+    // A clean tree with no prior state-root sync passes `--check`.
+    let clean = sync_manifests(
+        state.path(),
+        "root",
+        "",
         &graph,
-        "BUILD.bsmr",
+        &[],
+        false,
+        GoTarget::LinuxAmd64,
+        SyncMode::Check,
+    )
+    .expect("clean tree passes check");
+    assert_eq!((clean.written(), clean.removed()), (0, 0));
+
+    let first = sync_manifests(
+        state.path(),
+        "root",
+        "",
+        &graph,
         &[],
         false,
         GoTarget::LinuxAmd64,
@@ -142,11 +153,16 @@ fn synchronizes_owned_manifests_only() {
     )
     .expect("initial sync");
     assert_eq!(first.written(), 2);
+    assert!(!root.path().join("lib/BUILD.bsmr").exists());
+    assert!(!root.path().join(".bsmr-go-manifests").exists());
+    assert!(manifest_path(state.path(), "root", std::path::Path::new("lib")).is_file());
+    assert!(state.path().join("stamp").is_file());
 
     let checked = sync_manifests(
-        root.path(),
+        state.path(),
+        "root",
+        "",
         &graph,
-        "BUILD.bsmr",
         &[],
         false,
         GoTarget::LinuxAmd64,
@@ -154,69 +170,30 @@ fn synchronizes_owned_manifests_only() {
     )
     .expect("generated files are current");
     assert_eq!(checked.written(), 0);
-
-    fs::write(root.path().join("lib/BUILD.bsmr"), "# human owned\n")
-        .expect("replace generated manifest");
-    let error = sync_manifests(
-        root.path(),
-        &graph,
-        "BUILD.bsmr",
-        &[],
-        false,
-        GoTarget::LinuxAmd64,
-        SyncMode::Write,
-    )
-    .expect_err("human-owned manifest must not be overwritten");
-    assert!(error.to_string().contains("refusing to overwrite"));
 }
 
-/// Confirms a user-owned ownership index cannot authorize generated-file deletion.
+/// Confirms a corrupted ownership index in the state root fails closed.
 #[test]
-fn rejects_user_owned_manifest_index() {
+fn rejects_corrupt_manifest_index() {
     let root = tempfile::tempdir().expect("temporary repository");
-    fs::write(root.path().join(".bsmr-go-manifests"), "pkg/BUILD.bsmr\n")
-        .expect("user-owned index");
+    let state = tempfile::tempdir().expect("temporary state root");
+    let index = module_index_path(state.path(), "");
+    fs::create_dir_all(index.parent().expect("index parent")).expect("index dir");
+    fs::write(&index, "pkg/BUILD.bsmr\n").expect("corrupt index");
 
     let error = sync_manifests(
-        root.path(),
+        state.path(),
+        "root",
+        "",
         &graph(root.path()),
-        "BUILD.bsmr",
         &[],
         false,
         GoTarget::LinuxAmd64,
         SyncMode::Write,
     )
-    .expect_err("user-owned index must fail closed");
+    .expect_err("corrupt index must fail closed");
 
     assert!(matches!(error, GoManifestError::UserOwned(_)));
-}
-
-/// Confirms native sync may replace only the byte-identical scaffold emitted by init.
-#[test]
-fn migrates_untouched_init_manifest() {
-    let root = tempfile::tempdir().expect("temporary repository");
-    fs::write(
-        root.path().join("BUILD.bsmr"),
-        crate::commands::init::INITIAL_ROOT_MANIFEST,
-    )
-    .expect("init manifest");
-
-    sync_manifests(
-        root.path(),
-        &root_graph(root.path()),
-        "BUILD.bsmr",
-        &[],
-        false,
-        GoTarget::LinuxAmd64,
-        SyncMode::Write,
-    )
-    .expect("migrate init manifest");
-
-    assert!(
-        fs::read_to_string(root.path().join("BUILD.bsmr"))
-            .expect("generated manifest")
-            .contains("go_binary(")
-    );
 }
 
 /// Invariant: generated manifests mirror the SDK graph, so a graph that loses its last
@@ -228,11 +205,13 @@ fn migrates_untouched_init_manifest() {
 #[test]
 fn invariant_empty_graph_retires_owned_manifests() {
     let root = tempfile::tempdir().expect("temporary repository");
+    let state = tempfile::tempdir().expect("temporary state root");
     let sync = |graph: &GoGraph, mode| {
         sync_manifests(
-            root.path(),
+            state.path(),
+            "root",
+            "",
             graph,
-            "BUILD.bsmr",
             &[],
             false,
             GoTarget::LinuxAmd64,
@@ -247,8 +226,8 @@ fn invariant_empty_graph_retires_owned_manifests() {
 
     let report = sync(&empty, SyncMode::Write).expect("retire owned manifests");
     assert_eq!((report.written(), report.removed()), (0, 2));
-    assert!(!root.path().join("lib/BUILD.bsmr").exists());
-    assert!(!root.path().join("cmd/app/BUILD.bsmr").exists());
+    assert!(!manifest_path(state.path(), "root", std::path::Path::new("lib")).exists());
+    assert!(!manifest_path(state.path(), "root", std::path::Path::new("cmd/app")).exists());
 
     sync(&empty, SyncMode::Check).expect("empty graph is current");
 }
@@ -277,11 +256,13 @@ fn invariant_binary_manifest_carries_module_lines() {
 #[test]
 fn synchronization_check_binds_the_selected_target() {
     let root = tempfile::tempdir().expect("temporary repository");
+    let state = tempfile::tempdir().expect("temporary state root");
     let graph = graph(root.path());
     sync_manifests(
-        root.path(),
+        state.path(),
+        "root",
+        "",
         &graph,
-        "BUILD.bsmr",
         &[],
         false,
         GoTarget::LinuxArm64,
@@ -289,9 +270,10 @@ fn synchronization_check_binds_the_selected_target() {
     )
     .expect("arm64 synchronization");
     sync_manifests(
-        root.path(),
+        state.path(),
+        "root",
+        "",
         &graph,
-        "BUILD.bsmr",
         &[],
         false,
         GoTarget::LinuxArm64,
@@ -299,9 +281,10 @@ fn synchronization_check_binds_the_selected_target() {
     )
     .expect("same target is current");
     let error = sync_manifests(
-        root.path(),
+        state.path(),
+        "root",
+        "",
         &graph,
-        "BUILD.bsmr",
         &[],
         false,
         GoTarget::LinuxAmd64,

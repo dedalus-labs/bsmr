@@ -19,6 +19,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -400,4 +401,24 @@ async fn go_toolchain(
         "load(\"@prelude//go/native:toolchain.bzl\", __bsmr_native_go_toolchains = \"native_go_toolchains\")\n__bsmr_native_go_toolchains(lock = {})\n",
         serde_json::to_string(&lock)?,
     ))
+}
+
+/// Returns the nearest directory from `start` up to `stop` that holds a `go.work` or `go.mod`.
+///
+/// This reads the files directly because it runs before any Go toolchain is available.
+pub fn enclosing_go_module(start: &Path, stop: &Path) -> Option<PathBuf> {
+    let mut current = Some(start);
+    while let Some(dir) = current {
+        if !dir.starts_with(stop) {
+            break;
+        }
+        if dir.join("go.work").is_file() || dir.join("go.mod").is_file() {
+            return Some(dir.to_owned());
+        }
+        if dir == stop {
+            break;
+        }
+        current = dir.parent();
+    }
+    None
 }

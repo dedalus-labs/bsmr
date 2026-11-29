@@ -100,12 +100,13 @@ async function crossTargets(program: string) {
 	for (const target of ["amd64", "arm64"] as const) {
 		await run(executable, ["go", "sync", "--target", `linux/${target}`], context);
 		await run(executable, ["go", "sync", "--target", `linux/${target}`, "--check"], context);
-		const manifest = readFileSync(join(directory, "platform/BUILD.bsmr"), "utf8");
-		assert.ok(manifest.includes(`target_linux_${target}.go`));
-		assert.ok(!manifest.includes("target_darwin"));
+		assert.equal(existsSync(join(directory, "platform/BUILD.bsmr")), false, "generated manifests live in state root");
+		assert.equal(existsSync(join(directory, ".bsmr-go-manifests")), false, "manifest index lives in state root");
+		const attrs = (await run(executable, ["uquery", "//platform:lib", "--output-attribute", "srcs"], context)).stdout;
+		assert.ok(attrs.includes(`target_linux_${target}.go`), attrs);
+		assert.ok(!attrs.includes("target_darwin"), attrs);
 		const other = target === "amd64" ? "arm64" : "amd64";
 		await assert.rejects(run(executable, ["go", "sync", "--target", `linux/${other}`, "--check"], context), /stale/);
-		assert.equal(readFileSync(join(directory, "platform/BUILD.bsmr"), "utf8"), manifest);
 		await assert.rejects(run(executable, ["build", "//cmd/probe:bin", "--target-platforms", `//platforms:linux_${other}`], context), /incompatible/);
 		await build(directory, `target-linux-${target}`, "original\n", { target });
 	}
