@@ -464,7 +464,7 @@ impl CommandKind {
             None
         };
 
-        let client_metadata = ClientMetadata::from_env().unwrap_or_default();
+        let client_metadata = ClientMetadata::from_env()?;
         let command_ctx = ClientCommandContext::new(
             fb,
             immediate_config,
