@@ -83,18 +83,6 @@ pub(crate) struct GoToolchainLock {
 }
 
 impl GoToolchainLock {
-    /// Rejects frozen use when the acquired identity disagrees with the module pin.
-    pub(crate) fn check_version(&self, pinned: &ModulePin) -> Result<(), GoToolchainError> {
-        if self.version != pinned.version() {
-            return Err(GoToolchainError::PinMismatch {
-                file: pinned.file(),
-                selected: self.version.clone(),
-                pinned: pinned.version().to_owned(),
-            });
-        }
-        Ok(())
-    }
-
     /// Returns the normalized SDK version without Go's `go` prefix.
     pub(crate) fn version(&self) -> &str {
         &self.version
