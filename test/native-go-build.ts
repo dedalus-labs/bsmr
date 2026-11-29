@@ -49,7 +49,7 @@ async function monorepo() {
 	assert.ok(greeting.includes("\ndep\texample.com/greeting\tv0.3.0\t\n"));
 	assert.equal((await run(executable, ["run", ".", "--console", "none"], context)).stdout, "rust beside go\n");
 	// The Rust frontend's host tools stay the `toolchains//` defaults; Go adds none of its own.
-	const bootstrap = await run(executable, ["uquery", "toolchains//:python_bootstrap", "--output-attribute", "bsmr.type"], context);
+	const bootstrap = await run(executable, ["query", "toolchains//:python_bootstrap", "--output-attribute", "bsmr.type"], context);
 	assert.match(bootstrap.stdout, /"system_python_bootstrap_toolchain"/);
 }
 

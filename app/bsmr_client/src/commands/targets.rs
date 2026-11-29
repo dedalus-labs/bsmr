@@ -112,11 +112,8 @@ impl Compression {
 }
 
 /// Show details about the specified targets.
-///
-/// This command is meant to only handle unconfigured targets,
-/// but for historical reasons, with certain flags it can also work with configured targets.
 #[derive(Debug, clap::Parser)]
-#[clap(name = "utargets")]
+#[clap(name = "targets")]
 pub struct TargetsCommand {
     /// Print targets as JSON
     #[clap(long)]
