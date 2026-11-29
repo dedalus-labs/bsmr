@@ -356,7 +356,7 @@ fn update_selects_newest_compatible_release_and_rejects_non_toml_catalogs() {
     };
 
     // Omitting component names updates only cataloged components and preserves uncataloged ones.
-    let outcome = update(&set, &lock, &[], &catalog).unwrap();
+    let outcome = update(&set, &lock, &[], &catalog, dir.path()).unwrap();
     assert_eq!(outcome.lock.component("kernel").unwrap().revision, SHA_B);
     assert_eq!(outcome.lock.component("web").unwrap().revision, SHA_C);
     assert_eq!(outcome.reports[0].selected_release, 11);
@@ -372,7 +372,7 @@ fn update_selects_newest_compatible_release_and_rejects_non_toml_catalogs() {
         candidates: vec![],
     };
     assert!(matches!(
-        update(&set, &lock, &[], &empty_catalog),
+        update(&set, &lock, &[], &empty_catalog, dir.path()),
         Err(DependencySetError::InvalidCatalog(_))
     ));
 }

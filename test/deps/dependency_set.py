@@ -456,6 +456,28 @@ def verify_native_lockfile_binding(cli: CliRunner) -> None:
     assert after["component_closures"]["web"] == before["component_closures"]["web"]
     cli.run("build", "//:ok")
 
+    # Updating from a catalog whose native lockfile digest does not match disk must fail closed.
+    stale_catalog = cli.root / "stale-lockfile-catalog.toml"
+    stale_catalog.write_text(
+        "schema = 1\n\n"
+        "[[candidates]]\n"
+        'component = "rust-svc"\n'
+        "release = 2\n"
+        'repository = "https://example.com/rust"\n'
+        f'revision = "{SHA_B}"\n'
+        f'tree = "{DIGEST_4}"\n'
+        f'manifest = "{rust_manifest}"\n'
+        "[[candidates.lockfiles]]\n"
+        'ecosystem = "cargo"\n'
+        'path = "Cargo.lock"\n'
+        f'digest = "{DIGEST_3}"\n'
+    )
+    stale_update = cli.run(
+        "deps", "update", "rust-svc", "--catalog", str(stale_catalog), expect_ok=False
+    )
+    assert "Cargo.lock" in stale_update.stderr
+    cli.run("build", "//:ok")
+
 
 def main() -> None:
     """Run all DependencySet end-to-end qualification checks."""

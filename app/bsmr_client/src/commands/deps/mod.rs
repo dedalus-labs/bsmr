@@ -212,6 +212,7 @@ fn run_explain(root: &Path, cmd: DepsExplainCommand) -> bsmr_error::Result<()> {
         &lock,
         cmd.component.as_deref(),
         catalog.as_ref(),
+        root,
     )?;
 
     if cmd.json {
@@ -328,7 +329,7 @@ fn run_update(root: &Path, cmd: DepsUpdateCommand) -> bsmr_error::Result<()> {
     let catalog =
         CandidateCatalog::from_path(&root.join(catalog_path), cmd.catalog_digest.as_deref())?;
 
-    let outcome = update(&dependency_set, &lock, &cmd.components, &catalog)?;
+    let outcome = update(&dependency_set, &lock, &cmd.components, &catalog, root)?;
     if !cmd.dry_run {
         outcome.lock.write_atomic(&lock_path)?;
     }

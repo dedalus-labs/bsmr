@@ -24,7 +24,7 @@ use super::VerifiedResolution;
 use super::sha256_prefixed;
 use super::validate_component_name;
 use super::validate_sha256_digest;
-use super::verify;
+use super::verify_in_root;
 
 /// One candidate entry in an immutable or authenticated TOML update catalog.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -194,16 +194,19 @@ pub struct UpdateOutcome {
     pub reports: Vec<ComponentUpdateReport>,
 }
 
-/// Explicitly updates the selected components in `lock` using an ordered candidate catalog.
+/// Explicitly updates the selected components in `lock` using an ordered candidate catalog
+/// and verifies bound native ecosystem lockfiles under `root` before returning.
 ///
 /// Candidates are ordered strictly by their declared `release` version
-/// descending. The newest candidate satisfying every consumer requirement and
-/// manifest policy is chosen; rejected candidates record the deciding contract.
+/// descending. The newest candidate satisfying every consumer requirement,
+/// manifest policy, and bound native lockfile digest is chosen; rejected
+/// candidates record the deciding contract.
 pub fn update(
     dependency_set: &DependencySet,
     lock: &DependencyLock,
     selected_components: &[String],
     catalog: &CandidateCatalog,
+    root: &Path,
 ) -> Result<UpdateOutcome, DependencySetError> {
     let mut updated_lock = lock.clone();
     updated_lock.validate_and_canonicalize()?;
@@ -273,7 +276,12 @@ pub fn update(
                 continue;
             }
 
-            match check_candidate_compatibility(dependency_set, &trial_lock, &component_name) {
+            match check_candidate_compatibility(
+                dependency_set,
+                &trial_lock,
+                &component_name,
+                root,
+            ) {
                 Ok(()) => {
                     decisions.push(CandidateDecision {
                         component: component_name.clone(),
@@ -334,7 +342,7 @@ pub fn update(
         });
     }
 
-    let verification = verify(dependency_set, &updated_lock)?;
+    let verification = verify_in_root(dependency_set, &updated_lock, Some(root))?;
     Ok(UpdateOutcome {
         lock: updated_lock,
         verification,
@@ -347,8 +355,9 @@ pub(super) fn check_candidate_compatibility(
     dependency_set: &DependencySet,
     trial_lock: &DependencyLock,
     candidate_component: &str,
+    root: &Path,
 ) -> Result<(), (Option<String>, String)> {
-    let err = match verify(dependency_set, trial_lock) {
+    let err = match verify_in_root(dependency_set, trial_lock, Some(root)) {
         Ok(_) => return Ok(()),
         Err(err) => err,
     };
