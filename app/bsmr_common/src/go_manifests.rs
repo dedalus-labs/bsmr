@@ -61,6 +61,9 @@ use crate::invocation_roots::project_state_key;
 /// Fixed manifest file name stored per Go package inside the state root.
 pub const STATE_MANIFEST_FILE: &str = "BUILD.bsmr";
 
+/// Reserved direct-child package name prefix for virtual external Go module packages.
+pub const VIRTUAL_MODULE_PREFIX: &str = "__bsmr_go_mod_";
+
 const MANIFESTS_SUBDIR: &str = "manifests";
 const INDEXES_SUBDIR: &str = "indexes";
 const STAMP_FILE: &str = "stamp";
@@ -245,6 +248,15 @@ fn collect_cell_manifests(
         }
     }
     Ok(())
+}
+
+/// Returns whether `package` is a virtual package backed by external Go module manifests.
+pub fn is_virtual_package(package: PackageLabel) -> bool {
+    package
+        .as_cell_path()
+        .path()
+        .file_name()
+        .is_some_and(|name| name.as_str().starts_with(VIRTUAL_MODULE_PREFIX))
 }
 
 /// Returns whether `path` is a package with a generated Go manifest.

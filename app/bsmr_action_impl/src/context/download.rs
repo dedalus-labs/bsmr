@@ -58,16 +58,23 @@ pub(crate) fn analysis_actions_methods_download(methods: &mut MethodsBuilder) {
         #[starlark(require = named, default = NoneOr::None)] sha1: NoneOr<&str>,
         #[starlark(require = named, default = NoneOr::None)] sha256: NoneOr<&str>,
         #[starlark(require = named, default = NoneOr::None)] go_h1: NoneOr<&str>,
+        #[starlark(require = named, default = NoneOr::None)] extract_zip_prefix: NoneOr<&str>,
         #[starlark(require = named, default = NoneOr::None)] size_bytes: NoneOr<u64>,
         #[starlark(require = named, default = false)] is_executable: bool,
         #[starlark(require = named, default = NoneOr::None)] has_content_based_path: NoneOr<bool>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> starlark::Result<ValueTyped<'v, StarlarkDeclaredArtifact<'v>>> {
         let mut this = this.state()?;
+        let extract_zip_prefix = extract_zip_prefix.into_option().map(Arc::<str>::from);
+        let output_type = if extract_zip_prefix.is_some() {
+            OutputType::Directory
+        } else {
+            OutputType::File
+        };
         let (declaration, output_artifact) = this.get_or_declare_output(
             eval,
             output,
-            OutputType::File,
+            output_type,
             has_content_based_path.into_option(),
         )?;
 
@@ -84,6 +91,7 @@ pub(crate) fn analysis_actions_methods_download(methods: &mut MethodsBuilder) {
                 size_bytes.into_option(),
                 Arc::from(url),
                 is_executable,
+                extract_zip_prefix,
             ),
             None,
             None,

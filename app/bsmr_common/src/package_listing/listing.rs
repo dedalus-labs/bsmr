@@ -83,6 +83,17 @@ impl PackageListing {
         )
     }
 
+    /// A virtual Go external-module package has only generated rules backed by downloaded archives.
+    pub(crate) fn go_manifest() -> Self {
+        Self::new(
+            SortedSet::new(),
+            SortedSet::new(),
+            SortedVec::new(),
+            FileNameBuf::unchecked_new(crate::go_manifests::STATE_MANIFEST_FILE),
+            PackageBuildSource::GoManifest,
+        )
+    }
+
     pub fn files(&self) -> &PackageFileListing {
         &self.listing.files
     }
