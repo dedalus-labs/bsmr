@@ -15,7 +15,6 @@
  */
 
 use std::io::Write;
-use std::path::PathBuf;
 
 use async_trait::async_trait;
 use bsmr_cli_proto::BuildRequest;
@@ -45,6 +44,7 @@ use bsmr_client_ctx::final_console::FinalConsole;
 use bsmr_client_ctx::output_destination_arg::OutputDestinationArg;
 use bsmr_client_ctx::streaming::StreamingCommand;
 use bsmr_core::bsmr_env;
+use bsmr_core::fs::project::ProjectRoot;
 use bsmr_error::BsmrErrorContext;
 use bsmr_error::bsmr_error;
 use bsmr_wrapper_common::invocation_id::TraceId;
@@ -83,6 +83,10 @@ mod out;
     long_about = "Build a package and its dependencies. Run from your project root.\n\nExamples:\n\n    bsmr build apps/api\n    bsmr build apps/api --show-output\n\nUse the package directory or an explicit target pattern.\nProject requirements: https://oss.dedaluslabs.ai/bsmr/getting_started/quickstart/"
 )]
 pub struct BuildCommand {
+    /// Capture an experimental file-only dependency lock without replacing an existing file.
+    #[clap(long, value_name = "PATH", value_parser = clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all = ["build_report", "streaming_build_report"])]
+    snapshot: Option<String>,
+
     #[clap(flatten)]
     show_output: CommonOutputOptions,
 
@@ -154,7 +158,7 @@ pub struct BuildCommand {
     )]
     output_path: Option<OutputDestinationArg>,
 
-    #[clap(name = "TARGET_PATTERNS", help = "Patterns to build", value_hint = clap::ValueHint::Other)]
+    #[clap(name = "TARGET_PATTERNS", default_value = ".", help = "Patterns to build", value_hint = clap::ValueHint::Other)]
     patterns: Vec<String>,
 
     #[clap(flatten)]
@@ -281,6 +285,7 @@ impl StreamingCommand for BuildCommand {
                     target_universe: self.target_cfg.target_universe,
                     timeout: self.timeout_options.overall_timeout()?,
                     run_args_missing_separator: false,
+                    snapshot_filename: self.snapshot.clone().unwrap_or_default(),
                 },
                 events_ctx,
                 ctx.console_interaction_stream(&self.common_opts.console_opts),
@@ -328,12 +333,12 @@ impl StreamingCommand for BuildCommand {
         }
 
         if let Some(format) = self.show_output.format() {
-            print_outputs(
-                &mut stdout,
-                &response.build_targets,
-                self.show_output.is_full().then_some(response.project_root),
-                format,
-            )?;
+            let root_path = if self.show_output.is_full() {
+                Some(ctx.paths()?.project_root().clone())
+            } else {
+                None
+            };
+            print_outputs(&mut stdout, &response.build_targets, root_path, format)?;
         }
 
         let res = if success {
@@ -493,10 +498,9 @@ fn print_build_rating(
 pub(crate) fn print_outputs(
     out: impl Write,
     targets: &[BuildTarget],
-    root_path: Option<String>,
+    root_path: Option<ProjectRoot>,
     format: PrintOutputsFormat,
 ) -> Result<(), ClientIoError> {
-    let root_path = root_path.map(PathBuf::from);
     let mut print = PrintOutputs::new(out, root_path, format)?;
 
     for build_target in targets {
