@@ -5,6 +5,7 @@
 
 // Renders internal TypeScript rules from an authoritative pnpm workspace graph.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use bsmr_core::cells::paths::CellRelativePathBuf;
@@ -15,6 +16,7 @@ use super::toolchain::TOOLCHAIN_TARGET;
 use super::toolchain::render_toolchain;
 use crate::package_listing::listing::PackageListing;
 
+const RAW_SOURCES_TARGET: &str = "__bsmr_raw_sources";
 const SOURCES_TARGET: &str = "__bsmr_sources";
 const INSTALL_TARGET: &str = "__bsmr_dependencies";
 const TEST_TARGET: &str = "test";
@@ -89,6 +91,16 @@ pub fn render_typescript_build_file(
     package_root: CellRelativePathBuf,
     listing: &PackageListing,
 ) -> Result<Option<String>, NativeTypeScriptBuildError> {
+    render_typescript_build_file_with_test_inputs(graph, package_root, listing, &BTreeMap::new())
+}
+
+/// Renders the private Starlark bridge for an authoritative pnpm package with optional test inputs.
+pub fn render_typescript_build_file_with_test_inputs(
+    graph: &WorkspaceGraph,
+    package_root: CellRelativePathBuf,
+    listing: &PackageListing,
+    extra_test_sources: &BTreeMap<String, (String, Vec<String>)>,
+) -> Result<Option<String>, NativeTypeScriptBuildError> {
     let Some(package_name) = graph.package_name_at_root(&package_root) else {
         return Ok(None);
     };
@@ -101,13 +113,14 @@ pub fn render_typescript_build_file(
     let package_files = package_files(graph, &package_root, listing);
     let has_tsconfig = package_files.contains(&"tsconfig.json");
     let has_tsdown = package_files.contains(&"tsdown.config.ts");
+    let build_dist = !has_tsdown && !package_root.is_empty() && project.builds_dist_via_script();
     // The root's vitest is workspace-wide tooling, and its package shares names such as
     // `:test` with the native toolchains.
     let test = (project.declares_vitest() && !package_root.is_empty()).then_some(TEST_TARGET);
     if matches!(
         target_name.as_str(),
-        SOURCES_TARGET | INSTALL_TARGET | "typecheck"
-    ) || (has_tsdown && test == Some(target_name.as_str()))
+        RAW_SOURCES_TARGET | SOURCES_TARGET | INSTALL_TARGET | "typecheck"
+    ) || ((has_tsdown || build_dist) && test == Some(target_name.as_str()))
     {
         return Err(NativeTypeScriptBuildError::ReservedTargetName(
             package_root,
@@ -124,6 +137,13 @@ pub fn render_typescript_build_file(
     if package_root.is_empty() {
         render_install(graph, listing, &mut output)?;
     }
+    if build_dist {
+        writeln!(
+            output,
+            "load(\"@prelude//toolchains/pnpm:defs.bzl\", \"pnpm_task\")"
+        )
+        .map_err(NativeTypeScriptBuildError::Render)?;
+    }
 
     writeln!(
         output,
@@ -131,8 +151,13 @@ pub fn render_typescript_build_file(
     )
     .map_err(NativeTypeScriptBuildError::Render)?;
     writeln!(output).map_err(NativeTypeScriptBuildError::Render)?;
+    let raw_sources_name = if build_dist {
+        RAW_SOURCES_TARGET
+    } else {
+        SOURCES_TARGET
+    };
     writeln!(output, "typescript_sources(").map_err(NativeTypeScriptBuildError::Render)?;
-    writeln!(output, "    name = {SOURCES_TARGET:?},")
+    writeln!(output, "    name = {raw_sources_name:?},")
         .map_err(NativeTypeScriptBuildError::Render)?;
     writeln!(output, "    srcs = {{").map_err(NativeTypeScriptBuildError::Render)?;
     for file in &package_files {
@@ -164,6 +189,40 @@ pub fn render_typescript_build_file(
     } else {
         package_root.as_str()
     };
+    if build_dist {
+        writeln!(output, "pnpm_task(").map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, "    name = {target_name:?},")
+            .map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, "    install = \"root//:{INSTALL_TARGET}\",")
+            .map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, "    outputs = {{\"dist\": \"directory\"}},")
+            .map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, "    package_root = {package_root_arg:?},")
+            .map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, "    script = \"build\",").map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, "    source = \":{RAW_SOURCES_TARGET}\",")
+            .map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, "    visibility = [\"PUBLIC\"],")
+            .map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, ")\n").map_err(NativeTypeScriptBuildError::Render)?;
+
+        let dist_workspace_path = workspace_path(&package_root, "dist");
+        let dist_target = format!(":{target_name}[dist]");
+        writeln!(output, "typescript_sources(").map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, "    name = {SOURCES_TARGET:?},")
+            .map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, "    deps = [\":{RAW_SOURCES_TARGET}\"],")
+            .map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(
+            output,
+            "    srcs = {{{dist_workspace_path:?}: {dist_target:?}}},"
+        )
+        .map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, "    visibility = [\"PUBLIC\"],")
+            .map_err(NativeTypeScriptBuildError::Render)?;
+        writeln!(output, ")\n").map_err(NativeTypeScriptBuildError::Render)?;
+    }
+
     let mut rules = Vec::new();
     if has_tsdown {
         rules.push(("typescript_library", target_name.as_str(), test));
@@ -178,6 +237,18 @@ pub fn render_typescript_build_file(
         if let Some(test) = tests {
             writeln!(output, "    tests = [\":{test}\"],")
                 .map_err(NativeTypeScriptBuildError::Render)?;
+        }
+        if rule == "typescript_test" && !extra_test_sources.is_empty() {
+            writeln!(output, "    extra_sources = {{")
+                .map_err(NativeTypeScriptBuildError::Render)?;
+            for (prefix, (owner_label, patterns)) in extra_test_sources {
+                writeln!(
+                    output,
+                    "        {prefix:?}: ({owner_label:?}, {patterns:?}),"
+                )
+                .map_err(NativeTypeScriptBuildError::Render)?;
+            }
+            writeln!(output, "    }},").map_err(NativeTypeScriptBuildError::Render)?;
         }
         writeln!(output, "    install = \"root//:{INSTALL_TARGET}\",")
             .map_err(NativeTypeScriptBuildError::Render)?;
