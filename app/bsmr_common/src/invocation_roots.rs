@@ -19,17 +19,16 @@ use std::sync::LazyLock;
 use allocative::Allocative;
 use bsmr_core::bsmr_env;
 use bsmr_core::fs::project::ProjectRoot;
-use bsmr_core::fs::project_rel_path::ProjectRelativePath;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use bsmr_error::BsmrErrorContext;
 use bsmr_error::internal_error;
 use bsmr_fs::error::IoResultExt;
 use bsmr_fs::fs_util;
+use bsmr_fs::paths::RelativePath;
 use bsmr_fs::paths::abs_norm_path::AbsNormPath;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use bsmr_fs::paths::abs_path::AbsPathBuf;
 use bsmr_fs::paths::file_name::FileName;
-use bsmr_fs::paths::RelativePath;
 use bsmr_fs::paths::file_name::FileNameBuf;
 use bsmr_fs::working_dir::AbsWorkingDir;
 use sha2::Digest;
@@ -102,7 +101,7 @@ fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>
                 let relative = curr
                     .strip_prefix(parent)
                     .expect("candidates are ancestors of each other");
-                declared |= declares_cell_path(parent_config, relative.as_str())?;
+                declared |= declares_cell_path(parent_config, relative.as_str());
             }
             if declared {
                 continue;
@@ -150,21 +149,20 @@ fn read_project_file(
 }
 
 /// Returns whether a `.bsmr` declares a cell at `relative_path`.
-fn declares_cell_path(config: &LegacyBsmrConfig, relative_path: &str) -> bsmr_error::Result<bool> {
+fn declares_cell_path(config: &LegacyBsmrConfig, relative_path: &str) -> bool {
     let Some(cells) = config
         .get_section("cells")
         .or_else(|| config.get_section("repositories"))
     else {
-        return Ok(false);
+        return false;
     };
-    for (_, path) in cells.iter() {
-        let path = ProjectRelativePath::empty()
-            .join_normalized(RelativePath::unchecked_new(path.as_str()))?;
-        if path.as_str() == relative_path {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    // A cell outside this file's directory keeps its leading `..` and so never names a descendant.
+    cells.iter().any(|(_, path)| {
+        RelativePath::unchecked_new(path.as_str())
+            .normalize()
+            .as_str()
+            == relative_path
+    })
 }
 
 /// Recognizes the explicit `[project] root = .` marker.
