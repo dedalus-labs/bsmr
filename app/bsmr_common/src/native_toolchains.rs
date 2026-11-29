@@ -5,6 +5,12 @@
 
 // Renders the toolchain targets that native frontends add to a package's own rules.
 
+// Go modfile lexing is adapted from golang.org/x/mod/modfile/read.go.
+// Copyright 2018 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+// The upstream license is reproduced in LICENSE-go beside this file.
+
 //! Native frontends contribute toolchains to a package without owning it.
 //!
 //! The package keeps whatever defines it (a Starlark build file or a native
