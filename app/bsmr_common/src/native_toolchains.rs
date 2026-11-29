@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use allocative::Allocative;
 use bsmr_core::cells::CellResolver;
+use bsmr_core::cells::external::ExternalCellOrigin;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use bsmr_core::package::PackageLabel;
@@ -306,12 +307,49 @@ pub enum GoSdkMetadataError {
 const NATIVE_TOOLS_LOAD: &str =
     "load(\"@prelude//toolchains:native.bzl\", __bsmr_native_tools = \"native_tools\")\n";
 
+/// Applies native frontend toolchain declarations to a Starlark build file.
+///
+/// The bundled `toolchains//` cell declares system Go toolchains by default; when the project
+/// pins an exact Go SDK, those are omitted so the pinned `native_go_toolchains` replaces them
+/// without duplicate target names.
+pub async fn apply(
+    ctx: &mut DiceComputations<'_>,
+    package: PackageLabel,
+    listing: &PackageListing,
+    mut source: String,
+) -> bsmr_error::Result<String> {
+    if !package.cell_relative_path().is_empty() {
+        return Ok(source);
+    }
+    let cells = ctx.get_cell_resolver().await?;
+    let is_bundled_toolchains = cells
+        .get(package.cell_name())?
+        .external()
+        .is_some_and(|origin| {
+            matches!(origin, ExternalCellOrigin::Bundled(name) if name.as_str() == "toolchains")
+        });
+    if is_bundled_toolchains {
+        let go = go_toolchain(ctx, package).await?;
+        if go.is_empty() {
+            return Ok(source);
+        }
+        return Ok(format!(
+            "load(\"@prelude//toolchains:native.bzl\", \"default_toolchains\")\n\ndefault_toolchains(include_go = False)\n{go}"
+        ));
+    }
+    let appended = render(ctx, package, listing).await?;
+    if !appended.is_empty() {
+        source.push('\n');
+        source.push_str(&appended);
+    }
+    Ok(source)
+}
+
 /// Renders the targets native frontends append to `package`.
 ///
-/// The root package carries the shared native tools when a native frontend declares a
-/// toolchain from it: a Cargo root beside its compiler, or a pinned `go.work` / `go.mod`.
-/// The Go SDK itself joins whichever package `toolchains//` names. `bsmr init` aliases
-/// `toolchains` to the root cell, so in its layout every contribution lands in one package, once.
+/// When `toolchains//` is aliased to the root cell, the root package carries the shared native
+/// tools for a Cargo root or a pinned `go.work` / `go.mod`. The Go SDK itself joins whichever
+/// package `toolchains//` names.
 pub async fn render(
     ctx: &mut DiceComputations<'_>,
     package: PackageLabel,
@@ -320,13 +358,21 @@ pub async fn render(
     if !package.cell_relative_path().is_empty() {
         return Ok(String::new());
     }
+    let cells = ctx.get_cell_resolver().await?;
+    let is_toolchains_cell = cells
+        .root_cell_cell_alias_resolver()
+        .resolve("toolchains")
+        .is_ok_and(|cell| cell == package.cell_name());
+    if !is_toolchains_cell {
+        return Ok(String::new());
+    }
     let mut source = String::new();
-    let cargo_root = listing.build_source() == PackageBuildSource::Native
+    let cargo_root = package.cell_name() == cells.root_cell()
+        && listing.build_source() == PackageBuildSource::Native
         && listing
             .get_file(PackageRelativePath::new("Cargo.toml")?)
             .is_some();
     let go = go_toolchain(ctx, package).await?;
-    let cells = ctx.get_cell_resolver().await?;
     // A dedicated toolchain cell owns these names. Injecting them into a Go
     // source root as well collides with ordinary targets such as `:test`.
     let go_tools_here = !go.is_empty()

@@ -38,15 +38,15 @@ try {
 	cpSync(join(source, "lib"), join(toolchain, "lib"), { recursive: true, verbatimSymlinks: true });
 	await exec(binary, ["init"], options);
 	cpSync(resolve(import.meta.dirname, "../fixtures/system-rust"), cwd, { recursive: true });
+	const configPath = join(cwd, ".bsmr");
+	let config = readFileSync(configPath, "utf8") + "\n[cell_aliases]\n  toolchains = root\n";
 	if (prelude !== undefined) {
 		cpSync(resolve(prelude), join(cwd, "prelude"), { recursive: true });
-		const configPath = join(cwd, ".bsmr");
-		const config = readFileSync(configPath, "utf8");
-		const updated = /^\[external_cells\]/m.test(config)
+		config = /^\[external_cells\]/m.test(config)
 			? config.replace(/^(\[external_cells\]\r?\n)(?:[ \t]*prelude\s*=.*\r?\n)?/m, "$1  prelude = disabled\n")
 			: config + "\n[external_cells]\n  prelude = disabled\n";
-		writeFileSync(configPath, updated);
 	}
+	writeFileSync(configPath, config);
 	assert.deepEqual(await build(), ["Local"]);
 	assert.deepEqual(await build(), []);
 	const version = (await exec(compiler, ["-vV"], options)).stdout;

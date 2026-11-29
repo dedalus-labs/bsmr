@@ -529,6 +529,10 @@ export const ci = workflow({
 					run: command({ file: "python3", args: ["test/daemon/stale.py", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify first-run init builds",
+					run: command({ file: "python3", args: ["test/init/first_run.py", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify file watcher overflow",
 					run: command({ file: "python3", args: ["test/watcher/overflow.py", "target/debug/bsmr"] }),
 				},

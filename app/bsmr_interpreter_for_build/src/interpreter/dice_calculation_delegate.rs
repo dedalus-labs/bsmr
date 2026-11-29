@@ -318,13 +318,12 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         let (ast, deps) = match listing.build_source() {
             PackageBuildSource::Starlark => {
                 let path = build_file_path.path();
-                let mut source = DiceFileComputations::read_file(self.ctx, path.as_ref())
+                let source = DiceFileComputations::read_file(self.ctx, path.as_ref())
                     .await
                     .with_package_context_information(path.path().to_string())?;
-                source.push('\n');
-                source.push_str(
-                    &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
-                );
+                let source =
+                    bsmr_common::native_toolchains::apply(self.ctx, package, listing, source)
+                        .await?;
                 self.prepare_generated_build_file(&build_file_path, source)
                     .await?
             }

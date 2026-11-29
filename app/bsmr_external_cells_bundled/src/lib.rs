@@ -45,6 +45,16 @@ const PRELUDE: BundledCell = BundledCell {
     is_testing: false,
 };
 
+const TOOLCHAINS: BundledCell = BundledCell {
+    name: "toolchains",
+    files: &[BundledFile {
+        path: "BUILD.bsmr",
+        contents: b"load(\"@prelude//toolchains:native.bzl\", \"default_toolchains\")\n\ndefault_toolchains()\n",
+        is_executable: false,
+    }],
+    is_testing: false,
+};
+
 const TEST_CELL: BundledCell = BundledCell {
     name: "test_bundled_cell",
     files: &[
@@ -88,7 +98,7 @@ const TEST_CELL: BundledCell = BundledCell {
 };
 
 pub const fn get_bundled_data() -> &'static [BundledCell] {
-    &[TEST_CELL, PRELUDE]
+    &[TEST_CELL, PRELUDE, TOOLCHAINS]
 }
 
 #[cfg(test)]

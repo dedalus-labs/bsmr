@@ -194,14 +194,20 @@ impl LegacyConfigParser {
             path: "<default>".to_owned(),
             include_source: None,
         });
-        const DEFAULTS: &[(&str, &str, &str)] = &[
+        let toolchains_aliased = ["cell_aliases", "repository_aliases"]
+            .iter()
+            .any(|section| {
+                self.values
+                    .get(*section)
+                    .is_some_and(|builder| builder.values.contains_key("toolchains"))
+            });
+        let mut defaults = vec![
             ("cells", "root", "."),
             ("cells", "prelude", "prelude"),
             ("cells", "none", "none"),
             ("cell_aliases", "config", "prelude"),
             ("cell_aliases", "ovr_config", "prelude"),
             ("cell_aliases", "upstream", "none"),
-            ("cell_aliases", "toolchains", "root"),
             ("external_cells", "prelude", "bundled"),
             (
                 "parser",
@@ -210,7 +216,11 @@ impl LegacyConfigParser {
             ),
             ("build", "execution_platforms", "prelude//platforms:default"),
         ];
-        for (index, (section, key, value)) in DEFAULTS.iter().enumerate() {
+        if !toolchains_aliased {
+            defaults.push(("cells", "toolchains", "toolchains"));
+            defaults.push(("external_cells", "toolchains", "bundled"));
+        }
+        for (index, (section, key, value)) in defaults.iter().enumerate() {
             self.values
                 .entry((*section).to_owned())
                 .or_default()
