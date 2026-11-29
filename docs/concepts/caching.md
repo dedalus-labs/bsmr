@@ -52,8 +52,8 @@ files. The result still records the action's original output names so another
 checkout can restore them. A later execution may reuse the temporary path
 without removing bytes that are still being published.
 
-Local action results are shared across repositories and worktrees under the
-operating system's user cache. Set `BSMR_LOCAL_CACHE_DIR` to an absolute path
+Local action results are shared across repositories and worktrees under
+`~/.bsmr/action-v1`. Set `BSMR_LOCAL_CACHE_DIR` to an absolute path
 to relocate it. Every hit validates the complete object closure. An action
 result becomes visible only after all referenced objects are atomically
 published.
