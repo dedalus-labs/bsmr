@@ -18,6 +18,8 @@
 pub mod cache;
 /// Checksum declarations validated at acquisition boundaries.
 pub mod checksum;
+/// Verified HTTP downloads backed by the shared immutable cache.
+pub mod download;
 
 use bsmr_http::HttpClient;
 use dice::UserComputationData;

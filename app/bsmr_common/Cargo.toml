@@ -42,6 +42,7 @@ gazebo.workspace = true
 globset.workspace = true
 node-semver.workspace = true
 hex.workspace = true
+http.workspace = true
 hyper.workspace = true
 itertools.workspace = true
 num_enum.workspace = true

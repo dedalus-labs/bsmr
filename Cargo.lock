@@ -1563,6 +1563,7 @@ dependencies = [
  "gazebo",
  "globset",
  "hex",
+ "http",
  "hyper",
  "hyper-util",
  "indoc",

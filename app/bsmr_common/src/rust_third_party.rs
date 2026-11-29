@@ -7,15 +7,17 @@
 
 use std::collections::VecDeque;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::LazyLock;
 
 use allocative::Allocative;
 use async_trait::async_trait;
 use bsmr_core::package::PackageLabel;
+use bsmr_fs::paths::abs_norm_path::AbsNormPath;
+use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use bsmr_fs::paths::forward_rel_path::ForwardRelativePath;
 use derive_more::Display;
 use dice::DiceComputations;
@@ -24,20 +26,22 @@ use dice::OkPagableValueSerialize;
 use dice::ValueSerialize;
 use dice_futures::cancellation::CancellationContext;
 use dupe::Dupe;
-use futures::TryStreamExt;
 use pagable::Pagable;
 use pagable::pagable_typetag;
 
+use crate::cas_digest::CasDigestConfig;
+use crate::cas_digest::DigestAlgorithm;
 use crate::file_ops::dice::DiceFileComputations;
 use crate::file_ops::error::FileReadErrorContext;
 use crate::http::HasHttpClient;
+use crate::http::checksum::Checksum;
+use crate::http::download::http_download;
 use crate::invocation_roots::home_bsmr_dir;
 
 /// Pinned Reindeer release archive descriptor matching `tools/bin/reindeer`.
 struct ReindeerSpec {
     url: &'static str,
-    size: u64,
-    blake3: &'static str,
+    sha256: &'static str,
     binary: &'static str,
 }
 
@@ -47,18 +51,9 @@ enum RustThirdPartyError {
     #[error("third-party Rust generation is not supported on {0}/{1}")]
     UnsupportedHost(&'static str, &'static str),
     #[error("invalid reindeer.toml in `{package}`: expected exactly one `{token}`")]
-    ConfigFormat { package: String, token: &'static str },
-    #[error("failed to download Reindeer from {url}: {reason}")]
-    Download { url: &'static str, reason: String },
-    #[error(
-        "downloaded Reindeer archive from {url} failed integrity check (expected size {expected_size} and blake3 {expected_digest}, got size {actual_size} and blake3 {actual_digest})"
-    )]
-    Integrity {
-        url: &'static str,
-        expected_size: u64,
-        actual_size: u64,
-        expected_digest: &'static str,
-        actual_digest: String,
+    ConfigFormat {
+        package: String,
+        token: &'static str,
     },
     #[error("failed to decompress Reindeer archive: {0}")]
     Decompress(String),
@@ -80,7 +75,9 @@ impl Key for RustThirdPartyBuildFileKey {
         ctx: &mut DiceComputations,
         _cancellation: &CancellationContext,
     ) -> Self::Value {
-        generate_build_file(ctx, self.0.dupe()).await.map(Arc::new)
+        third_party_build_file(ctx, self.0.dupe())
+            .await
+            .map(Arc::new)
     }
 
     fn equality(x: &Self::Value, y: &Self::Value) -> bool {
@@ -99,7 +96,7 @@ impl Key for RustThirdPartyBuildFileKey {
     }
 }
 
-/// Generate the in-memory `BUILD.bsmr` source for a Reindeer-managed third-party Rust package.
+/// Returns the in-memory `BUILD.bsmr` source for a Reindeer-managed third-party Rust package.
 pub async fn build_file(
     ctx: &mut DiceComputations<'_>,
     package: PackageLabel,
@@ -107,127 +104,90 @@ pub async fn build_file(
     Ok((*ctx.compute(&RustThirdPartyBuildFileKey(package)).await??).clone())
 }
 
-/// Select the pinned Reindeer release archive for the current host platform.
+/// Returns the pinned Reindeer release archive descriptor for the current host platform.
 fn host_spec() -> bsmr_error::Result<ReindeerSpec> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Ok(ReindeerSpec {
             url: "https://github.com/facebookincubator/reindeer/releases/download/v2026.07.13.00/reindeer-aarch64-apple-darwin.zst",
-            size: 10_333_955,
-            blake3: "c9840bc7ca15fb9517e91969a62a884be044c8fa5b88307a66944299f033e647",
+            sha256: "48bd8427907ef748b73b73f0e0d01c238c27c94329dbdca5d2aa38c2633b8ec8",
             binary: "reindeer-aarch64-apple-darwin",
         }),
         ("macos", "x86_64") => Ok(ReindeerSpec {
             url: "https://github.com/facebookincubator/reindeer/releases/download/v2026.07.13.00/reindeer-x86_64-apple-darwin.zst",
-            size: 10_470_233,
-            blake3: "a703b97033352f9924ce5a6388fbca5fcecfdf9bacaefb3ac99810b0b85676af",
+            sha256: "01272ab9d00b979c1e6d4c8c276bff2f0d02094faaee727526bac00103f6092a",
             binary: "reindeer-x86_64-apple-darwin",
         }),
         ("linux", "x86_64") => Ok(ReindeerSpec {
             url: "https://github.com/facebookincubator/reindeer/releases/download/v2026.07.13.00/reindeer-x86_64-unknown-linux-musl.zst",
-            size: 12_331_078,
-            blake3: "11f1e65df40a94f84076998f947ccacd7c3bd44ad67c308f75898db25dad04aa",
+            sha256: "2c0283df45dabca258ebb9aea3d430b5407753ea5863a265d0e0394ed20d83d5",
             binary: "reindeer-x86_64-unknown-linux-musl",
         }),
         ("linux", "aarch64") => Ok(ReindeerSpec {
             url: "https://github.com/facebookincubator/reindeer/releases/download/v2026.07.13.00/reindeer-aarch64-unknown-linux-musl.zst",
-            size: 12_177_242,
-            blake3: "424dff2aef502c214a7007a9b6f262abdf287c4133ab3b6d4e9564c8c00bca4f",
+            sha256: "82113d204188490b45a3bcd69544382f93da330df0150c35767a1bc2395d308b",
             binary: "reindeer-aarch64-unknown-linux-musl",
         }),
         ("windows", "x86_64") => Ok(ReindeerSpec {
             url: "https://github.com/facebookincubator/reindeer/releases/download/v2026.07.13.00/reindeer-x86_64-pc-windows-msvc.exe.zst",
-            size: 9_553_238,
-            blake3: "0bf35bbd67942d9c458b9b2506bb64ad171bfd3476de9e2077aac0c9c9d10327",
+            sha256: "03efa2de7862ccc0c36ddc0afeda99e137b47fc5c24edf7f946da83c8db400a6",
             binary: "reindeer-x86_64-pc-windows-msvc.exe",
         }),
         (os, arch) => Err(RustThirdPartyError::UnsupportedHost(os, arch).into()),
     }
 }
 
-/// Ensure the digest-verified Reindeer executable exists in the user cache root.
-async fn ensure_reindeer(ctx: &DiceComputations<'_>) -> bsmr_error::Result<PathBuf> {
+/// Returns the SHA-256 digest config used when verifying Reindeer through the shared HTTP cache.
+fn sha256_digest_config() -> CasDigestConfig {
+    static CONFIG: LazyLock<CasDigestConfig> = LazyLock::new(|| {
+        CasDigestConfig::leak_new(vec![DigestAlgorithm::Sha256], None)
+            .expect("SHA-256 digest config is valid")
+    });
+    *CONFIG
+}
+
+/// Returns the path to the verified Reindeer executable extracted into `workspace`.
+///
+/// A cache hit in `~/.bsmr/http-v1` restores and re-verifies the compressed archive without
+/// network I/O; a miss downloads once through the shared HTTP helper and imports it atomically.
+async fn reindeer_binary(
+    ctx: &DiceComputations<'_>,
+    workspace: &AbsNormPath,
+) -> bsmr_error::Result<PathBuf> {
     let spec = host_spec()?;
-    let cache_dir = home_bsmr_dir()?
-        .as_path()
-        .join("tools")
-        .join("reindeer")
-        .join(spec.blake3);
-    let binary_path = cache_dir.join(spec.binary);
-    if binary_path.is_file() {
-        return Ok(binary_path);
-    }
-
+    let checksum = Checksum::new(None, Some(spec.sha256))?;
+    let archive_path = AbsNormPathBuf::new(workspace.as_path().join("reindeer.zst"))?;
     let client = ctx.per_transaction_data().get_http_client();
-    let response = client
-        .get(spec.url)
-        .await
-        .map_err(|err| RustThirdPartyError::Download {
-            url: spec.url,
-            reason: err.to_string(),
-        })?;
-    if !response.status().is_success() {
-        return Err(RustThirdPartyError::Download {
-            url: spec.url,
-            reason: format!("HTTP {}", response.status()),
-        }
-        .into());
-    }
-    let mut compressed = Vec::with_capacity(spec.size as usize);
-    let mut stream = response.into_body();
-    while let Some(chunk) = stream
-        .try_next()
-        .await
-        .map_err(|err| RustThirdPartyError::Download {
-            url: spec.url,
-            reason: err.to_string(),
-        })?
-    {
-        compressed.extend_from_slice(&chunk);
-    }
+    http_download(
+        &client,
+        &archive_path,
+        sha256_digest_config(),
+        spec.url,
+        &checksum,
+    )
+    .await?;
 
-    let actual_size = compressed.len() as u64;
-    let actual_digest = blake3::hash(&compressed).to_hex().to_string();
-    if actual_size != spec.size || actual_digest != spec.blake3 {
-        return Err(RustThirdPartyError::Integrity {
-            url: spec.url,
-            expected_size: spec.size,
-            actual_size,
-            expected_digest: spec.blake3,
-            actual_digest,
-        }
-        .into());
-    }
-
-    let binary_path_clone = binary_path.clone();
-    tokio::task::spawn_blocking(move || -> bsmr_error::Result<PathBuf> {
-        let decoded = zstd::stream::decode_all(&compressed[..])
+    let binary_path = workspace.as_path().join(spec.binary);
+    let binary_path_out = binary_path.clone();
+    tokio::task::spawn_blocking(move || -> bsmr_error::Result<()> {
+        let archive = fs::File::open(archive_path.as_path())?;
+        let mut output = fs::File::create(&binary_path)?;
+        zstd::stream::copy_decode(archive, &mut output)
             .map_err(|err| RustThirdPartyError::Decompress(err.to_string()))?;
-        fs::create_dir_all(&cache_dir)?;
-        let mut temp = tempfile::NamedTempFile::new_in(&cache_dir)?;
-        temp.write_all(&decoded)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            temp.as_file()
-                .set_permissions(fs::Permissions::from_mode(0o755))?;
+            output.set_permissions(fs::Permissions::from_mode(0o755))?;
         }
-        temp.as_file().sync_all()?;
-        match temp.persist_noclobber(&binary_path_clone) {
-            Ok(_) => Ok(binary_path_clone),
-            Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => {
-                Ok(binary_path_clone)
-            }
-            Err(err) => Err(err.error.into()),
-        }
+        Ok(())
     })
     .await
     .map_err(|err| bsmr_error::bsmr_error!(bsmr_error::ErrorTag::Environment, "{err}"))??;
 
-    Ok(binary_path)
+    Ok(binary_path_out)
 }
 
-/// Replace an exact configuration token once or fail with a clear diagnostic.
-fn replace_once(
+/// Returns `source` with `from` replaced exactly once, or fails on schema drift.
+fn single_replacement(
     package: PackageLabel,
     source: &str,
     from: &'static str,
@@ -244,12 +204,36 @@ fn replace_once(
     Ok(format!("{}{to}{}", parts[0], parts[1]))
 }
 
-/// Read all DICE-tracked package inputs, stage them in a temp directory, and run Reindeer.
-async fn generate_build_file(
+/// Returns the Reindeer wire-format configuration pointing at `third_party`.
+fn reindeer_config(
+    package: PackageLabel,
+    raw_config: &str,
+    third_party: &Path,
+    external: &str,
+) -> bsmr_error::Result<String> {
+    let section = single_replacement(package, raw_config, "[bsmr]", &format!("[{external}]"))?;
+    let translated = single_replacement(
+        package,
+        &section,
+        "bsmrfile_imports",
+        &format!("{external}file_imports"),
+    )?;
+    Ok(format!(
+        "third_party_dir = {}\n{translated}",
+        serde_json::to_string(third_party.to_string_lossy().as_ref())?
+    ))
+}
+
+/// Returns the rendered `BUILD.bsmr` source for `package` from its DICE-tracked inputs.
+async fn third_party_build_file(
     ctx: &mut DiceComputations<'_>,
     package: PackageLabel,
 ) -> bsmr_error::Result<String> {
-    let reindeer = ensure_reindeer(ctx).await?;
+    let workspace = tempfile::Builder::new()
+        .prefix("bsmr-reindeer-")
+        .tempdir()?;
+    let workspace_root = AbsNormPathBuf::new(workspace.path().canonicalize()?)?;
+    let reindeer = reindeer_binary(ctx, &workspace_root).await?;
     let cargo_home = home_bsmr_dir()?.as_path().join("cargo").join("reindeer");
 
     // Walk the entire third-party directory tree through DICE so any edit invalidates analysis.
@@ -302,9 +286,9 @@ async fn generate_build_file(
 
     let package_label = package.to_string();
     tokio::task::spawn_blocking(move || -> bsmr_error::Result<String> {
+        let _workspace = workspace;
         let external = ["bu", "ck"].concat();
-        let workspace = tempfile::Builder::new().prefix("bsmr-reindeer-").tempdir()?;
-        let third_party = workspace.path().join("third-party");
+        let third_party = workspace_root.as_path().join("third-party");
         fs::create_dir_all(&third_party)?;
         for (rel, contents) in files {
             let dest = third_party.join(&rel);
@@ -314,18 +298,8 @@ async fn generate_build_file(
             fs::write(dest, contents)?;
         }
 
-        let section = replace_once(package, &raw_config, "[bsmr]", &format!("[{external}]"))?;
-        let translated = replace_once(
-            package,
-            &section,
-            "bsmrfile_imports",
-            &format!("{external}file_imports"),
-        )?;
-        let config_text = format!(
-            "third_party_dir = {}\n{translated}",
-            serde_json::to_string(third_party.to_string_lossy().as_ref())?
-        );
-        let config_path = workspace.path().join("reindeer.toml");
+        let config_text = reindeer_config(package, &raw_config, &third_party, &external)?;
+        let config_path = workspace_root.as_path().join("reindeer.toml");
         fs::write(&config_path, config_text)?;
 
         fs::create_dir_all(&cargo_home)?;
@@ -336,7 +310,7 @@ async fn generate_build_file(
                 config_path.to_string_lossy().as_ref(),
                 subcommand.as_str(),
             ])
-            .current_dir(workspace.path())
+            .current_dir(workspace_root.as_path())
             .env("CARGO_HOME", &cargo_home)
             .output()
             .map_err(|err| RustThirdPartyError::Generate {
@@ -354,14 +328,14 @@ async fn generate_build_file(
             .into());
         }
         let generated_path = third_party.join("BUILD.bsmr");
-        read_generated(&generated_path, &package_label)
+        generated_build_file(&generated_path, &package_label)
     })
     .await
     .map_err(|err| bsmr_error::bsmr_error!(bsmr_error::ErrorTag::Environment, "{err}"))?
 }
 
-/// Read the generated `BUILD.bsmr` back into memory before the temporary workspace is dropped.
-fn read_generated(path: &Path, package: &str) -> bsmr_error::Result<String> {
+/// Returns the generated `BUILD.bsmr` contents before the temporary workspace is dropped.
+fn generated_build_file(path: &Path, package: &str) -> bsmr_error::Result<String> {
     fs::read_to_string(path).map_err(|err| {
         RustThirdPartyError::Generate {
             package: package.to_owned(),
