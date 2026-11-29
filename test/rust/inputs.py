@@ -49,10 +49,29 @@ class Io:
         (self.project / "tree").mkdir()
         (self.project / "tree/value.txt").symlink_to(self.project / "value.txt")
         config = self.project / ".bsmr"
+        text = config.read_text()
+        if re.search(r"^\[external_cells\]", text, re.MULTILINE):
+            text = re.sub(
+                r"^(\[external_cells\]\r?\n)(?:[ \t]*prelude\s*=.*\r?\n)?",
+                r"\1  prelude = disabled\n",
+                text,
+                count=1,
+                flags=re.MULTILINE,
+            )
+        else:
+            text += "\n[external_cells]\n  prelude = disabled\n"
+        if re.search(r"^\[cells\]", text, re.MULTILINE):
+            text = re.sub(
+                r"^(\[cells\]\r?\n)",
+                r"\1  bsmr_build = build\n",
+                text,
+                count=1,
+                flags=re.MULTILINE,
+            )
+        else:
+            text += "\n[cells]\n  bsmr_build = build\n"
         config.write_text(
-            config.read_text()
-            + "\n[external_cells]\nprelude = disabled\n"
-            + "\n[cells]\nbsmr_build = build\n"
+            text
             + "\n[rust]\ndefault_edition = 2024\n"
             + f"\n[fixture]\nundeclared_input = {self.project / 'value.txt'}\n"
         )
