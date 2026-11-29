@@ -23,11 +23,22 @@ pub enum PackageBuildSource {
     CargoPlan,
 }
 
+/// Native manifests that define a package root without a Starlark build file, in precedence order.
+const NATIVE_MANIFESTS: [&str; 3] = ["pyproject.toml", "Cargo.toml", "package.json"];
+
+/// Go root files that define a package last and only at a cell root.
+///
+/// A pinned module or workspace declares `toolchains//`, which `bsmr init` aliases to the root
+/// cell, so that package must exist without another root manifest. Nested and `testdata` modules
+/// stay inside their enclosing package.
+const GO_ROOT_MANIFESTS: [&str; 2] = ["go.work", "go.mod"];
+
 /// Selects an explicit build file or, at a requested package root, a native manifest.
 pub(crate) fn find_build_source(
     buildfile_candidates: &[FileNameBuf],
     dir_listing: &[SimpleDirEntry],
     allow_native: bool,
+    cell_root: bool,
 ) -> Option<(FileNameBuf, PackageBuildSource)> {
     if let Some(buildfile) = find_buildfile(buildfile_candidates, dir_listing) {
         return Some((buildfile.to_owned(), PackageBuildSource::Starlark));
@@ -35,8 +46,14 @@ pub(crate) fn find_build_source(
     if !allow_native {
         return None;
     }
-    ["pyproject.toml", "Cargo.toml", "package.json"]
+    let go_roots = if cell_root {
+        GO_ROOT_MANIFESTS.as_slice()
+    } else {
+        &[]
+    };
+    NATIVE_MANIFESTS
         .into_iter()
+        .chain(go_roots.iter().copied())
         .find_map(|name| {
             dir_listing
                 .iter()
@@ -80,6 +97,7 @@ mod tests {
             &candidates,
             &listing(&["Cargo.toml", "package.json", "BUILD.bsmr"]),
             true,
+            false,
         );
 
         assert_eq!(
@@ -90,7 +108,7 @@ mod tests {
 
     #[test]
     fn invariant_package_json_defines_a_requested_package() {
-        let source = find_build_source(&[], &listing(&["package.json"]), true);
+        let source = find_build_source(&[], &listing(&["package.json"]), true, false);
 
         assert_eq!(
             source,
@@ -103,7 +121,7 @@ mod tests {
 
     #[test]
     fn invariant_cargo_toml_defines_a_requested_package() {
-        let source = find_build_source(&[], &listing(&["Cargo.toml"]), true);
+        let source = find_build_source(&[], &listing(&["Cargo.toml"]), true, false);
 
         assert_eq!(
             source,
@@ -116,7 +134,7 @@ mod tests {
 
     #[test]
     fn invariant_pyproject_toml_defines_a_requested_package() {
-        let source = find_build_source(&[], &listing(&["pyproject.toml"]), true);
+        let source = find_build_source(&[], &listing(&["pyproject.toml"]), true, false);
 
         assert_eq!(
             source,
@@ -127,10 +145,44 @@ mod tests {
         );
     }
 
+    /// Invariant: `go.mod` defines a package only at a cell root, after every other manifest.
+    ///
+    /// A Go-only project from `bsmr init` has no root build file, yet `toolchains//` must exist
+    /// there; a root that Cargo already defines keeps Cargo, and a nested module stays inside
+    /// its enclosing package.
+    ///
+    /// Witness:
+    /// `go.mod` alone selects `go.mod` at a cell root and nothing below it, and `go.mod` beside
+    /// `Cargo.toml` selects `Cargo.toml`.
+    #[test]
+    fn invariant_go_module_defines_only_a_cell_root_package_last() {
+        for file in ["go.work", "go.mod"] {
+            assert_eq!(
+                find_build_source(&[], &listing(&[file]), true, true),
+                Some((FileNameBuf::unchecked_new(file), PackageBuildSource::Native))
+            );
+            assert_eq!(find_build_source(&[], &listing(&[file]), true, false), None);
+        }
+        assert_eq!(
+            find_build_source(&[], &listing(&["go.mod", "go.work"]), true, true),
+            Some((
+                FileNameBuf::unchecked_new("go.work"),
+                PackageBuildSource::Native,
+            ))
+        );
+        assert_eq!(
+            find_build_source(&[], &listing(&["go.mod", "Cargo.toml"]), true, true),
+            Some((
+                FileNameBuf::unchecked_new("Cargo.toml"),
+                PackageBuildSource::Native,
+            ))
+        );
+    }
+
     #[test]
     fn invariant_native_manifests_do_not_create_recursive_package_boundaries() {
         assert_eq!(
-            find_build_source(&[], &listing(&["Cargo.toml", "package.json"]), false),
+            find_build_source(&[], &listing(&["Cargo.toml", "package.json"]), false, true),
             None
         );
     }

@@ -21,11 +21,10 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use bsmr_common::cas_digest::DigestAlgorithmFamily;
-use bsmr_common::cas_digest::Digester;
 use bsmr_common::file_ops::metadata::FileDigest;
-use bsmr_common::file_ops::metadata::FileDigestKind;
 use bsmr_common::liveliness_observer::LivelinessObserver;
+use bsmr_core::fs::project::ProjectRoot;
+use bsmr_core::fs::project_rel_path::ProjectRelativePath;
 use bsmr_directory::directory::directory::Directory;
 use bsmr_directory::directory::directory_iterator::DirectoryIterator;
 use bsmr_directory::directory::entry::DirectoryEntry;
@@ -57,6 +56,8 @@ use bsmr_sandbox::VCPU_COUNT;
 use bsmr_sandbox::VerifiedBundle;
 use prost::Message;
 use remote_execution as RE;
+
+use super::inputs;
 
 const SANDBOX_PROFILE: &str = "untrusted-v1";
 const SANDBOX_PROTOCOL: &str = "1";
@@ -124,16 +125,6 @@ enum FirecrackerSandboxError {
     StagingNotEmpty(PathBuf),
     #[error("failed to materialize Firecracker guest output `{0:?}`: {1}")]
     WriteOutput(PathBuf, std::io::Error),
-    #[error("failed to read Firecracker input `{0:?}`: {1}")]
-    ReadInput(PathBuf, std::io::Error),
-    #[error(
-        "Firecracker input `{path:?}` changed after analysis: expected {expected}, got {actual}"
-    )]
-    InputMutation {
-        path: PathBuf,
-        expected: String,
-        actual: String,
-    },
     #[error("Firecracker input `{path:?}` is an external symlink to `{target:?}`")]
     ExternalInputSymlink { path: PathBuf, target: PathBuf },
     #[error("Firecracker input symlink `{path:?}` -> `{target:?}` escapes the action root")]
@@ -350,7 +341,8 @@ impl FirecrackerExecutor {
         &self,
         prepared: &PreparedAction,
         request: &CommandExecutionRequest,
-        project_root: &Path,
+        project_root: &ProjectRoot,
+        staging_root: &Path,
         digest_config: DigestConfig,
         liveliness: &dyn LivelinessObserver,
     ) -> bsmr_error::Result<CommandResult> {
@@ -405,9 +397,11 @@ impl FirecrackerExecutor {
                 output
                     .seek(SeekFrom::Start(0))
                     .map_err(FirecrackerSandboxError::CreateTransport)?;
+                fs::create_dir_all(staging_root)
+                    .map_err(FirecrackerSandboxError::CreateTransport)?;
                 let staging = tempfile::Builder::new()
                     .prefix(".bsmr-firecracker-")
-                    .tempdir_in(project_root)
+                    .tempdir_in(staging_root)
                     .map_err(FirecrackerSandboxError::CreateTransport)?;
                 let result = extract_guest_outputs(&mut output, staging.path(), &action.outputs)?;
                 import_outputs(staging.path(), project_root, &action.outputs)?;
@@ -491,7 +485,7 @@ pub(crate) fn validate_action_policy(
 }
 
 /// Recovers the canonical RE command already bound into the prepared action.
-fn decode_re_command(
+pub(crate) fn decode_re_command(
     prepared: &PreparedAction,
     digest_config: DigestConfig,
 ) -> bsmr_error::Result<RE::Command> {
@@ -548,6 +542,17 @@ fn guest_action(
         })
     {
         return Err(FirecrackerSandboxError::AbsoluteExecutable(executable.clone()).into());
+    }
+    sandbox_action(command, request)
+}
+
+/// Validates shared action paths while allowing executables supplied by an isolated runtime.
+pub(crate) fn sandbox_action(
+    command: &RE::Command,
+    request: &CommandExecutionRequest,
+) -> bsmr_error::Result<GuestAction> {
+    if command.arguments.is_empty() {
+        return Err(FirecrackerSandboxError::MissingExecutable.into());
     }
     let working_directory = PathBuf::from(&command.working_directory);
     if !working_directory.as_os_str().is_empty() {
@@ -624,9 +629,9 @@ fn write_guest_action(action: &GuestAction) -> bsmr_error::Result<File> {
 }
 
 /// Moves completely validated output roots from private staging into the project.
-fn import_outputs(
+pub(crate) fn import_outputs(
     staging: &Path,
-    project_root: &Path,
+    project_root: &ProjectRoot,
     outputs: &[GuestOutput],
 ) -> bsmr_error::Result<()> {
     let mut ready = Vec::new();
@@ -639,7 +644,15 @@ fn import_outputs(
                 return Err(FirecrackerSandboxError::ImportOutput(source, error).into());
             }
         }
-        let destination = project_root.join(&output.path);
+        let rel = output
+            .path
+            .to_str()
+            .ok_or_else(|| FirecrackerSandboxError::GuestPath(output.path.clone()))
+            .and_then(|s| {
+                ProjectRelativePath::new(s)
+                    .map_err(|_| FirecrackerSandboxError::GuestPath(output.path.clone()))
+            })?;
+        let destination = project_root.resolve(rel).into_path_buf();
         match fs::symlink_metadata(&destination) {
             Ok(_) => {
                 return Err(FirecrackerSandboxError::OutputDestinationExists(destination).into());
@@ -658,6 +671,89 @@ fn import_outputs(
         }
         fs::rename(&source, &destination)
             .map_err(|error| FirecrackerSandboxError::ImportOutput(destination.clone(), error))?;
+    }
+    Ok(())
+}
+
+/// Checks a stopped sandbox's declared output trees before any host import.
+pub(crate) fn validate_local_outputs(
+    staging: &Path,
+    outputs: &[GuestOutput],
+) -> bsmr_error::Result<()> {
+    for output in outputs {
+        let mut ancestor = PathBuf::new();
+        for component in output
+            .path
+            .parent()
+            .expect("validated output has a parent")
+            .components()
+        {
+            ancestor.push(component);
+            match fs::symlink_metadata(staging.join(&ancestor)) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => return Err(FirecrackerSandboxError::OutputEntryType(ancestor).into()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    let mut pending = outputs
+        .iter()
+        .map(|output| (output.path.clone(), output))
+        .collect::<Vec<_>>();
+    let mut nodes = 0;
+    let mut bytes = 0_u64;
+    while let Some((path, declaration)) = pending.pop() {
+        let source = staging.join(&path);
+        let metadata = match fs::symlink_metadata(&source) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        nodes += 1;
+        if nodes > ARCHIVE_NODE_LIMIT {
+            return Err(FirecrackerSandboxError::OutputNodeLimit(ARCHIVE_NODE_LIMIT).into());
+        }
+        if path.components().count() > ARCHIVE_PATH_DEPTH_LIMIT {
+            return Err(FirecrackerSandboxError::OutputDepthLimit(ARCHIVE_PATH_DEPTH_LIMIT).into());
+        }
+        let kind = if metadata.is_dir() {
+            for entry in fs::read_dir(&source)? {
+                pending.push((path.join(entry?.file_name()), declaration));
+            }
+            ValidatedOutputType::Directory
+        } else if metadata.is_file() {
+            bytes =
+                bytes
+                    .checked_add(metadata.len())
+                    .ok_or(FirecrackerSandboxError::OutputLimit {
+                        kind: "output",
+                        limit: OUTPUT_BYTES_LIMIT,
+                    })?;
+            if bytes > OUTPUT_BYTES_LIMIT {
+                return Err(FirecrackerSandboxError::OutputLimit {
+                    kind: "output",
+                    limit: OUTPUT_BYTES_LIMIT,
+                }
+                .into());
+            }
+            #[cfg(unix)]
+            let mode = {
+                use std::os::unix::fs::PermissionsExt;
+                metadata.permissions().mode()
+            };
+            #[cfg(not(unix))]
+            let mode = 0o644;
+            set_output_executable(&source, mode)?;
+            ValidatedOutputType::File(mode)
+        } else if metadata.file_type().is_symlink() {
+            let target = fs::read_link(&source)?;
+            validate_output_symlink(&path, &target, &declaration.path)?;
+            ValidatedOutputType::Symlink(target)
+        } else {
+            return Err(FirecrackerSandboxError::OutputEntryType(path).into());
+        };
+        validate_declared_node_type(&path, declaration, kind)?;
     }
     Ok(())
 }
@@ -785,8 +881,8 @@ struct ValidatedOutput {
 
 const OUTPUT_BYTES_LIMIT: u64 = MAX_OUTPUT_ARCHIVE_BYTES;
 const STREAM_BYTES_LIMIT: u64 = bsmr_sandbox::MAX_STREAM_BYTES;
-const ARCHIVE_NODE_LIMIT: usize = 100_000;
-const ARCHIVE_PATH_DEPTH_LIMIT: usize = 128;
+pub(super) const ARCHIVE_NODE_LIMIT: usize = 100_000;
+pub(super) const ARCHIVE_PATH_DEPTH_LIMIT: usize = 128;
 const RESULT_PATH: &str = ".bsmr/result.json";
 const STDOUT_PATH: &str = ".bsmr/stdout";
 const STDERR_PATH: &str = ".bsmr/stderr";
@@ -813,7 +909,7 @@ pub fn validate_launcher_response(response: &LauncherResponse) -> bsmr_error::Re
 }
 
 /// Accepts only non-empty normalized project-relative guest paths.
-fn validate_guest_path(path: &Path) -> bsmr_error::Result<()> {
+pub(crate) fn validate_guest_path(path: &Path) -> bsmr_error::Result<()> {
     let valid = !path.as_os_str().is_empty()
         && !path.as_os_str().to_string_lossy().contains('\\')
         && path
@@ -849,35 +945,6 @@ fn admit_output<'a>(
     Err(FirecrackerSandboxError::UndeclaredOutput(path.to_owned()).into())
 }
 
-struct DigestingReader<R> {
-    inner: R,
-    digester: Digester<FileDigestKind>,
-}
-
-impl<R> DigestingReader<R> {
-    /// Wraps one input reader with the analyzed digest algorithm.
-    fn new(inner: R, algorithm: bsmr_common::cas_digest::DigestAlgorithm) -> Self {
-        Self {
-            inner,
-            digester: FileDigest::digester_for_algorithm(algorithm),
-        }
-    }
-
-    /// Finalizes the digest of the exact bytes read by the tar encoder.
-    fn finish(self) -> FileDigest {
-        self.digester.finalize()
-    }
-}
-
-impl<R: Read> Read for DigestingReader<R> {
-    /// Hashes exactly the bytes returned to the archive encoder.
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        let read = self.inner.read(buffer)?;
-        self.digester.update(&buffer[..read]);
-        Ok(read)
-    }
-}
-
 /// Rejects a guest-produced symlink that escapes its declared output root.
 fn validate_output_symlink(path: &Path, target: &Path, root: &Path) -> bsmr_error::Result<()> {
     validate_guest_path(path)?;
@@ -894,7 +961,7 @@ fn validate_output_symlink(path: &Path, target: &Path, root: &Path) -> bsmr_erro
 }
 
 /// Resolves a relative symlink lexically and proves it remains below `root`.
-fn relative_symlink_stays_within(path: &Path, target: &Path, root: &Path) -> bool {
+pub(super) fn relative_symlink_stays_within(path: &Path, target: &Path, root: &Path) -> bool {
     if target.is_absolute() || target.as_os_str().to_string_lossy().contains('\\') {
         return false;
     }
@@ -913,7 +980,7 @@ fn relative_symlink_stays_within(path: &Path, target: &Path, root: &Path) -> boo
 /// Encodes exactly the analyzed action input tree into a deterministic guest archive.
 pub fn write_input_archive<W: Write>(
     writer: W,
-    project_root: &Path,
+    project_root: &ProjectRoot,
     input_directory: &ActionImmutableDirectory,
     digest_config: DigestConfig,
 ) -> bsmr_error::Result<()> {
@@ -966,7 +1033,7 @@ impl<W: Write> Write for BoundedWriter<W> {
 /// Builds an input archive under explicit limits used by production and tests.
 fn write_input_archive_with_limits<W: Write>(
     writer: W,
-    project_root: &Path,
+    project_root: &ProjectRoot,
     input_directory: &ActionImmutableDirectory,
     digest_config: DigestConfig,
     max_bytes: u64,
@@ -1023,53 +1090,17 @@ fn append_input_directory<W: Write>(
 /// Streams and re-hashes one declared file into the deterministic archive.
 fn append_input_file<W: Write>(
     archive: &mut tar::Builder<W>,
-    project_root: &Path,
+    project_root: &ProjectRoot,
     path: &Path,
     metadata: &bsmr_common::file_ops::metadata::FileMetadata,
     digest_config: DigestConfig,
 ) -> bsmr_error::Result<()> {
-    let source = project_root.join(path);
-    let inspected = fs::symlink_metadata(&source)
-        .map_err(|error| FirecrackerSandboxError::ReadInput(source.clone(), error))?;
-    if !inspected.file_type().is_file() {
-        return Err(FirecrackerSandboxError::InputMutation {
-            path: source,
-            expected: metadata.digest.to_string(),
-            actual: "non-file".to_owned(),
-        }
-        .into());
-    }
-
-    let file = File::open(&source)
-        .map_err(|error| FirecrackerSandboxError::ReadInput(source.clone(), error))?;
-    let algorithm = match metadata.digest.raw_digest().algorithm() {
-        DigestAlgorithmFamily::Sha1 => digest_config.cas_digest_config().digest160(),
-        DigestAlgorithmFamily::Sha256
-        | DigestAlgorithmFamily::Blake3
-        | DigestAlgorithmFamily::Blake3Keyed => digest_config.cas_digest_config().digest256(),
-    }
-    .expect("an input digest algorithm must be enabled in the action digest configuration");
-    let mut verified = DigestingReader::new(file, algorithm);
     let mode = if metadata.is_executable { 0o755 } else { 0o644 };
     let mut header =
         deterministic_tar_header(tar::EntryType::Regular, metadata.digest.size(), mode);
-    archive
-        .append_data(&mut header, path, &mut verified)
-        .map_err(FirecrackerSandboxError::WriteInputArchive)?;
-    let mut remainder = [0u8; 1];
-    verified
-        .read(&mut remainder)
-        .map_err(|error| FirecrackerSandboxError::ReadInput(source.clone(), error))?;
-    let actual = verified.finish();
-    if &actual != metadata.digest.data() {
-        return Err(FirecrackerSandboxError::InputMutation {
-            path: source,
-            expected: metadata.digest.to_string(),
-            actual: actual.to_string(),
-        }
-        .into());
-    }
-    Ok(())
+    inputs::with_file(project_root, path, metadata, digest_config, |reader| {
+        archive.append_data(&mut header, path, reader)
+    })
 }
 
 /// Appends one relative input symlink after proving it cannot escape the action root.
@@ -1420,6 +1451,26 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::net::UnixListener;
     use std::path::Path;
+
+    #[cfg(unix)]
+    #[test]
+    fn local_output_ancestors_cannot_redirect_host_import() -> bsmr_error::Result<()> {
+        let staging = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        fs::write(outside.path().join("value"), b"outside")?;
+        std::os::unix::fs::symlink(outside.path(), staging.path().join("redirect"))?;
+        let outputs = [super::GuestOutput {
+            path: "redirect/value".into(),
+            kind: super::GuestOutputKind::File,
+        }];
+        assert!(super::validate_local_outputs(staging.path(), &outputs).is_err());
+        assert_eq!(fs::read(outside.path().join("value"))?, b"outside");
+        fs::remove_file(staging.path().join("redirect"))?;
+        fs::create_dir(staging.path().join("redirect"))?;
+        fs::write(staging.path().join("redirect/value"), b"declared")?;
+        super::validate_local_outputs(staging.path(), &outputs)?;
+        Ok(())
+    }
 
     #[cfg(unix)]
     use bsmr_common::liveliness_observer::NoopLivelinessObserver;
@@ -1836,6 +1887,9 @@ mod tests {
     #[test]
     fn output_import_fails_closed_on_existing_destination() {
         let project = tempfile::tempdir().unwrap();
+        let project_root = ProjectRoot::new_unchecked(
+            bsmr_fs::paths::abs_norm_path::AbsNormPathBuf::new(project.path().to_owned()).unwrap(),
+        );
         let staging = tempfile::tempdir().unwrap();
         fs::create_dir_all(project.path().join("bsmr-out")).unwrap();
         fs::create_dir_all(staging.path().join("bsmr-out")).unwrap();
@@ -1845,7 +1899,7 @@ mod tests {
         assert!(
             import_outputs(
                 staging.path(),
-                project.path(),
+                &project_root,
                 &[GuestOutput::file("bsmr-out/app.js")],
             )
             .is_err()
@@ -1860,6 +1914,9 @@ mod tests {
     #[test]
     fn output_import_preflight_prevents_partial_materialization() {
         let project = tempfile::tempdir().unwrap();
+        let project_root = ProjectRoot::new_unchecked(
+            bsmr_fs::paths::abs_norm_path::AbsNormPathBuf::new(project.path().to_owned()).unwrap(),
+        );
         let staging = tempfile::tempdir().unwrap();
         fs::create_dir_all(project.path().join("bsmr-out")).unwrap();
         fs::create_dir_all(staging.path().join("bsmr-out")).unwrap();
@@ -1870,7 +1927,7 @@ mod tests {
         assert!(
             import_outputs(
                 staging.path(),
-                project.path(),
+                &project_root,
                 &[
                     GuestOutput::file("bsmr-out/a.js"),
                     GuestOutput::file("bsmr-out/b.js"),
@@ -1947,15 +2004,18 @@ mod tests {
         .unwrap();
         let directory = builder.fingerprint(digest_config.as_directory_serializer());
 
+        let temp_root = ProjectRoot::new_unchecked(
+            bsmr_fs::paths::abs_norm_path::AbsNormPathBuf::new(temp.path().to_owned()).unwrap(),
+        );
         let mut first = Vec::new();
-        write_input_archive(&mut first, temp.path(), &directory, digest_config).unwrap();
+        write_input_archive(&mut first, &temp_root, &directory, digest_config).unwrap();
         let mut second = Vec::new();
-        write_input_archive(&mut second, temp.path(), &directory, digest_config).unwrap();
+        write_input_archive(&mut second, &temp_root, &directory, digest_config).unwrap();
         assert_eq!(first, second);
         assert!(
             write_input_archive_with_limits(
                 Vec::new(),
-                temp.path(),
+                &temp_root,
                 &directory,
                 digest_config,
                 511,
@@ -1967,7 +2027,7 @@ mod tests {
         assert!(
             write_input_archive_with_limits(
                 Vec::new(),
-                temp.path(),
+                &temp_root,
                 &directory,
                 digest_config,
                 MAX_INPUT_BYTES,
@@ -1979,7 +2039,7 @@ mod tests {
         assert!(
             write_input_archive_with_limits(
                 Vec::new(),
-                temp.path(),
+                &temp_root,
                 &directory,
                 digest_config,
                 MAX_INPUT_BYTES,
@@ -1990,12 +2050,13 @@ mod tests {
         );
 
         fs::write(temp.path().join("src/main.ts"), b"mutated\n").unwrap();
-        assert!(write_input_archive(Vec::new(), temp.path(), &directory, digest_config).is_err());
+        assert!(write_input_archive(Vec::new(), &temp_root, &directory, digest_config).is_err());
     }
 
     /// Hashing includes bytes read past the declared size so growth is never truncated silently.
     #[test]
     fn digesting_reader_detects_a_declared_size_mismatch() {
+        use crate::executors::inputs::DigestingReader;
         let digest_config = DigestConfig::testing_default();
         let algorithm = digest_config.cas_digest_config().preferred_algorithm();
         let expected = FileDigest::from_content_for_algorithm(b"declared", algorithm);
