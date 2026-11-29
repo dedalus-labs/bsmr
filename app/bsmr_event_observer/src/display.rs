@@ -93,10 +93,11 @@ pub fn display_configured_target_label(
         execution_configuration: _,
     } = ctl
     {
+        let label = bsmr_core::deferred::base_deferred_key::format_user_target_label(package, name);
         Ok(if opts.with_configuration {
-            format!("{}:{} ({})", package, name, configuration.full_name)
+            format!("{label} ({})", configuration.full_name)
         } else {
-            format!("{package}:{name}")
+            label
         })
     } else {
         Err(ParseEventError::InvalidConfiguredTargetLabel.into())

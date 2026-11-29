@@ -268,12 +268,16 @@ impl std::fmt::Display for GatherPackageListingError {
                         .collect();
 
                     let message = if alternatives.is_empty() {
-                        format!("    missing `{}` file", primary_candidate)
+                        format!(
+                            "    missing `{}` file; add a `{}` file (for Go modules run `bsmr go sync`, or target a package directory with `Cargo.toml`, `package.json`, or `pyproject.toml`)",
+                            primary_candidate, primary_candidate
+                        )
                     } else {
                         format!(
-                            "    missing `{}` file (also missing alternatives {})",
+                            "    missing `{}` file (also missing alternatives {}); add a `{}` file (for Go modules run `bsmr go sync`, or target a package directory with `Cargo.toml`, `package.json`, or `pyproject.toml`)",
                             primary_candidate,
-                            alternatives.join(", ")
+                            alternatives.join(", "),
+                            primary_candidate
                         )
                     };
 

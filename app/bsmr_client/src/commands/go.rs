@@ -449,9 +449,13 @@ fn materialize_sdk_archive(root: &Path) -> Result<PathBuf, GoCommandError> {
             message: error.to_string(),
         })?;
     if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        if stderr.contains("Unknown target `go_sdk_archive`") {
+            return Err(GoCommandError::MissingToolchainTarget);
+        }
         return Err(GoCommandError::SdkBuild {
             status: output.status,
-            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            stderr,
         });
     }
     parse_sdk_output(&output.stdout)
@@ -605,6 +609,10 @@ pub(super) enum GoCommandError {
     },
     #[error("failed to resolve the Bessemer executable: {message}")]
     CurrentExecutable { message: String },
+    #[error(
+        "Go toolchain target `toolchains//:go_sdk_archive` is not defined in the active project root; run `bsmr init` in this Go module directory or configure the Go toolchain in the root `.bsmr` project"
+    )]
+    MissingToolchainTarget,
     #[error("failed to materialize the locked Go SDK ({status}): {stderr}")]
     SdkBuild { status: ExitStatus, stderr: String },
     #[error("Bessemer emitted no unique output for `toolchains//:go_sdk_archive`")]

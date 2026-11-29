@@ -58,13 +58,13 @@ pub fn is_generated_target(node: TargetNodeRef) -> bool {
     false
 }
 
+/// Returns true for synthetic Bessemer-internal targets that should not be suggested to users.
+fn is_internal_target_name(name: &TargetNameRef) -> bool {
+    name.as_str().starts_with("__bsmr_")
+}
+
 #[derive(Debug, bsmr_error::Error)]
-// WARN: CI uses this message to filter targets
-// If you change this message, please also update https://fburl.com/code/z0azzcc3
-#[error(
-    "Unknown target `{target}` from package `{package}`.\n\
-Did you mean one of the {num_targets} targets in {buildfile_path}?{similar_targets}{all_targets}"
-)]
+#[error("{}", format_missing_target_error(self))]
 #[bsmr(tag = MissingTarget)]
 pub struct MissingTargetError {
     pub target: TargetName,
@@ -73,6 +73,34 @@ pub struct MissingTargetError {
     buildfile_path: Arc<BuildFilePath>,
     similar_targets: SuggestedSimilarTargets,
     all_targets: AllTargetsDisplay,
+}
+
+/// Formats a missing-target error with actionable guidance when no user-facing targets exist.
+fn format_missing_target_error(err: &MissingTargetError) -> String {
+    if err.num_targets == 0 {
+        if err.buildfile_path.filename().as_str() == "pyproject.toml" {
+            return format!(
+                "Unknown target `{}` from package `{}`.\n\
+                 No buildable targets were found in {}; native Python builds require `pylock.toml` and `pylock.build.toml` at the workspace root, or a `BUILD.bsmr` file.",
+                err.target, err.package, err.buildfile_path
+            );
+        }
+        return format!(
+            "Unknown target `{}` from package `{}`.\n\
+             No targets are defined in {}; check the target name or add a target.",
+            err.target, err.package, err.buildfile_path
+        );
+    }
+    format!(
+        "Unknown target `{}` from package `{}`.\n\
+         Did you mean one of the {} targets in {}?{}{}",
+        err.target,
+        err.package,
+        err.num_targets,
+        err.buildfile_path,
+        err.similar_targets,
+        err.all_targets
+    )
 }
 
 #[derive(Debug)]
@@ -92,6 +120,7 @@ impl AllTargetsDisplay {
 
         let mut all_targets: Vec<(TargetName, usize, bool, bool)> = available_targets
             .into_iter()
+            .filter(|node| !is_internal_target_name(node.label().name()))
             .map(|node| {
                 let t = node.label().name();
                 let distance = strsim::levenshtein(target.as_str(), t.as_str());
@@ -176,7 +205,6 @@ impl MissingTargetError {}
 pub struct MissingTargets {
     missing_targets: Vec<TargetLabel>,
     package: PackageLabel,
-    num_targets: usize,
     buildfile_path: Arc<BuildFilePath>,
     all_target_nodes: Vec<TargetNode>,
 }
@@ -192,7 +220,11 @@ impl MissingTargets {
     /// Returns an iterator over all the errors.
     pub fn into_all_errors(self) -> impl Iterator<Item = MissingTargetError> {
         let package = self.package;
-        let num_targets = self.num_targets;
+        let num_targets = self
+            .all_target_nodes
+            .iter()
+            .filter(|node| !is_internal_target_name(node.label().name()))
+            .count();
         let buildfile_path = self.buildfile_path;
         let all_target_nodes = self.all_target_nodes;
 
@@ -200,7 +232,10 @@ impl MissingTargets {
             let similar_targets = SuggestedSimilarTargets::suggest(
                 target.name(),
                 package.dupe(),
-                all_target_nodes.iter().map(|node| node.label().name()),
+                all_target_nodes
+                    .iter()
+                    .map(|node| node.label().name())
+                    .filter(|name| !is_internal_target_name(name)),
             );
             let all_targets = AllTargetsDisplay::new(
                 target.name(),
@@ -316,12 +351,22 @@ impl EvaluationResult {
         path: &TargetNameRef,
     ) -> bsmr_error::Result<TargetNodeRef<'a>> {
         self.get_target(path).ok_or_else(|| {
-            let similar_targets =
-                SuggestedSimilarTargets::suggest(path, self.package().dupe(), self.targets.keys());
+            let similar_targets = SuggestedSimilarTargets::suggest(
+                path,
+                self.package().dupe(),
+                self.targets
+                    .keys()
+                    .filter(|name| !is_internal_target_name(name)),
+            );
+            let num_targets = self
+                .targets
+                .keys()
+                .filter(|name| !is_internal_target_name(name))
+                .count();
             MissingTargetError {
                 target: path.to_owned(),
                 package: self.package().dupe(),
-                num_targets: self.targets.len(),
+                num_targets,
                 buildfile_path: self.buildfile_path.dupe(),
                 all_targets: AllTargetsDisplay::new(
                     path,
@@ -371,7 +416,6 @@ impl EvaluationResult {
                     Some(MissingTargets {
                         missing_targets,
                         package: self.package(),
-                        num_targets: self.targets.len(),
                         buildfile_path: self.buildfile_path().dupe(),
                         all_target_nodes: self
                             .targets

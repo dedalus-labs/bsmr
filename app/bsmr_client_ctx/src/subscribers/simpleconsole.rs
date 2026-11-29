@@ -305,7 +305,8 @@ where
     }
 
     fn print_action_error(&mut self, error: &bsmr_data::ActionError) -> bsmr_error::Result<()> {
-        let error_display = display::display_action_error(error, TargetDisplayOptions::for_log())?;
+        let error_display =
+            display::display_action_error(error, TargetDisplayOptions::for_console(false))?;
         let stream_bytes = error_display.output_stream_byte_count();
 
         // Always print metadata (action ID, reason, command).
