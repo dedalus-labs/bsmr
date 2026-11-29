@@ -401,10 +401,9 @@ pub(crate) fn print_outputs(
                 .is_none_or(|p| p.default_info && !p.other)
         });
 
-        // only print the unconfigured target for now until we migrate everything to support
-        // also printing configurations
+        // Omit the path when a target produces multiple default outputs; each output line
+        // prints at most one path for the unconfigured target.
         if outputs.clone().count() > 1 {
-            // FIXME(JakobDegen): Why exactly do we not show the path?
             print.output(&build_target.target, None)?;
             continue;
         }

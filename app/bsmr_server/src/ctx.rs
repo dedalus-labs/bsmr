@@ -1175,24 +1175,8 @@ fn collect_config_metadata_into(config: &LegacyBsmrConfig, data: &mut UserComput
         "repository",
     );
 
-    // Legacy honors a configuration field, `scuba.defaults`, by drawing values from the configuration value and
-    // inserting them verbatim into Scuba samples. Bessemer doesn't write to Scuba in the same way that Legacy
-    // does, but metadata in this function indirectly makes its way to Scuba, so it makes sense to respect at
-    // least some of the data within it.
-    //
-    // The configuration field is expected to be the canonical JSON representation for a Scuba sample, which is
-    // to say something like this:
-    // ```
-    // {
-    //   "normals": { "key": "value" },
-    //   "ints": { "key": 0 },
-    // }
-    // ```
-    //
-    // TODO(swgillespie) - This only covers the normals since Bessemer's event protocol only allows for string
-    // metadata. Depending on what sort of things we're missing by dropping int default columns, we might want
-    // to consider adding support to the protocol for integer metadata.
-
+    // Forward string entries from `scuba.defaults.normals` into event metadata. Non-string fields
+    // (such as `ints`) are skipped because the event protocol stores metadata values as strings.
     if let Some(normals_obj) = extract_scuba_defaults(config) {
         for (key, value) in normals_obj.iter() {
             if let Some(value) = value.as_str() {
@@ -1201,7 +1185,7 @@ fn collect_config_metadata_into(config: &LegacyBsmrConfig, data: &mut UserComput
         }
     }
 
-    // TODO(pbergen): Remove this when we desupport client.id in config.
+    // Preserve `client.id` metadata while the deprecation check below remains active.
     add_config(
         &mut metadata,
         config,

@@ -14,8 +14,6 @@
  * above-listed licenses.
  */
 
-#![allow(dead_code)] // TODO(rajneeshl): Remove this when the health checks are moved to the server.
-
 use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use tokio::sync::mpsc::Receiver;

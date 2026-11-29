@@ -25,8 +25,6 @@
 
 mod imp {
     pub fn write_heap_to_file(_filename: &str) -> bsmr_error::Result<()> {
-        // TODO(swgillespie) the `jemalloc_ctl` crate is probably capable of doing this
-        // and we already link against it
         Err(bsmr_error::bsmr_error!(
             bsmr_error::ErrorTag::Unimplemented,
             "not implemented: heap dump for Cargo builds"

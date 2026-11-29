@@ -200,12 +200,9 @@ mod tests {
     #[test]
     fn os_version_produces_reasonable_windows_version() {
         let data = collect(&DaemonId::new());
-        // This logic used to use the `GetVersionExW` win32 API, which
-        // always returns the value below on recent versions of windows. See
-        // https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getversionexw
-        // for more details.
+        // Reject the Windows 8 compatibility shim version ("6.2.9200") returned by unmanifested
+        // `GetVersionExW` calls; Windows 10 and 11 report "10.0.*".
         assert_ne!(data["os_version"], "6.2.9200");
-        // This is true for both Windows 10 and Windows 11: https://learn.microsoft.com/en-us/windows/win32/sysinfo/operating-system-version
         assert!(data["os_version"].starts_with("10.0."));
     }
 }

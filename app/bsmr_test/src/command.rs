@@ -1256,8 +1256,8 @@ impl<'a, 'e> TestDriver<'a, 'e> {
                             providers_label: test.unconfigured(),
                             modifiers: modifiers.dupe(),
                         },
-                        // Historically `skippable: false` is what we enforced here, perhaps that
-                        // should change.
+                        // Targets pulled in via a target's `tests` attribute fail on
+                        // incompatibility rather than being silently skipped.
                         skippable: false,
                         test_config_unification_rollout,
                         // Tenting is resolved per top-level target, not for targets

@@ -78,10 +78,8 @@ use host_sharing::HostSharingBroker;
 /// state used by all command executor strategies.
 pub struct CommandExecutorFactory {
     re_connection: Arc<ReConnectionHandle>,
-    // TODO(cjhopman): This should probably be a global limit, otherwise simultaneous commands may
-    // use more resources than intended (this might no longer be accurate since only instances
-    // sharing the same DICE context should be allowed to proceed concurrently, and we only have
-    // one CommandExecutorFactory per DICE context).
+    /// Shared across concurrent commands executing within the same DICE context to bound local
+    /// resource usage.
     host_sharing_broker: Arc<HostSharingBroker>,
     low_pass_filter: Arc<LowPassFilter>,
     materializer: Arc<dyn Materializer>,

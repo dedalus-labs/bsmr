@@ -1887,9 +1887,8 @@ async fn materialize_build_outputs(
     Ok(paths)
 }
 
-/// Create any output dirs requested by the command. Note that this makes no effort to delete
-/// the output paths first. Eventually it should, but right now this happens earlier. This
-/// would be a separate refactor.
+/// Invalidates declared output paths, cleans them when `request.outputs_cleanup` is enabled,
+/// and creates parent directories required by the command.
 pub async fn create_output_dirs(
     artifact_fs: &ArtifactFs,
     request: &CommandExecutionRequest,

@@ -270,12 +270,8 @@ impl<M: MemoryMonitoring, K: CgroupKind> Cgroup<M, K> {
         })
     }
 
-    /// For now, only available in tests.
-    ///
-    /// Before using outside of tests:
-    ///  1. Write tests
-    ///  2. Ensure that the pid controller is available
-    ///  3. Consider holding the FD open
+    /// Reads `pids.current` from this cgroup. Test-only because production cgroups do not guarantee
+    /// the pids controller is enabled or cache the file descriptor.
     #[cfg(test)]
     pub(crate) async fn read_pid_count(&self) -> bsmr_error::Result<u64> {
         CgroupFile::open(

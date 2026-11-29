@@ -105,8 +105,8 @@ impl EnvironmentInheritance {
         }
     }
 
-    /// Exclude some vars that are known to cause issues. In an ideal world we should do a
-    /// migration to lock this down everywhere.
+    /// Exclude host Python and dynamic-linker variables so ambient runtime paths do not leak into
+    /// local actions.
     pub fn local_command_exclusions() -> Self {
         Self {
             clear: false,
