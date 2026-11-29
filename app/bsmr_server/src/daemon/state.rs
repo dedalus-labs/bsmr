@@ -490,7 +490,6 @@ impl DaemonState {
                                 &tmp_dir_path,
                             )?;
                             tracing::info!(
-                                migrated_stores = report.migrated_stores,
                                 removed_tmp_entries = report.removed_tmp_entries,
                                 removed_checkouts = report.removed_checkouts,
                                 removed_http_blobs = report.removed_http_blobs,

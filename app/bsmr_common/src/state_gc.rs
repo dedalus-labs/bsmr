@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Bounds per-user Bessemer state storage, reclaims stale scratch directories, and migrates legacy cache roots.
+// Bounds per-user Bessemer state storage and reclaims stale scratch directories.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -17,6 +17,7 @@ use bsmr_error::bsmr_error;
 use bsmr_fs::paths::abs_norm_path::AbsNormPath;
 use fs4::fs_std::FileExt;
 
+use crate::invocation_paths::daemon_root_dir;
 use crate::invocation_roots::home_bsmr_dir;
 use crate::invocation_roots::project_state_key;
 
@@ -32,9 +33,6 @@ const DEFAULT_CHECKOUTS_MAX_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 /// Default byte budget for verified HTTP downloads (2 GiB).
 const DEFAULT_HTTP_CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
-/// Known subdirectories migrated from older releases' OS cache root into `~/.bsmr`.
-const LEGACY_CACHE_STORES: [&str; 3] = ["action-v1", "http-v1", "cargo"];
-
 /// Metadata file storing a checkout's canonical project root path.
 const CHECKOUT_ROOT_FILE: &str = ".checkout-root";
 
@@ -47,8 +45,6 @@ const RECENT_CHECKOUT_GRACE: Duration = Duration::from_secs(60);
 /// Summary of state-root maintenance performed during daemon startup.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StateMaintenanceReport {
-    /// Legacy stores moved or merged out of `dirs::cache_dir()/bsmr`.
-    pub migrated_stores: usize,
     /// Leftover entries removed from the current checkout's `tmp/` directory.
     pub removed_tmp_entries: usize,
     /// Deleted or oldest inactive checkout output directories removed.
@@ -62,8 +58,7 @@ pub struct StateMaintenanceReport {
 /// Maintains `~/.bsmr` during daemon startup without blocking concurrent daemons.
 ///
 /// Sweeps leftover entries in `current_tmp_dir`, records `project_root` for the active
-/// checkout, migrates legacy `dirs::cache_dir()/bsmr` stores, removes checkouts whose
-/// project roots no longer exist, and enforces byte budgets on inactive checkouts and
+/// checkout, removes checkouts whose project roots no longer exist, and enforces byte budgets on inactive checkouts and
 /// `~/.bsmr/http-v1`.
 pub fn maintain_state_root(
     project_root: &AbsNormPath,
@@ -95,8 +90,6 @@ pub fn maintain_state_root(
 
     let checkouts_budget = parse_byte_budget(CHECKOUTS_MAX_BYTES_ENV, DEFAULT_CHECKOUTS_MAX_BYTES)?;
     let http_budget = parse_byte_budget(HTTP_CACHE_MAX_BYTES_ENV, DEFAULT_HTTP_CACHE_MAX_BYTES)?;
-
-    report.migrated_stores = migrate_legacy_cache_root(state_root)?;
 
     let (removed_checkouts, reclaimed_checkouts) =
         collect_checkouts(state_root, &current_key, checkouts_budget)?;
@@ -165,90 +158,6 @@ fn record_checkout_root(
     Ok(())
 }
 
-/// Moves or merges legacy `dirs::cache_dir()/bsmr` stores into `~/.bsmr` and removes the old root when empty.
-fn migrate_legacy_cache_root(state_root: &Path) -> bsmr_error::Result<usize> {
-    let Some(cache_dir) = dirs::cache_dir() else {
-        return Ok(0);
-    };
-    let legacy_root = cache_dir.join("bsmr");
-    if !legacy_root.is_dir() {
-        return Ok(0);
-    }
-    if let (Ok(legacy_canon), Ok(state_canon)) =
-        (fs::canonicalize(&legacy_root), fs::canonicalize(state_root))
-        && legacy_canon == state_canon
-    {
-        return Ok(0);
-    }
-
-    let custom_action_dir = std::env::var_os("BSMR_LOCAL_CACHE_DIR").map(PathBuf::from);
-    let custom_http_dir = std::env::var_os("BSMR_HTTP_CACHE_DIR").map(PathBuf::from);
-
-    let mut migrated = 0usize;
-    for store in LEGACY_CACHE_STORES {
-        let src = legacy_root.join(store);
-        if !src.exists() {
-            continue;
-        }
-        if store == "action-v1"
-            && custom_action_dir
-                .as_ref()
-                .is_some_and(|dir| dir.starts_with(&legacy_root))
-        {
-            continue;
-        }
-        if store == "http-v1"
-            && custom_http_dir
-                .as_ref()
-                .is_some_and(|dir| dir.starts_with(&legacy_root))
-        {
-            continue;
-        }
-        let dst = state_root.join(store);
-        if !dst.exists() {
-            if fs::rename(&src, &dst).is_err() {
-                merge_directory_tree(&src, &dst)?;
-                remove_entry(&src)?;
-            }
-        } else {
-            merge_directory_tree(&src, &dst)?;
-            remove_entry(&src)?;
-        }
-        migrated += 1;
-    }
-
-    // Remove legacy_root only if completely empty so unknown user files are never deleted.
-    drop(fs::remove_dir(&legacy_root));
-    Ok(migrated)
-}
-
-/// Moves missing entries from `src` into `dst` without overwriting existing files in `dst`.
-fn merge_directory_tree(src: &Path, dst: &Path) -> bsmr_error::Result<()> {
-    let metadata = fs::symlink_metadata(src)?;
-    if !metadata.is_dir() {
-        if !dst.exists() {
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            if fs::rename(src, dst).is_err() && metadata.is_file() {
-                fs::copy(src, dst)?;
-            }
-        }
-        return Ok(());
-    }
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let child_src = entry.path();
-        let child_dst = dst.join(entry.file_name());
-        if !child_dst.exists() && fs::rename(&child_src, &child_dst).is_ok() {
-            continue;
-        }
-        merge_directory_tree(&child_src, &child_dst)?;
-    }
-    Ok(())
-}
-
 /// Reclaims deleted checkouts and evicts oldest inactive checkouts above `max_bytes`.
 fn collect_checkouts(
     state_root: &Path,
@@ -277,9 +186,9 @@ fn collect_checkouts(
         if !entry.file_type()?.is_dir() {
             continue;
         }
-        let recorded_root = read_checkout_root(&path);
+        let recorded_root = read_checkout_root(&path)?;
         if let Some(ref root) = recorded_root
-            && checkout_has_live_daemon(state_root, root)
+            && checkout_has_live_daemon(state_root, root)?
         {
             continue;
         }
@@ -317,60 +226,58 @@ fn collect_checkouts(
     Ok((removed, reclaimed))
 }
 
-/// Reads the recorded project root path from a checkout directory if present and valid.
-fn read_checkout_root(checkout_dir: &Path) -> Option<PathBuf> {
-    let bytes = fs::read(checkout_dir.join(CHECKOUT_ROOT_FILE)).ok()?;
-    if bytes.is_empty() {
-        return None;
-    }
-    let text = String::from_utf8(bytes).ok()?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(trimmed))
+/// Reads the project root recorded for a checkout.
+///
+/// Checkouts made before the root was recorded have no file and are left to the byte budget.
+fn read_checkout_root(checkout_dir: &Path) -> bsmr_error::Result<Option<PathBuf>> {
+    let file = checkout_dir.join(CHECKOUT_ROOT_FILE);
+    let bytes = match fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(bsmr_error!(
+                bsmr_error::ErrorTag::Input,
+                "Cannot read `{}`: {error}. Delete `{}` to drop that checkout's cached state.",
+                file.display(),
+                checkout_dir.display()
+            ));
+        }
+    };
+    let text = String::from_utf8(bytes).map_err(|_| {
+        bsmr_error!(
+            bsmr_error::ErrorTag::Input,
+            "`{}` is not valid UTF-8. Delete `{}` to drop that checkout's cached state.",
+            file.display(),
+            checkout_dir.display()
+        )
+    })?;
+    let root = text.trim();
+    Ok((!root.is_empty()).then(|| PathBuf::from(root)))
 }
 
 /// Returns whether any isolation directory for `project_root` holds an active `bsmrd.lock`.
-fn checkout_has_live_daemon(state_root: &Path, project_root: &Path) -> bool {
-    let Some(daemon_base) = daemon_base_dir(state_root, project_root) else {
-        return false;
+fn checkout_has_live_daemon(state_root: &Path, project_root: &Path) -> bsmr_error::Result<bool> {
+    let bsmrd_dir = AbsNormPath::new(&state_root.join("bsmrd"))?.to_buf();
+    let daemon_root = daemon_root_dir(&bsmrd_dir, AbsNormPath::new(project_root)?)?;
+    let entries = match fs::read_dir(&daemon_root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
     };
-    let Ok(entries) = fs::read_dir(&daemon_base) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let lock_path = entry.path().join("bsmrd.lock");
-        let Ok(file) = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&lock_path)
-        else {
-            continue;
+    for entry in entries {
+        let lock_path = entry?.path().join("bsmrd.lock");
+        let file = match fs::OpenOptions::new().read(true).write(true).open(&lock_path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
         };
+        // Any lock failure other than success is treated as a live daemon, so its state is kept.
         match FileExt::try_lock_exclusive(&file) {
-            Ok(()) => {
-                drop(FileExt::unlock(&file));
-            }
-            Err(error) if is_lock_contended(&error) => return true,
-            Err(_) => return true,
+            Ok(()) => drop(FileExt::unlock(&file)),
+            Err(_) => return Ok(true),
         }
     }
-    false
-}
-
-/// Computes `~/.bsmr/bsmrd/<project_root>` for checking per-isolation daemon locks.
-fn daemon_base_dir(state_root: &Path, project_root: &Path) -> Option<PathBuf> {
-    #[cfg(unix)]
-    {
-        let rel = project_root.strip_prefix("/").ok()?;
-        Some(state_root.join("bsmrd").join(rel))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (state_root, project_root);
-        None
-    }
+    Ok(false)
 }
 
 /// Evicts oldest verified HTTP cache blobs under `~/.bsmr/http-v1` until usage fits `max_bytes`.
@@ -441,6 +348,8 @@ fn directory_activity_time(dir: &Path) -> SystemTime {
 }
 
 /// Computes the recursive logical byte size of a file or directory without following symlinks.
+///
+/// Unreadable entries count as zero: sizes only rank eviction, and entries can vanish mid-count.
 fn path_bytes(path: &Path) -> u64 {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return 0;
