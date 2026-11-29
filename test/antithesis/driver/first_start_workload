@@ -1,0 +1,9 @@
+#!/bin/sh
+# ===----------------------------------------------------------------------===
+# Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
+# Signals the driver to begin fuzzing once Antithesis finishes setup and snapshots.
+
+touch /workload-active
