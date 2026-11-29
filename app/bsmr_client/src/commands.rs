@@ -25,6 +25,7 @@ pub mod go;
 pub(crate) mod go_graph;
 pub(crate) mod go_graph_error;
 pub(crate) mod go_manifest;
+pub(crate) mod go_mod_cache;
 pub(crate) mod go_toolchain;
 pub mod help_env;
 pub mod init;

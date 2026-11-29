@@ -39,6 +39,7 @@ use crate::commands::go_manifest::SyncMode;
 use crate::commands::go_manifest::SyncReport;
 use crate::commands::go_manifest::refuse_in_tree_manifests;
 use crate::commands::go_manifest::sync_manifests;
+use crate::commands::go_mod_cache;
 use crate::commands::go_toolchain;
 
 /// Native Go ecosystem commands.
@@ -166,7 +167,7 @@ impl GoCommand {
         ctx.with_runtime(|ctx| async move {
             match self.command {
                 GoSubcommand::Toolchain(command) => configure_toolchain(command, &ctx).await,
-                GoSubcommand::Sync(command) => sync(command, &ctx),
+                GoSubcommand::Sync(command) => sync(command, &ctx).await,
             }
         })
     }
@@ -225,7 +226,7 @@ async fn configure_toolchain(
 }
 
 /// Synchronizes one Go module's SDK graph into the checkout's state root.
-fn sync_module(
+async fn sync_module(
     module_dir: &Path,
     tags: &[String],
     cgo: bool,
@@ -254,16 +255,39 @@ fn sync_module(
     let go = go_toolchain::sdk_go(&sdk, &lock)?;
     let mut patterns = discover_patterns(&root)?;
     // Tool directives are part of the module's graph, so their packages are roots even
-    // when they live only in the vendor tree that directory discovery skips.
+    // when they live only in the vendor tree or external modules that directory discovery skips.
     if lock.supports_tool_directives()? {
         patterns.push("tool".to_owned());
+    }
+    let vendored = root.join("vendor/modules.txt").is_file();
+    let scratch = tempfile::Builder::new()
+        .prefix("bsmr-go-list-")
+        .tempdir()
+        .map_err(|error| GoCommandError::Io {
+            operation: "create isolated Go metadata state",
+            path: std::env::temp_dir(),
+            message: error.to_string(),
+        })?;
+    let gomodcache = scratch.path().join("modules");
+    if !vendored {
+        go_mod_cache::prepare_verified_gomodcache(&root, &go, &gomodcache).await?;
     }
     // An empty graph is a valid SDK answer: synchronization then retires every manifest it
     // owns. `go list` without patterns would list `.`, which fails in a root without Go files.
     let output = if patterns.is_empty() {
         Vec::new()
     } else {
-        run_go_list(tags, cgo, target, &root, &go, &patterns)?
+        run_go_list(
+            tags,
+            cgo,
+            target,
+            &root,
+            &go,
+            &patterns,
+            vendored,
+            scratch.path(),
+            &gomodcache,
+        )?
     };
     let (cell_name, cell_root, module_rel) = module_cell_context(&root, project_root)?;
     let graph = GoGraph::from_go_list(&output, &cell_root, "")?;
@@ -283,7 +307,10 @@ fn sync_module(
 }
 
 /// Synchronizes the SDK graph into frontend-owned build manifests in the state root.
-fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_error::Result<()> {
+async fn sync(
+    mut command: GoSyncCommand,
+    ctx: &ClientCommandContext<'_>,
+) -> bsmr_error::Result<()> {
     command.tags.sort();
     command.tags.dedup();
     let module_dir =
@@ -302,7 +329,8 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
         mode,
         command.buildfile.as_deref(),
         ctx,
-    )?;
+    )
+    .await?;
     bsmr_client_ctx::println!(
         "Go graph: {} packages, {} manifests written, {} removed",
         packages,
@@ -316,7 +344,7 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
 ///
 /// Modules already indexed in `~/.bsmr/go-manifests/<key>/` return immediately after a single
 /// `stat`, keeping warm builds fast and preserving explicit `bsmr go sync --target` choices.
-pub(crate) fn ensure_synced_for_patterns(
+pub(crate) async fn ensure_synced_for_patterns(
     patterns: &[String],
     ctx: &ClientCommandContext<'_>,
 ) -> bsmr_error::Result<()> {
@@ -397,7 +425,8 @@ pub(crate) fn ensure_synced_for_patterns(
             SyncMode::Write,
             None,
             ctx,
-        )?;
+        )
+        .await?;
     }
     Ok(())
 }
@@ -525,16 +554,10 @@ fn run_go_list(
     root: &Path,
     go: &Path,
     patterns: &[String],
+    vendored: bool,
+    scratch: &Path,
+    gomodcache: &Path,
 ) -> Result<Vec<u8>, GoCommandError> {
-    let scratch = tempfile::Builder::new()
-        .prefix("bsmr-go-list-")
-        .tempdir()
-        .map_err(|error| GoCommandError::Io {
-            operation: "create isolated Go metadata state",
-            path: std::env::temp_dir(),
-            message: error.to_string(),
-        })?;
-    let vendored = root.join("vendor/modules.txt").is_file();
     let mut process = Command::new(go);
     process.args(["list", "-deps", "-json", "-test"]);
     process.arg(if vendored {
@@ -553,25 +576,28 @@ fn run_go_list(
         .env("CGO_ENABLED", if cgo { "1" } else { "0" })
         .env("GOOS", os)
         .env("GOARCH", arch)
-        .env("GOCACHE", scratch.path().join("cache"))
+        .env("GOCACHE", scratch.join("cache"))
         .env("GOENV", "off")
         .env("GOFLAGS", "")
-        .env("GOMODCACHE", scratch.path().join("modules"))
-        .env("GOPATH", scratch.path().join("gopath"))
+        .env("GOMODCACHE", gomodcache)
+        .env("GOPATH", scratch.join("gopath"))
         .env("GOPROXY", "off")
         .env("GOSUMDB", "off")
         .env("GOTOOLCHAIN", "local")
         .env("GOWORK", go_work(root))
-        .env("TMPDIR", scratch.path());
+        .env("TMPDIR", scratch);
     let output = process.output().map_err(|error| GoCommandError::Spawn {
         executable: go.to_owned(),
         message: error.to_string(),
     })?;
     if !output.status.success() {
         let mut stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        if !vendored {
+        if !vendored
+            && (stderr.contains("missing go.sum entry")
+                || stderr.contains("module lookup disabled by GOPROXY=off"))
+        {
             stderr.push_str(&format!(
-                "\nhint: run `go mod vendor` in `{}` before building with Bessemer",
+                "\nhint: a required Go module is missing from go.sum; run `go mod tidy` in `{}`",
                 root.display()
             ));
         }
