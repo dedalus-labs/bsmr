@@ -50,7 +50,6 @@ pub(crate) fn empty_action_result(
 
     let action = blobs.build(&RE::Action {
         command_digest: Some(command.to_grpc()),
-        #[cfg(not(fbcode_build))]
         platform: Some(re_platform),
         ..Default::default()
     });

@@ -330,9 +330,6 @@ fn re_create_action(
                 .transpose()
                 .bsmr_error_context("Cannot convert timeout to GRPC")?,
             do_not_cache,
-            // REAPI v2.2 moved platform requirements onto Action; servers such
-            // as Buildbarn read Action.platform instead of deprecated Command.platform.
-            #[cfg(not(fbcode_build))]
             platform: Some(platform.clone()),
             ..Default::default()
         };
@@ -417,9 +414,6 @@ fn re_create_action(
             .transpose()
             .bsmr_error_context("Cannot convert timeout to GRPC")?,
         do_not_cache,
-        // REAPI v2.2 moved platform requirements onto Action; servers such as
-        // Buildbarn read Action.platform instead of deprecated Command.platform.
-        #[cfg(not(fbcode_build))]
         #[allow(deprecated)]
         platform: command.platform.clone(),
         #[cfg(fbcode_build)]
