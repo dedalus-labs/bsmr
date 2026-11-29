@@ -20,6 +20,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
@@ -139,7 +140,37 @@ use crate::version_control_revision;
 // TODO(cjhopman): Figure out a reasonable value for this.
 static DEFAULT_KILL_TIMEOUT: Duration = Duration::from_millis(500);
 
-static DEFAULT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(4 * 86400);
+static DEFAULT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// Tracks in-flight commands so the daemon idle timer runs only while idle.
+#[derive(Default)]
+struct IdleTracker {
+    active: AtomicUsize,
+    changed: tokio::sync::Notify,
+}
+
+/// Keeps the daemon's idle timer paused until a command completes.
+struct ActiveCommandLease {
+    tracker: Arc<IdleTracker>,
+}
+
+impl IdleTracker {
+    /// Marks one command active until the returned lease is dropped.
+    fn enter(self: &Arc<Self>) -> ActiveCommandLease {
+        self.active.fetch_add(1, Ordering::AcqRel);
+        self.changed.notify_one();
+        ActiveCommandLease {
+            tracker: self.dupe(),
+        }
+    }
+}
+
+impl Drop for ActiveCommandLease {
+    fn drop(&mut self) {
+        self.tracker.active.fetch_sub(1, Ordering::AcqRel);
+        self.tracker.changed.notify_one();
+    }
+}
 
 pub trait BsmrdServerDelegate: Allocative + Send + Sync {
     fn force_shutdown_with_timeout(&self, reason: String, timeout: Duration);
@@ -244,6 +275,8 @@ pub(crate) struct BsmrdServerData {
     #[allocative(skip)]
     command_channel: UnboundedSender<()>,
     #[allocative(skip)]
+    idle_tracker: Arc<IdleTracker>,
+    #[allocative(skip)]
     log_reload_handle: Arc<dyn LogConfigurationReloadHandle>,
     #[allocative(skip)]
     rt: Handle,
@@ -282,6 +315,7 @@ impl BsmrdServer {
 
         let (shutdown_channel, shutdown_receiver): (UnboundedSender<()>, _) = mpsc::unbounded();
         let (command_channel, command_receiver): (UnboundedSender<()>, _) = mpsc::unbounded();
+        let idle_tracker = Arc::new(IdleTracker::default());
 
         let materializations = MaterializationMethod::try_new_from_config_value(
             init_ctx.daemon_startup_config.materializations.as_deref(),
@@ -361,12 +395,17 @@ impl BsmrdServer {
             daemon_state,
             cert_state,
             command_channel,
+            idle_tracker: idle_tracker.dupe(),
             log_reload_handle,
             rt,
         }));
 
-        let shutdown =
-            server_shutdown_signal(command_receiver, shutdown_receiver, daemon_idle_timeout_s)?;
+        let shutdown = server_shutdown_signal(
+            command_receiver,
+            idle_tracker,
+            shutdown_receiver,
+            daemon_idle_timeout_s,
+        )?;
         let server = Server::builder()
             .layer(InterceptorLayer::new(BsmrCheckAuthTokenInterceptor {
                 auth_token,
@@ -454,6 +493,7 @@ impl BsmrdServer {
         &self,
         req: Request<Req>,
         opts: impl StreamingCommandOptions<Req>,
+        idle_lease: ActiveCommandLease,
         func: F,
     ) -> bsmr_error::Result<Response<ResponseStream>>
     where
@@ -591,6 +631,7 @@ impl BsmrdServer {
             daemon_shutdown_channel,
             move |req, cancellations| {
                 async move {
+                    let _idle_lease = idle_lease;
                     let result: bsmr_error::Result<Res> = try {
                         let base_context =
                             daemon_state.prepare_command(dispatch.dupe(), guard).await?;
@@ -674,8 +715,12 @@ impl BsmrdServer {
     {
         // send signal to register new command time
         _ = self.0.command_channel.unbounded_send(());
+        let idle_lease = self.0.idle_tracker.enter();
 
-        match self.run_streaming_fallible(req, opts, func).await {
+        match self
+            .run_streaming_fallible(req, opts, idle_lease, func)
+            .await
+        {
             Ok(resp) => Ok(resp),
             Err(e) => match check_cert_state(self.0.cert_state.dupe()).await {
                 Some(err) => Ok(error_to_response_stream(err.context(format!("{e:?}")))),
@@ -695,6 +740,7 @@ impl BsmrdServer {
         opts: impl OneshotCommandOptions,
         func: F,
     ) -> Result<Response<CommandResult>, Status> {
+        let _idle_lease = self.0.idle_tracker.enter();
         opts.pre_run(self)?;
 
         let req = req.into_inner();
@@ -1737,6 +1783,7 @@ impl StreamingCommandOptions<TestRequest> for TargetCommandOptions {
 
 fn server_shutdown_signal(
     command_receiver: UnboundedReceiver<()>,
+    idle_tracker: Arc<IdleTracker>,
     mut shutdown_receiver: UnboundedReceiver<()>,
     daemon_idle_timeout_s: Option<u64>,
 ) -> bsmr_error::Result<impl Future<Output = ()>> {
@@ -1752,7 +1799,7 @@ fn server_shutdown_signal(
     }
 
     Ok(async move {
-        let timeout = inactivity_timeout(command_receiver, duration);
+        let timeout = inactivity_timeout(command_receiver, idle_tracker, duration);
         let shutdown = shutdown_receiver.next();
 
         futures::pin_mut!(shutdown);
@@ -1762,9 +1809,29 @@ fn server_shutdown_signal(
     })
 }
 
-async fn inactivity_timeout(mut command_receiver: UnboundedReceiver<()>, duration: Duration) {
-    // this restarts the timer everytime there is a new command
-    while (timeout(duration, command_receiver.next()).await).is_ok() {}
+/// Waits until no commands are active for `duration` without polling.
+async fn inactivity_timeout(
+    mut command_receiver: UnboundedReceiver<()>,
+    idle_tracker: Arc<IdleTracker>,
+    duration: Duration,
+) {
+    loop {
+        let notified = idle_tracker.changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if idle_tracker.active.load(Ordering::Acquire) > 0 {
+            notified.await;
+            continue;
+        }
+        let activity = command_receiver.next();
+        futures::pin_mut!(activity);
+        match timeout(duration, futures::future::select(notified, activity)).await {
+            Ok(futures::future::Either::Right((None, _))) => break,
+            Ok(_) => continue,
+            Err(_) if idle_tracker.active.load(Ordering::Acquire) == 0 => break,
+            Err(_) => continue,
+        }
+    }
 
     tracing::warn!(
         "inactivity timeout elapsed ({:?}), shutting down server",
@@ -1874,8 +1941,10 @@ mod tests {
 
         let (_cmd_tx, cmd_rx) = mpsc::unbounded::<()>();
         let (_shutdown_tx, shutdown_rx) = mpsc::unbounded::<()>();
+        let idle_tracker = Arc::new(IdleTracker::default());
 
-        let shutdown_future = server_shutdown_signal(cmd_rx, shutdown_rx, Some(2)).unwrap();
+        let shutdown_future =
+            server_shutdown_signal(cmd_rx, idle_tracker, shutdown_rx, Some(2)).unwrap();
         futures::pin_mut!(shutdown_future);
 
         let result = tokio::time::timeout(Duration::from_secs(1), &mut shutdown_future).await;
@@ -1891,12 +1960,20 @@ mod tests {
 
         let (_cmd_tx, cmd_rx) = mpsc::unbounded::<()>();
         let (_shutdown_tx, shutdown_rx) = mpsc::unbounded::<()>();
+        let idle_tracker = Arc::new(IdleTracker::default());
 
-        let shutdown_future = server_shutdown_signal(cmd_rx, shutdown_rx, None).unwrap();
+        let shutdown_future =
+            server_shutdown_signal(cmd_rx, idle_tracker, shutdown_rx, None).unwrap();
         futures::pin_mut!(shutdown_future);
 
-        let result = tokio::time::timeout(Duration::from_secs(3600), &mut shutdown_future).await;
-        assert!(result.is_err(), "should not shut down before 4-day default");
+        let result = tokio::time::timeout(Duration::from_secs(14 * 60), &mut shutdown_future).await;
+        assert!(
+            result.is_err(),
+            "should not shut down before 15-minute default"
+        );
+
+        let result = tokio::time::timeout(Duration::from_secs(2 * 60), &mut shutdown_future).await;
+        assert!(result.is_ok(), "should shut down after 15-minute default");
     }
 
     #[tokio::test]
@@ -1905,8 +1982,10 @@ mod tests {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded::<()>();
         let (_shutdown_tx, shutdown_rx) = mpsc::unbounded::<()>();
+        let idle_tracker = Arc::new(IdleTracker::default());
 
-        let shutdown_future = server_shutdown_signal(cmd_rx, shutdown_rx, Some(3)).unwrap();
+        let shutdown_future =
+            server_shutdown_signal(cmd_rx, idle_tracker, shutdown_rx, Some(3)).unwrap();
         futures::pin_mut!(shutdown_future);
 
         tokio::time::advance(Duration::from_secs(2)).await;
