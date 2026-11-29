@@ -91,6 +91,16 @@ test("native qualification runs the output root CLI tests against the built engi
 	assert.deepEqual(step.run, command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_root.py"] }));
 	assert.equal(rustAffected(["test/output/test_root.py"]), true);
 });
+test("native qualification runs the DependencySet end-to-end tests against the built engine", () => {
+	const steps = jobs.rust_self_host.steps;
+	const build = steps.findIndex((step) => step.name === "Build BSMR");
+	const verify = steps.findIndex((step) => step.name === "Verify DependencySet lockfiles");
+	assert.ok(build >= 0 && verify > build);
+	const step = steps[verify];
+	assert.ok(step && "run" in step);
+	assert.deepEqual(step.run, command({ file: "python3", args: ["test/deps/dependency_set.py", "target/debug/bsmr"] }));
+	assert.equal(rustAffected(["test/deps/dependency_set.py"]), true);
+});
 const rustLanes = [
 	"rust_audit",
 	"rust_quality",
@@ -174,6 +184,7 @@ test("Rust affected paths fail closed", () => {
 	assert.equal(rustAffected(["test/stores/test_workers.py"]), true);
 	assert.equal(rustAffected(["test/output/test_clean_checkout.py"]), true);
 	assert.equal(rustAffected(["test/go/pin.py"]), true);
+	assert.equal(rustAffected(["test/deps/dependency_set.py"]), true);
 	assert.equal(rustAffected([]), true);
 });
 
