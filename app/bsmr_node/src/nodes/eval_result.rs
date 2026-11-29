@@ -58,21 +58,51 @@ pub fn is_generated_target(node: TargetNodeRef) -> bool {
     false
 }
 
+fn is_internal_target(name: &TargetNameRef) -> bool {
+    name.as_str().starts_with("__bsmr_")
+}
+
 #[derive(Debug, bsmr_error::Error)]
-// WARN: CI uses this message to filter targets
-// If you change this message, please also update https://fburl.com/code/z0azzcc3
-#[error(
-    "Unknown target `{target}` from package `{package}`.\n\
-Did you mean one of the {num_targets} targets in {buildfile_path}?{similar_targets}{all_targets}"
-)]
+#[error("Unknown target `{target}` from package `{package}`.\n{details}")]
 #[bsmr(tag = MissingTarget)]
 pub struct MissingTargetError {
     pub target: TargetName,
     pub package: PackageLabel,
-    num_targets: usize,
-    buildfile_path: Arc<BuildFilePath>,
-    similar_targets: SuggestedSimilarTargets,
-    all_targets: AllTargetsDisplay,
+    details: MissingTargetDetails,
+}
+
+#[derive(Debug)]
+enum MissingTargetDetails {
+    UnlockedPython,
+    Targets {
+        num_targets: usize,
+        buildfile_path: Arc<BuildFilePath>,
+        similar_targets: SuggestedSimilarTargets,
+        all_targets: AllTargetsDisplay,
+    },
+}
+
+impl Display for MissingTargetDetails {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnlockedPython => write!(
+                f,
+                "This package has a `pyproject.toml`, but native Python targets require `pylock.toml` and `pylock.build.toml` at the repository root.\n\
+Export them with uv:\n\
+  uv export --locked --format pylock.toml --no-default-groups --no-emit-workspace --output-file pylock.toml\n\
+  uv pip compile pylock.build.in --universal --format pylock.toml --output-file pylock.build.toml"
+            ),
+            Self::Targets {
+                num_targets,
+                buildfile_path,
+                similar_targets,
+                all_targets,
+            } => write!(
+                f,
+                "Did you mean one of the {num_targets} targets in {buildfile_path}?{similar_targets}{all_targets}"
+            ),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -170,13 +200,50 @@ impl Display for AllTargetsDisplay {
     }
 }
 
-impl MissingTargetError {}
+impl MissingTargetError {
+    fn new<'a>(
+        target: &TargetNameRef,
+        package: PackageLabel,
+        buildfile_path: Arc<BuildFilePath>,
+        available_targets: impl IntoIterator<Item = TargetNodeRef<'a>>,
+    ) -> Self {
+        let show_internal = is_internal_target(target);
+        let visible: Vec<TargetNodeRef<'a>> = available_targets
+            .into_iter()
+            .filter(|node| show_internal || !is_internal_target(node.label().name()))
+            .collect();
+        let details = if !show_internal
+            && visible.is_empty()
+            && buildfile_path.filename().as_str() == "pyproject.toml"
+        {
+            MissingTargetDetails::UnlockedPython
+        } else {
+            let similar_targets = SuggestedSimilarTargets::suggest(
+                target,
+                package.dupe(),
+                visible.iter().map(|node| node.label().name()),
+            );
+            let all_targets =
+                AllTargetsDisplay::new(target, package.dupe(), visible.iter().copied());
+            MissingTargetDetails::Targets {
+                num_targets: visible.len(),
+                buildfile_path,
+                similar_targets,
+                all_targets,
+            }
+        };
+        Self {
+            target: target.to_owned(),
+            package,
+            details,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct MissingTargets {
     missing_targets: Vec<TargetLabel>,
     package: PackageLabel,
-    num_targets: usize,
     buildfile_path: Arc<BuildFilePath>,
     all_target_nodes: Vec<TargetNode>,
 }
@@ -192,29 +259,16 @@ impl MissingTargets {
     /// Returns an iterator over all the errors.
     pub fn into_all_errors(self) -> impl Iterator<Item = MissingTargetError> {
         let package = self.package;
-        let num_targets = self.num_targets;
         let buildfile_path = self.buildfile_path;
         let all_target_nodes = self.all_target_nodes;
 
         self.missing_targets.into_iter().map(move |target| {
-            let similar_targets = SuggestedSimilarTargets::suggest(
+            MissingTargetError::new(
                 target.name(),
                 package.dupe(),
-                all_target_nodes.iter().map(|node| node.label().name()),
-            );
-            let all_targets = AllTargetsDisplay::new(
-                target.name(),
-                package.dupe(),
+                buildfile_path.dupe(),
                 all_target_nodes.iter().map(|node| node.as_ref()),
-            );
-            MissingTargetError {
-                target: target.name().to_owned(),
-                package: package.dupe(),
-                num_targets,
-                buildfile_path: buildfile_path.dupe(),
-                similar_targets,
-                all_targets,
-            }
+            )
         })
     }
 
@@ -316,20 +370,12 @@ impl EvaluationResult {
         path: &TargetNameRef,
     ) -> bsmr_error::Result<TargetNodeRef<'a>> {
         self.get_target(path).ok_or_else(|| {
-            let similar_targets =
-                SuggestedSimilarTargets::suggest(path, self.package().dupe(), self.targets.keys());
-            MissingTargetError {
-                target: path.to_owned(),
-                package: self.package().dupe(),
-                num_targets: self.targets.len(),
-                buildfile_path: self.buildfile_path.dupe(),
-                all_targets: AllTargetsDisplay::new(
-                    path,
-                    self.package().dupe(),
-                    self.targets.values(),
-                ),
-                similar_targets,
-            }
+            MissingTargetError::new(
+                path,
+                self.package().dupe(),
+                self.buildfile_path.dupe(),
+                self.targets.values(),
+            )
             .into()
         })
     }
@@ -371,7 +417,6 @@ impl EvaluationResult {
                     Some(MissingTargets {
                         missing_targets,
                         package: self.package(),
-                        num_targets: self.targets.len(),
                         buildfile_path: self.buildfile_path().dupe(),
                         all_target_nodes: self
                             .targets

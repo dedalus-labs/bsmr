@@ -80,13 +80,7 @@ pub(crate) fn render_manifest(
     cgo_enabled: bool,
     target: GoTarget,
 ) -> Result<String, GoManifestError> {
-    let mut output = String::from(
-        "# ===----------------------------------------------------------------------===\n\
-         # Copyright (c) 2026 Dedalus Labs, Inc. and its contributors\n\
-         # SPDX-License-Identifier: Apache-2.0\n\
-         # ===----------------------------------------------------------------------===\n\n",
-    );
-    output.push_str(GENERATED_MARKER);
+    let mut output = String::from(GENERATED_MARKER);
     output.push_str("\n\n");
     render_build_target(&mut output, package, build_tags, cgo_enabled, target)?;
     if !package.test_files().is_empty() {
@@ -233,9 +227,9 @@ fn remove_stale(stale: &BTreeSet<PathBuf>) -> Result<usize, GoManifestError> {
     Ok(removed)
 }
 
-/// Recognizes only the exact generated preamble owned by this frontend.
+/// Recognizes only the exact generated marker owned by this frontend.
 fn is_generated(content: &str) -> bool {
-    content.lines().nth(5) == Some(GENERATED_MARKER)
+    content.lines().next() == Some(GENERATED_MARKER)
         || content == crate::commands::init::INITIAL_ROOT_MANIFEST
 }
 
@@ -345,8 +339,8 @@ fn render_build_target(
     }
     if package.target_name() == "bin" {
         render_list(output, "build_tags", build_tags)?;
-        render_list(output, "modules", package.modules())?;
     }
+    render_list(output, "modules", package.modules())?;
     render_list(output, "deps", package.dependencies())?;
     render_bool(
         output,
@@ -435,15 +429,25 @@ fn render_scalar(output: &mut String, name: &str, value: &str) -> Result<(), GoM
     Ok(())
 }
 
-/// Renders a quoted list attribute when it is non-empty.
+/// Renders a quoted list attribute inline when short, otherwise one item per line.
 fn render_list(output: &mut String, name: &str, values: &[String]) -> Result<(), GoManifestError> {
     if values.is_empty() {
         return Ok(());
     }
+    let quoted = values
+        .iter()
+        .map(|value| {
+            serde_json::to_string(value)
+                .map_err(|error| GoManifestError::Serialize(error.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let inline = format!("    {name} = [{}],\n", quoted.join(", "));
+    if quoted.len() == 1 || inline.len() <= 100 {
+        output.push_str(&inline);
+        return Ok(());
+    }
     output.push_str(&format!("    {name} = [\n"));
-    for value in values {
-        let value = serde_json::to_string(value)
-            .map_err(|error| GoManifestError::Serialize(error.to_string()))?;
+    for value in quoted {
         output.push_str(&format!("        {value},\n"));
     }
     output.push_str("    ],\n");

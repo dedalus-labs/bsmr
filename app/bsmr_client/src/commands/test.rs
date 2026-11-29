@@ -228,6 +228,13 @@ If include patterns are present, regardless of whether exclude patterns are pres
 }
 
 #[derive(Debug, bsmr_error::Error)]
+#[bsmr(tag = Input)]
+#[error(
+    "No tests ran. Check that the selected targets define tests or adjust your target pattern and label filters."
+)]
+struct NoTestsRanError;
+
+#[derive(Debug, bsmr_error::Error)]
 #[bsmr(tag = TestExecutor)]
 enum ExecutorError {
     #[bsmr(tag = TestRunnerInternal)]
@@ -497,16 +504,22 @@ impl StreamingCommand for TestCommand {
         print_error_counter(&console, fatals, "TESTS FATALS", "⚠")?;
         print_error_counter(&console, infra_failure, "TESTS Infra Failed", "🛠")?;
 
-        if passed.count
+        let no_tests_ran = passed.count
             + failed.count
             + timeout.count
             + fatals.count
             + skipped.count
             + omitted.count
             + infra_failure.count
-            == 0
-        {
-            console.print_warning("NO TESTS RAN")?;
+            == 0;
+        if no_tests_ran {
+            if statuses.build_errors == 0 && listing_failed.count == 0 {
+                console.print_error(
+                    "NO TESTS RAN. Check that the selected targets define tests or adjust your target pattern and label filters.",
+                )?;
+            } else {
+                console.print_error("NO TESTS RAN")?;
+            }
         }
 
         let info_messages = response.executor_info_messages;
@@ -541,6 +554,11 @@ impl StreamingCommand for TestCommand {
             // If exit code is set in response, it should be used and not derived from command errors.
             let exit_code = if let Ok(code) = response.executor_exit_code.try_into() {
                 match code {
+                    0 if no_tests_ran => {
+                        let error = bsmr_error::Error::from(NoTestsRanError);
+                        errors.push((&error).into());
+                        ExitCode::UserError
+                    }
                     0 => ExitCode::Success,
                     _ => ExitCode::TestRunner(code),
                 }

@@ -426,6 +426,15 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
     ) -> bsmr_error::Result<Option<String>> {
         let root_path = CellRelativePathBuf::unchecked_new(String::new());
         let root = PackageLabel::new(package.cell_name(), &root_path)?;
+        let root_pylock = root
+            .to_cell_path()
+            .join(ForwardRelativePath::new("pylock.toml").expect("static lockfile path is valid"));
+        if DiceFileComputations::read_path_metadata_if_exists(self.ctx, root_pylock.as_ref())
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
         let workspace_listing = DicePackageListingResolver(self.ctx)
             .resolve_package_listing(root)
             .await?;

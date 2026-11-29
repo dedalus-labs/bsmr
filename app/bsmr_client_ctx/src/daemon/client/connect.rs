@@ -514,6 +514,14 @@ impl<'a> BsmrdLifecycle<'a> {
             title.push("bsmrd");
             if let Some(dir) = project_dir.root().file_name() {
                 title.push("[");
+                if let Some(parent) = project_dir
+                    .root()
+                    .parent()
+                    .and_then(|parent| parent.file_name())
+                {
+                    title.push(parent);
+                    title.push("/");
+                }
                 title.push(dir);
                 title.push("]");
             }
