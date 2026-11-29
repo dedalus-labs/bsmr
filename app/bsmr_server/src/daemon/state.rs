@@ -59,6 +59,7 @@ use bsmr_execute::materialize::materializer::MaterializationMethod;
 use bsmr_execute::materialize::materializer::Materializer;
 use bsmr_execute::re::manager::ReConnectionManager;
 use bsmr_execute_impl::executors::local::ForkserverAccess;
+use bsmr_execute_impl::executors::namespace::NamespaceCache;
 use bsmr_execute_impl::materializers::deferred::AccessTimesUpdates;
 use bsmr_execute_impl::materializers::deferred::DeferredMaterializer;
 use bsmr_execute_impl::materializers::deferred::DeferredMaterializerConfigs;
@@ -98,7 +99,6 @@ use crate::daemon::disk_state::maybe_initialize_incremental_sqlite_db;
 use crate::daemon::disk_state::maybe_initialize_materializer_sqlite_db;
 use crate::daemon::forkserver::maybe_launch_forkserver;
 use crate::daemon::io_provider::create_io_provider;
-use crate::daemon::panic::DaemonStatePanicDiceDump;
 use crate::daemon::server::BsmrdServerInitPreferences;
 use crate::daemon::tenting_provider::create_tenting_acl_provider;
 
@@ -149,6 +149,10 @@ pub struct DaemonStateData {
     pub(crate) materializer: Arc<dyn Materializer>,
 
     pub(crate) forkserver: ForkserverAccess,
+
+    /// Retains one private namespace runtime across commands without trusting source paths.
+    #[allocative(skip)]
+    pub(crate) namespace_cache: Arc<NamespaceCache>,
 
     /// Whether to consult the offline-cache bsmr-out dir for network action
     /// outputs prior to running them. If no cached output exists, the action
@@ -216,10 +220,6 @@ pub struct DaemonStateData {
 }
 
 impl DaemonStateData {
-    pub fn dice_dump(&self, path: &Path, format: DiceDumpFormat) -> bsmr_error::Result<()> {
-        crate::daemon::dice_dump::dice_dump(self.dice_manager.unsafe_dice(), path, format)
-    }
-
     pub async fn spawn_dice_dump(
         &self,
         path: &Path,
@@ -227,12 +227,6 @@ impl DaemonStateData {
     ) -> bsmr_error::Result<()> {
         crate::daemon::dice_dump::dice_dump_spawn(self.dice_manager.unsafe_dice(), path, format)
             .await
-    }
-}
-
-impl DaemonStatePanicDiceDump for DaemonStateData {
-    fn dice_dump(&self, path: &Path, format: DiceDumpFormat) -> bsmr_error::Result<()> {
-        self.dice_dump(path, format)
     }
 }
 
@@ -261,8 +255,6 @@ impl DaemonState {
             e.context("Error initializing DaemonStateData")
                 .tag([ErrorTag::DaemonStateInitFailed])
         })?;
-
-        crate::daemon::panic::initialize(data.dupe());
 
         tracing::info!("Daemon state is ready.");
 
@@ -682,6 +674,7 @@ impl DaemonState {
                 blocking_executor,
                 materializer,
                 forkserver,
+                namespace_cache: Arc::new(NamespaceCache::default()),
                 use_network_action_output_cache,
                 disk_state_options,
                 start_time: std::time::Instant::now(),
