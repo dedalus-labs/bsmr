@@ -1359,7 +1359,12 @@ Common options are documented under [Global options](#global-options).
 
 Pin or verify the exact official Go SDK used by Bessemer
 
-**Usage**: `bsmr go toolchain [OPTIONS]`
+**Usage**: `bsmr go toolchain [OPTIONS] [MODULE]`
+
+### Arguments:
+* `<MODULE>`
+    Go module or workspace directory (defaults to the current directory)
+
 
 ### Common Options:
 
@@ -1380,7 +1385,12 @@ Common options are documented under [Global options](#global-options).
 
 Synchronize Go SDK metadata into generated Bessemer manifests
 
-**Usage**: `bsmr go sync [OPTIONS]`
+**Usage**: `bsmr go sync [OPTIONS] [MODULE]`
+
+### Arguments:
+* `<MODULE>`
+    Go module or workspace directory (defaults to the current directory)
+
 
 ### Common Options:
 

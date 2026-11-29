@@ -60,6 +60,9 @@ enum GoSubcommand {
 /// Options controlling exact official Go SDK selection.
 #[derive(Debug, clap::Parser)]
 struct GoToolchainCommand {
+    /// Go module or workspace directory (defaults to the current directory).
+    module: Option<PathBuf>,
+
     /// Require this version to match the exact Go pin in go.mod or go.work.
     #[clap(long)]
     version: Option<String>,
@@ -128,6 +131,9 @@ impl GoTarget {
 /// Options controlling deterministic Go package-graph synchronization.
 #[derive(Debug, clap::Parser)]
 struct GoSyncCommand {
+    /// Go module or workspace directory (defaults to the current directory).
+    module: Option<PathBuf>,
+
     /// Target GOOS/GOARCH for package selection. Defaults to the SDK execution host.
     #[clap(long, value_enum)]
     target: Option<GoTarget>,
@@ -170,6 +176,15 @@ impl GoCommand {
     }
 }
 
+/// Resolves the Go module or workspace directory from an optional path argument.
+fn resolve_module_dir(module: Option<&Path>, working_dir: &Path) -> PathBuf {
+    match module {
+        Some(path) if path.is_absolute() => path.to_owned(),
+        Some(path) => working_dir.join(path),
+        None => working_dir.to_owned(),
+    }
+}
+
 /// Records or verifies the pinned SDK's metadata; recording also materializes the archive.
 ///
 /// Every flag check runs before the checkout changes, so a rejected request leaves
@@ -178,25 +193,26 @@ async fn configure_toolchain(
     command: GoToolchainCommand,
     ctx: &ClientCommandContext<'_>,
 ) -> bsmr_error::Result<()> {
-    let module_dir = ctx.working_dir.path().as_path();
+    let module_dir =
+        resolve_module_dir(command.module.as_deref(), ctx.working_dir.path().as_path());
     if command.update {
         return Err(
-            go_toolchain::GoToolchainError::ImplicitUpdate(go_toolchain::pin_file_name(module_dir))
-                .into(),
+            go_toolchain::GoToolchainError::ImplicitUpdate(go_toolchain::pin_file_name(
+                &module_dir,
+            ))
+            .into(),
         );
     }
-    let pinned = go_toolchain::module_pin(module_dir)?;
+    let pinned = go_toolchain::module_pin(&module_dir)?;
     if let Some(requested) = command.version.as_deref() {
         go_toolchain::require_pin(&pinned, requested)?;
     }
-    let project_root = ctx.paths()?.project_root();
-    let root = project_root.root().as_path();
     let lock = if command.check {
         go_toolchain::require_metadata(&go_sdk_metadata_directory()?, pinned.version())?
     } else {
         let lock =
             go_toolchain::select_metadata(&go_sdk_metadata_directory()?, pinned.version()).await?;
-        go_toolchain::sdk_go(&materialize_sdk_archive(root)?, &lock)?;
+        go_toolchain::sdk_go(&materialize_sdk_archive(&module_dir)?, &lock)?;
         lock
     };
     bsmr_client_ctx::println!(
@@ -268,7 +284,8 @@ fn sync_module(
 fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_error::Result<()> {
     command.tags.sort();
     command.tags.dedup();
-    let module_dir = ctx.working_dir.path().as_path();
+    let module_dir =
+        resolve_module_dir(command.module.as_deref(), ctx.working_dir.path().as_path());
     let target = command.target.unwrap_or(GoTarget::host()?);
     let mode = if command.check {
         SyncMode::Check
@@ -276,7 +293,7 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
         SyncMode::Write
     };
     let (packages, report) = sync_module(
-        module_dir,
+        &module_dir,
         &command.tags,
         command.cgo,
         target,

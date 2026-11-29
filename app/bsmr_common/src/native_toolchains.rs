@@ -17,6 +17,7 @@
 //! manifest); the targets rendered here are appended after its own rules.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -24,11 +25,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use allocative::Allocative;
+use bsmr_core::cells::CellResolver;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
+use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use bsmr_core::package::PackageLabel;
 use bsmr_core::package::package_relative_path::PackageRelativePath;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use bsmr_fs::paths::file_name::FileName;
+use bsmr_fs::paths::forward_rel_path::ForwardRelativePath;
 use dice::DiceComputations;
 use dice::InjectedKey;
 use dice::PagableValueSerialize;
@@ -294,6 +298,8 @@ pub enum GoSdkMetadataError {
     Missing(PathBuf),
     #[error("Go SDK metadata {0:?} is invalid; run `bsmr go toolchain`")]
     Invalid(PathBuf),
+    #[error("conflicting nested Go SDK pins in one invocation: {0}; build each module separately")]
+    ConflictingPins(String),
 }
 
 /// Declares `cxx`, `python_bootstrap`, `genrule`, `test`, and `remote_test_execution`.
@@ -320,15 +326,12 @@ pub async fn render(
             .get_file(PackageRelativePath::new("Cargo.toml")?)
             .is_some();
     let go = go_toolchain(ctx, package).await?;
+    let cells = ctx.get_cell_resolver().await?;
     // A dedicated toolchain cell owns these names. Injecting them into a Go
     // source root as well collides with ordinary targets such as `:test`.
     let go_tools_here = !go.is_empty()
-        && (listing
-            .get_file(PackageRelativePath::new("go.work")?)
-            .is_some()
-            || listing
-                .get_file(PackageRelativePath::new("go.mod")?)
-                .is_some());
+        && package.cell_name() == cells.root_cell()
+        && listing.build_source() != PackageBuildSource::Starlark;
     if cargo_root || go_tools_here {
         source.push_str(NATIVE_TOOLS_LOAD);
         let native_python_root = listing.build_source() == PackageBuildSource::Native
@@ -346,36 +349,130 @@ pub async fn render(
     Ok(source)
 }
 
-/// Declares the pinned Go SDK when `package` is the one `toolchains//` names.
-///
-/// The root `go.work` (when present) or `go.mod` pin is read before the `toolchains` alias
-/// is resolved, so projects without a pin never depend on that alias. The SDK and the
-/// bootstrap wrapper are action outputs.
-async fn go_toolchain(
-    ctx: &mut DiceComputations<'_>,
-    package: PackageLabel,
-) -> bsmr_error::Result<String> {
+/// Reports whether the active invocation selects a nested Go module toolchain pin.
+pub async fn has_nested_go_toolchain(ctx: &mut DiceComputations<'_>) -> bsmr_error::Result<bool> {
     let cells = ctx.get_cell_resolver().await?;
-    let work_path = cells.get_cell_path(ProjectRelativePath::unchecked_new("go.work"));
+    Ok(resolve_nested_go_pin(ctx, &cells).await?.is_some())
+}
+
+/// Reads an exact Go pin from `go.work` (if present) or `go.mod` in `dir`.
+async fn read_go_pin_in_dir(
+    ctx: &mut DiceComputations<'_>,
+    cells: &CellResolver,
+    dir: &ProjectRelativePath,
+) -> bsmr_error::Result<Option<String>> {
+    let join = |name: &str| {
+        let rel = if dir.is_empty() {
+            ProjectRelativePathBuf::unchecked_new(name.to_owned())
+        } else {
+            dir.join(ForwardRelativePath::unchecked_new(name))
+        };
+        cells.get_cell_path(&rel)
+    };
+    let work_path = join("go.work");
     let (file, source) = if let Some(work) =
         DiceFileComputations::read_file_if_exists(ctx, work_path.as_ref()).await?
     {
         ("go.work", work)
     } else {
-        let mod_path = cells.get_cell_path(ProjectRelativePath::unchecked_new("go.mod"));
+        let mod_path = join("go.mod");
         let Some(module) =
             DiceFileComputations::read_file_if_exists(ctx, mod_path.as_ref()).await?
         else {
-            return Ok(String::new());
+            return Ok(None);
         };
         ("go.mod", module)
     };
-    let Some(version) = parse_go_pin(&source).map_err(|error| match error {
+    let pin = parse_go_pin(&source).map_err(|error| match error {
         GoPinParseError::InvalidPin => GoSdkMetadataError::Pin(file),
         GoPinParseError::Syntax(message) => GoSdkMetadataError::Syntax { file, message },
-    })?
-    else {
-        return Ok(String::new());
+    })?;
+    Ok(pin.map(ToOwned::to_owned))
+}
+
+/// Walks ancestors of `start` (excluding project root) to find the nearest nested Go pin.
+async fn find_enclosing_nested_go_pin(
+    ctx: &mut DiceComputations<'_>,
+    cells: &CellResolver,
+    start: &ProjectRelativePath,
+) -> bsmr_error::Result<Option<(String, String)>> {
+    let mut current: Option<&ProjectRelativePath> = Some(start);
+    while let Some(dir) = current {
+        if dir.is_empty() {
+            break;
+        }
+        if let Some(pin) = read_go_pin_in_dir(ctx, cells, dir).await? {
+            return Ok(Some((dir.as_str().to_owned(), pin)));
+        }
+        current = dir.parent();
+    }
+    Ok(None)
+}
+
+/// Resolves a nested Go module pin from the active command's target patterns or working directory.
+async fn resolve_nested_go_pin(
+    ctx: &mut DiceComputations<'_>,
+    cells: &CellResolver,
+) -> bsmr_error::Result<Option<String>> {
+    if ctx
+        .per_transaction_data()
+        .data
+        .get::<crate::go_manifests::GoStateInjected>()
+        .is_err()
+    {
+        return Ok(None);
+    }
+    let invocation = ctx
+        .compute(&crate::rust_graph::invocation::Invocation)
+        .await?;
+    let Some(invocation) = invocation.as_ref() else {
+        return Ok(None);
+    };
+    let mut matched = BTreeMap::<String, String>::new();
+    for pattern in invocation.patterns() {
+        if let Some((dir, _)) =
+            crate::go_manifests::resolve_pattern_dir(pattern, invocation.working_dir(), cells)?
+            && let Some((module, pin)) = find_enclosing_nested_go_pin(ctx, cells, &dir).await?
+        {
+            matched.insert(module, pin);
+        }
+    }
+    if matched.is_empty()
+        && let Some((module, pin)) =
+            find_enclosing_nested_go_pin(ctx, cells, invocation.working_dir()).await?
+    {
+        matched.insert(module, pin);
+    }
+    let unique: BTreeSet<&str> = matched.values().map(String::as_str).collect();
+    match unique.len() {
+        0 => Ok(None),
+        1 => Ok(unique.into_iter().next().map(ToOwned::to_owned)),
+        _ => {
+            let summary = matched
+                .iter()
+                .map(|(dir, ver)| format!("{dir} (go{ver})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Err(GoSdkMetadataError::ConflictingPins(summary).into())
+        }
+    }
+}
+
+/// Declares the pinned Go SDK when `package` is the one `toolchains//` names.
+///
+/// The root `go.work` (when present) or `go.mod` pin is read first; when the project root
+/// has no Go module, the active invocation's nested Go module pin is used.
+async fn go_toolchain(
+    ctx: &mut DiceComputations<'_>,
+    package: PackageLabel,
+) -> bsmr_error::Result<String> {
+    let cells = ctx.get_cell_resolver().await?;
+    let version = match read_go_pin_in_dir(ctx, &cells, ProjectRelativePath::empty()).await? {
+        Some(version) => version,
+        None => match resolve_nested_go_pin(ctx, &cells).await? {
+            Some(version) => version,
+            None => return Ok(String::new()),
+        },
     };
     if package.cell_name()
         != cells

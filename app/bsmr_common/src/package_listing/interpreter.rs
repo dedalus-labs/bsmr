@@ -446,6 +446,18 @@ impl Directory {
                 PackageBuildSource::GoManifest,
             ));
         }
+        if is_root
+            && cell_root
+            && buildfile.is_none()
+            && crate::native_toolchains::has_nested_go_toolchain(ctx)
+                .await
+                .map_err(|e| GatherPackageListingError::error(cell_path.as_ref(), e))?
+        {
+            buildfile = Some((
+                FileNameBuf::unchecked_new(".bsmr"),
+                PackageBuildSource::Native,
+            ));
+        }
 
         match (is_root, buildfile.as_ref()) {
             (true, None) => {
