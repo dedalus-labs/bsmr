@@ -93,7 +93,7 @@ pub struct BuildCommand {
     #[clap(
         long = "materializations",
         short = 'M',
-        help = "Materialize (or skip) the final artifacts, bypassing bsmrconfig.",
+        help = "Materialize or skip final build artifacts, overriding `.bsmr`.",
         ignore_case = true,
         value_enum
     )]

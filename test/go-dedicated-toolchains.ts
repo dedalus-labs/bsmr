@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -21,7 +21,31 @@ try {
 	writeFileSync(join(cwd, "main_test.go"), 'package main\nimport "testing"\nfunc TestRoot(t *testing.T) {}\n');
 	run(["init"]);
 	const config = join(cwd, ".bsmr");
-	writeFileSync(config, readFileSync(config, "utf8").replace("  none = none", "  none = none\n  toolchains = toolchains").replace("  toolchains = root\n", ""));
+	writeFileSync(
+		config,
+		`[cells]
+  root = .
+  prelude = prelude
+  none = none
+  toolchains = toolchains
+
+[cell_aliases]
+  config = prelude
+  ovr_config = prelude
+  upstream = none
+
+[external_cells]
+  prelude = bundled
+
+[parser]
+  target_platform_detector_spec = target:root//...->prelude//platforms:default \\
+    target:prelude//...->prelude//platforms:default \\
+    target:toolchains//...->prelude//platforms:default
+
+[build]
+  execution_platforms = prelude//platforms:default
+`,
+	);
 	mkdirSync(join(cwd, "toolchains"));
 	writeFileSync(join(cwd, "toolchains/BUILD.bsmr"), 'load("@prelude//toolchains:native.bzl", "native_tools")\nnative_tools()\n');
 	run(["go", "toolchain", "--version", "1.26.1"]);

@@ -185,6 +185,49 @@ impl LegacyConfigParser {
         }
     }
 
+    /// Applies built-in single-project defaults when the root config omits `[cells]`.
+    pub(crate) fn apply_root_defaults(&mut self) {
+        if self.values.contains_key("cells") || self.values.contains_key("repositories") {
+            return;
+        }
+        let source = Arc::new(ConfigFileLocation {
+            path: "<default>".to_owned(),
+            include_source: None,
+        });
+        const DEFAULTS: &[(&str, &str, &str)] = &[
+            ("cells", "root", "."),
+            ("cells", "prelude", "prelude"),
+            ("cells", "none", "none"),
+            ("cell_aliases", "config", "prelude"),
+            ("cell_aliases", "ovr_config", "prelude"),
+            ("cell_aliases", "upstream", "none"),
+            ("cell_aliases", "toolchains", "root"),
+            ("external_cells", "prelude", "bundled"),
+            (
+                "parser",
+                "target_platform_detector_spec",
+                "target:root//...->prelude//platforms:default target:prelude//...->prelude//platforms:default target:toolchains//...->prelude//platforms:default",
+            ),
+            ("build", "execution_platforms", "prelude//platforms:default"),
+        ];
+        for (index, (section, key, value)) in DEFAULTS.iter().enumerate() {
+            self.values
+                .entry((*section).to_owned())
+                .or_default()
+                .values
+                .entry((*key).to_owned())
+                .or_insert_with(|| {
+                    ConfigValue::new_raw(
+                        ConfigFileLocationWithLine {
+                            source_file: source.dupe(),
+                            line: index + 1,
+                        },
+                        (*value).to_owned(),
+                    )
+                });
+        }
+    }
+
     pub(crate) fn filter_values<F>(mut self, filter: F) -> Self
     where
         F: Fn(&BsmrconfigKeyRef) -> bool,

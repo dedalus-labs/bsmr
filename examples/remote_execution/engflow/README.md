@@ -4,35 +4,24 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-## Remote execution integration with EngFlow
+# Remote execution with EngFlow
 
-This project provides a small example of what a project that utilizes
-[EngFlow](https://www.engflow.com/)'s RE offering might look like.
+This example configures Bessemer remote execution and remote action caching for an [EngFlow](https://www.engflow.com/) cluster.
 
-In this document, we will go over the key configs used in this setup.
+Running this example end to end requires an EngFlow account, cluster endpoint, and client mTLS certificate.
 
-### Relevant configs in .bsmr
+## Build the example
 
-First, the EngFlow endpoint and certificate should be configured as the
-following:
+Export your EngFlow endpoint and PEM certificate path, then build from this directory:
 
-```ini
-[bsmr_re_client]
-engine_address       = $ENGFLOW_ENDPOINT
-action_cache_address = $ENGFLOW_ENDPOINT
-cas_address          = $ENGFLOW_ENDPOINT
-tls_client_cert      = $ENGFLOW_CERTIFICATE
+```console
+export ENGFLOW_ENDPOINT=your-cluster.engflow.com:443
+export ENGFLOW_CERTIFICATE=/path/to/engflow-client.pem
+bsmr build //tests:tests
 ```
 
-Additionally, set the `digest_algorithm` config to `SHA256`.
+Without an EngFlow cluster, validate configuration parsing and execution platform resolution locally:
 
-```ini
-[bsmr]
-digest_algorithms = SHA256
+```console
+bsmr ctargets //tests:tests
 ```
-
-### Relevant configs in `ExecutionPlatformInfo`
-
-EngFlow takes in a Docker image as its execution platform. The execution
-platform used in this project `root//platforms:platforms` uses the
-`container-image` key to set this up.

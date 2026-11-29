@@ -6,10 +6,9 @@
 
 # Projects and configuration
 
-`bsmr init` creates one `.bsmr` file at the project root. It serves two roles:
-
-1. `[project] root = .` marks the root.
-2. Other sections override advanced defaults.
+`bsmr init` creates an empty `.bsmr` file at the project root. A root `.bsmr`
+marks the project root and carries only non-default overrides; default cells,
+aliases, bundled prelude, and execution platforms are built in.
 
 Cargo workspaces can build without this file. BSMR asks the pinned Cargo to
 locate the owning workspace and loads bundled rules in memory. An enclosing
@@ -22,13 +21,15 @@ remain authoritative for packages, dependencies, and tool versions.
 
 ## Minimal project marker
 
+An empty `.bsmr` file marks the project root. Inside an enclosing project, a
+nested `.bsmr` only declares cell-local settings unless it explicitly sets:
+
 ```ini
 [project]
 root = .
 ```
 
-A nested `.bsmr` without this marker may add cell-local settings. It does not
-create a second project.
+Adding `[project] root = .` creates an independent nested project root.
 
 ## When to edit it
 

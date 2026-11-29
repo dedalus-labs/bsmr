@@ -834,7 +834,7 @@ impl CleanStaleConfig {
                 section: "bsmr",
                 property: "clean_stale_enabled",
             })?
-            .unwrap_or(false);
+            .unwrap_or(true);
         let clean_stale_artifact_ttl_hours = root_config
             .parse(BsmrconfigKeyRef {
                 section: "bsmr",

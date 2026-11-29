@@ -49,7 +49,7 @@ async function monorepo() {
 	assert.ok(greeting.includes("\ndep\texample.com/greeting\tv0.3.0\t\n"));
 	assert.equal((await run(executable, ["run", ".", "--console", "none"], context)).stdout, "rust beside go\n");
 	// The Rust frontend's host tools stay the `toolchains//` defaults; Go adds none of its own.
-	const bootstrap = await run(executable, ["uquery", "toolchains//:python_bootstrap", "--output-attribute", "bsmr.type"], context);
+	const bootstrap = await run(executable, ["query", "toolchains//:python_bootstrap", "--output-attribute", "bsmr.type"], context);
 	assert.match(bootstrap.stdout, /"system_python_bootstrap_toolchain"/);
 }
 
@@ -138,13 +138,13 @@ try {
 	await run(executable, ["init"], options);
 	const configPath = join(cwd, ".bsmr");
 	const config = readFileSync(configPath, "utf8");
-	assert.match(config, /toolchains = root/);
+	assert.equal(config, "");
 	await run(executable, ["go", "toolchain", "--version", version], options);
 	await run(executable, ["kill"], options);
 	await run(executable, ["go", "sync"], options);
 	if (prelude !== undefined) {
 		await run(executable, ["expand-external-cell", "prelude"], options);
-		writeFileSync(configPath, readFileSync(configPath, "utf8").replace("  prelude = bundled\n", ""));
+		writeFileSync(configPath, readFileSync(configPath, "utf8") + "\n[external_cells]\nprelude = disabled\n");
 		for (const directory of ["go", "go_bootstrap", "toolchains/go"]) {
 			cpSync(join(prelude, directory), join(cwd, "prelude", directory), { recursive: true });
 		}

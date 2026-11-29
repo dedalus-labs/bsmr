@@ -26,6 +26,6 @@ pub mod configs;
 pub mod dice;
 pub mod file_ops;
 pub mod key;
-mod parser;
+pub(crate) mod parser;
 pub(crate) mod path;
 pub mod view;

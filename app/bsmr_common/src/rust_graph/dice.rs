@@ -5,6 +5,7 @@
 
 //! Infers private Rust targets from a frozen snapshot of tracked Cargo inputs.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,6 +49,135 @@ use crate::package_listing::dice::DicePackageListingResolver;
     derive_more::Display,
     Pagable
 )]
+#[display("RustSnapshotKey({})", _0)]
+#[pagable_typetag(dice::DiceKeyDyn)]
+/// Cache boundary isolating Cargo resolution from unrelated file additions or removals.
+struct RustSnapshotKey(CellName);
+
+/// Frozen Cargo manifests, lockfile, configuration, and inferred target filenames for one cell.
+#[derive(Debug, Eq, PartialEq, allocative::Allocative, Pagable)]
+struct RustSnapshot {
+    /// Relative path to file contents, or empty string for presence-only inferred `.rs` targets.
+    files: BTreeMap<String, String>,
+}
+
+impl RustSnapshot {
+    /// Materializes every tracked Cargo input under a fresh temporary workspace root.
+    fn materialize(&self, root: &Path) -> bsmr_error::Result<()> {
+        for (relative, source) in &self.files {
+            let destination = root.join(relative);
+            std::fs::create_dir_all(destination.parent().expect("snapshot file has parent"))?;
+            std::fs::write(destination, source)?;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Key for RustSnapshotKey {
+    type Value = bsmr_error::Result<Arc<RustSnapshot>>;
+
+    /// Collects only the Cargo inputs that affect `cargo metadata` or target discovery.
+    async fn compute(
+        &self,
+        ctx: &mut DiceComputations,
+        _cancellations: &CancellationContext,
+    ) -> Self::Value {
+        let mut files = BTreeMap::new();
+        let mut pending = vec![String::new()];
+        // File names determine Cargo's automatic targets, contents determine its resolver.
+        while let Some(directory) = pending.pop() {
+            let package =
+                PackageLabel::new(self.0, &CellRelativePathBuf::try_from(directory.clone())?)?;
+            let listing = DicePackageListingResolver(ctx)
+                .resolve_package_listing(package)
+                .await?;
+            for nested in listing.subpackages_within(PackageRelativePath::empty()) {
+                pending.push(if directory.is_empty() {
+                    nested.to_string()
+                } else {
+                    format!("{directory}/{nested}")
+                });
+            }
+            for file in listing.files().files() {
+                let relative = if directory.is_empty() {
+                    file.to_string()
+                } else {
+                    format!("{directory}/{file}")
+                };
+                self.collect(ctx, &mut files, &relative).await?;
+            }
+        }
+        Ok(Arc::new(RustSnapshot { files }))
+    }
+
+    /// Cuts off downstream Cargo resolution when non-Rust files change.
+    fn equality(x: &Self::Value, y: &Self::Value) -> bool {
+        matches!((x, y), (Ok(x), Ok(y)) if x == y)
+    }
+
+    /// Persists successful snapshots through DICE.
+    fn value_serialize() -> impl ValueSerialize<Value = Self::Value> {
+        OkPagableValueSerialize::<Self::Value>::new()
+    }
+}
+
+impl RustSnapshotKey {
+    /// Records resolver contents while representing inferred compiler entrypoints by name alone.
+    async fn collect(
+        &self,
+        ctx: &mut DiceComputations<'_>,
+        files: &mut BTreeMap<String, String>,
+        relative: &str,
+    ) -> bsmr_error::Result<()> {
+        if relative
+            .split('/')
+            .any(|p| ["target", "bsmr-out", ".git", "node_modules"].contains(&p))
+        {
+            return Ok(());
+        }
+        let configuration =
+            relative.ends_with(".cargo/config") || relative.ends_with(".cargo/config.toml");
+        let manifest = Path::new(relative)
+            .file_name()
+            .is_some_and(|f| f == "Cargo.toml");
+        if !manifest
+            && !configuration
+            && relative != "Cargo.lock"
+            && relative != "rust-toolchain.toml"
+            && !snapshot::inferred(Path::new(relative))
+        {
+            return Ok(());
+        }
+        let source = if manifest
+            || configuration
+            || relative == "Cargo.lock"
+            || relative == "rust-toolchain.toml"
+        {
+            DiceFileComputations::read_file(
+                ctx,
+                CellPath::new(self.0, CellRelativePathBuf::try_from(relative.to_owned())?).as_ref(),
+            )
+            .await
+            .without_package_context_information()?
+        } else {
+            String::new()
+        };
+        files.insert(relative.to_owned(), source);
+        Ok(())
+    }
+}
+
+#[derive(
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    PartialEq,
+    allocative::Allocative,
+    derive_more::Display,
+    Pagable
+)]
 #[display("RustGraphKey({})", _0)]
 #[pagable_typetag(dice::DiceKeyDyn)]
 /// Cache identity for the cell whose Cargo workspace is being inferred.
@@ -63,9 +193,10 @@ impl Key for RustGraphKey {
         ctx: &mut DiceComputations,
         _cancellations: &CancellationContext,
     ) -> Self::Value {
+        let captured = ctx.compute(&RustSnapshotKey(self.0)).await??;
         let snapshot = tempfile::tempdir()?;
         let root = snapshot.path().canonicalize()?;
-        self.capture(ctx, &root).await?;
+        captured.materialize(&root)?;
         let source = std::fs::read_to_string(root.join("rust-toolchain.toml")).map_err(|_| {
             unsupported(
                 "workspace",
@@ -118,81 +249,6 @@ impl RustGraphKey {
                 std::fs::write(source, "")?;
             }
         }
-        Ok(())
-    }
-
-    /// Track package listings and materialize the resolver's private source view.
-    async fn capture(&self, ctx: &mut DiceComputations<'_>, root: &Path) -> bsmr_error::Result<()> {
-        let mut pending = vec![String::new()];
-        // File names determine Cargo's automatic targets, contents determine its resolver.
-        while let Some(directory) = pending.pop() {
-            let package =
-                PackageLabel::new(self.0, &CellRelativePathBuf::try_from(directory.clone())?)?;
-            let listing = DicePackageListingResolver(ctx)
-                .resolve_package_listing(package)
-                .await?;
-            for nested in listing.subpackages_within(PackageRelativePath::empty()) {
-                pending.push(if directory.is_empty() {
-                    nested.to_string()
-                } else {
-                    format!("{directory}/{nested}")
-                });
-            }
-            for file in listing.files().files() {
-                let relative = if directory.is_empty() {
-                    file.to_string()
-                } else {
-                    format!("{directory}/{file}")
-                };
-                self.stage(ctx, root, &relative).await?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Track resolver contents while representing compiler inputs by their names.
-    async fn stage(
-        &self,
-        ctx: &mut DiceComputations<'_>,
-        root: &Path,
-        relative: &str,
-    ) -> bsmr_error::Result<()> {
-        if relative
-            .split('/')
-            .any(|p| ["target", "bsmr-out", ".git"].contains(&p))
-        {
-            return Ok(());
-        }
-        let configuration =
-            relative.ends_with(".cargo/config") || relative.ends_with(".cargo/config.toml");
-        let manifest = Path::new(relative)
-            .file_name()
-            .is_some_and(|f| f == "Cargo.toml");
-        if !manifest
-            && !configuration
-            && relative != "Cargo.lock"
-            && relative != "rust-toolchain.toml"
-            && !snapshot::inferred(Path::new(relative))
-        {
-            return Ok(());
-        }
-        let destination = root.join(relative);
-        std::fs::create_dir_all(destination.parent().expect("snapshot file has parent"))?;
-        let source = if manifest
-            || configuration
-            || relative == "Cargo.lock"
-            || relative == "rust-toolchain.toml"
-        {
-            DiceFileComputations::read_file(
-                ctx,
-                CellPath::new(self.0, CellRelativePathBuf::try_from(relative.to_owned())?).as_ref(),
-            )
-            .await
-            .without_package_context_information()?
-        } else {
-            String::new()
-        };
-        std::fs::write(destination, source)?;
         Ok(())
     }
 }
@@ -312,12 +368,13 @@ impl Key for RustPlanKey {
         ctx: &mut DiceComputations,
         _cancellations: &CancellationContext,
     ) -> Self::Value {
+        let first = &self.0[0].entry;
+        let captured = ctx
+            .compute(&RustSnapshotKey(first.package.cell_name()))
+            .await??;
         let snapshot = tempfile::tempdir()?;
         let root = snapshot.path().canonicalize()?;
-        let first = &self.0[0].entry;
-        RustGraphKey(first.package.cell_name())
-            .capture(ctx, &root)
-            .await?;
+        captured.materialize(&root)?;
         let toolchain =
             RustToolchain::parse(&std::fs::read_to_string(root.join("rust-toolchain.toml"))?)?;
         let metadata = resolve(&toolchain, &root).await?;
@@ -423,9 +480,10 @@ impl Key for CargoRoots {
             invocation.working_dir(),
         )
         .await?;
+        let captured = ctx.compute(&RustSnapshotKey(self.0)).await??;
         let snapshot = tempfile::tempdir()?;
         let root = snapshot.path().canonicalize()?;
-        RustGraphKey(self.0).capture(ctx, &root).await?;
+        captured.materialize(&root)?;
         let toolchain =
             RustToolchain::parse(&std::fs::read_to_string(root.join("rust-toolchain.toml"))?)?;
         let metadata = resolve(&toolchain, &root).await?;

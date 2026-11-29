@@ -28,7 +28,6 @@ use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
 use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::native_toolchains::go_sdk_metadata_directory;
 use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
-use bsmr_core::fs::project::ProjectRoot;
 
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_manifest::SyncMode;
@@ -188,15 +187,11 @@ async fn configure_toolchain(
     }
     let project_root = ctx.paths()?.project_root();
     let root = project_root.root().as_path();
-    let toolchains = toolchains_directory(project_root).await?;
     let lock = if command.check {
-        go_toolchain::reject_leftovers(root, &toolchains)?;
         go_toolchain::require_metadata(&go_sdk_metadata_directory()?, pinned.version())?
     } else {
         let lock =
             go_toolchain::select_metadata(&go_sdk_metadata_directory()?, pinned.version()).await?;
-        go_toolchain::remove_leftovers(root, &toolchains)?;
-        go_toolchain::create_toolchains_package(&toolchains)?;
         go_toolchain::sdk_go(&materialize_sdk_archive(root)?, &lock)?;
         lock
     };
@@ -224,8 +219,6 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
     }
     let project_root = ctx.paths()?.project_root();
     let pinned = go_toolchain::module_pin(&root)?;
-    let toolchains = futures::executor::block_on(toolchains_directory(project_root))?;
-    go_toolchain::reject_leftovers(project_root.root().as_path(), &toolchains)?;
     let lock = go_toolchain::require_metadata(&go_sdk_metadata_directory()?, pinned.version())?;
     let host_target = GoTarget::host()?;
     let target = command.target.unwrap_or(host_target);
@@ -269,23 +262,6 @@ fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_erro
         report.removed()
     )?;
     Ok(())
-}
-
-/// Resolves the directory of the package `toolchains//` names in the project configuration.
-///
-/// The locked Go toolchain targets join that package when it is evaluated, and earlier releases
-/// acquired the SDK beside them. `bsmr init` aliases `toolchains` to the root cell, so this is
-/// the project root unless a project declares its own cell.
-pub(super) async fn toolchains_directory(
-    project_root: &ProjectRoot,
-) -> bsmr_error::Result<PathBuf> {
-    let cells = BsmrConfigBasedCells::parse_with_config_args(project_root, &[]).await?;
-    let resolver = &cells.cell_resolver;
-    let cell = resolver
-        .root_cell_cell_alias_resolver()
-        .resolve("toolchains")?;
-    let path = resolver.get(cell)?.path().as_project_relative_path();
-    Ok(project_root.resolve(path).into_path_buf())
 }
 
 /// Resolves the generator destination from the active cell configuration.

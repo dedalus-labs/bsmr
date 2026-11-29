@@ -371,6 +371,7 @@ impl DaemonState {
 
             let cache_dir_path = paths.cache_dir_path();
             let valid_cache_dirs = paths.valid_cache_dirs();
+            let tmp_dir_path = paths.tmp_dir();
 
             let deferred_materializer_configs = {
                 let defer_write_actions = root_config
@@ -483,7 +484,19 @@ impl DaemonState {
                             // Using `execute_io_inline` is just out of convenience.
                             // It doesn't really matter what's used here since there's no IO-heavy
                             // operations on daemon startup
-                            delete_unknown_disk_state(&cache_dir_path, &valid_cache_dirs)
+                            delete_unknown_disk_state(&cache_dir_path, &valid_cache_dirs)?;
+                            let report = bsmr_common::state_gc::maintain_state_root(
+                                fs.root(),
+                                &tmp_dir_path,
+                            )?;
+                            tracing::info!(
+                                removed_tmp_entries = report.removed_tmp_entries,
+                                removed_checkouts = report.removed_checkouts,
+                                removed_http_blobs = report.removed_http_blobs,
+                                reclaimed_bytes = report.reclaimed_bytes,
+                                "maintained user state root"
+                            );
+                            Ok(())
                         },
                     ),
                     maybe_initialize_materializer_sqlite_db(
