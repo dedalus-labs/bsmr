@@ -16,14 +16,11 @@ use crate::commands::go::toolchains_directory;
 use crate::commands::go_toolchain::GoToolchainError;
 use crate::commands::go_toolchain::LEGACY_DEFINITION_PREFIX;
 use crate::commands::go_toolchain::LEGACY_MANIFEST;
-use crate::commands::go_toolchain::acquired_go;
-use crate::commands::go_toolchain::configure;
 use crate::commands::go_toolchain::create_toolchains_package;
+use crate::commands::go_toolchain::module_pin;
 use crate::commands::go_toolchain::reject_leftovers;
 use crate::commands::go_toolchain::remove_leftovers;
 use crate::commands::go_toolchain::select_release;
-use crate::commands::go_toolchain::validate_acquisition_owners;
-use crate::commands::go_toolchain::write_lock;
 use crate::commands::init::set_up_project;
 
 const RELEASES: &[u8] = br#"
@@ -87,64 +84,6 @@ fn selects_exact_complete_release() {
     assert_eq!(lock.archives()[3].sha256(), "d".repeat(64));
 }
 
-/// Invariant: the lock is the only file `bsmr go toolchain` commits.
-///
-/// Package evaluation lowers the lock into `toolchains//` targets, so no generated build file
-/// or Starlark definition exists to drift from it or to claim a package another source defines.
-///
-/// Witness:
-/// in a root that Cargo and pnpm define, writing the lock adds exactly `.bsmr-go-toolchain.json`,
-/// which records every supported host archive.
-#[test]
-fn writes_only_the_lock() {
-    let root = tempfile::tempdir().expect("temporary repository");
-    fs::write(root.path().join("Cargo.toml"), "[workspace]\n").expect("Cargo manifest");
-    fs::write(root.path().join("package.json"), "{}\n").expect("pnpm manifest");
-    let lock = select_release(RELEASES, None).expect("release");
-
-    write_lock(root.path(), &lock, false).expect("lock");
-
-    let mut entries = fs::read_dir(root.path())
-        .expect("repository listing")
-        .map(|entry| {
-            entry
-                .expect("entry")
-                .file_name()
-                .into_string()
-                .expect("UTF-8")
-        })
-        .collect::<Vec<_>>();
-    entries.sort();
-    assert_eq!(
-        entries,
-        [".bsmr-go-toolchain.json", "Cargo.toml", "package.json"]
-    );
-    let written = fs::read_to_string(root.path().join(".bsmr-go-toolchain.json")).expect("lock");
-    assert!(written.contains("go1.26.5.darwin-amd64.tar.gz"));
-    assert!(written.contains("go1.26.5.linux-arm64.tar.gz"));
-}
-
-/// Invariant: the generator replaces only a lock that carries its exact ownership field.
-///
-/// A quoted marker elsewhere in a JSON file must not let the generator overwrite it.
-///
-/// Witness:
-/// a lock whose `note` quotes the generator name is refused as user-owned.
-#[test]
-fn rejects_forged_lock_marker() {
-    let root = tempfile::tempdir().expect("temporary repository");
-    fs::write(
-        root.path().join(".bsmr-go-toolchain.json"),
-        r#"{"note":"bsmr go toolchain"}"#,
-    )
-    .expect("forged lock");
-    let lock = select_release(RELEASES, None).expect("release");
-
-    let error = write_lock(root.path(), &lock, false).expect_err("forged marker must fail closed");
-
-    assert!(matches!(error, GoToolchainError::UserOwned(_)));
-}
-
 /// Confirms release metadata cannot inject an invalid digest into generated Starlark.
 #[test]
 fn rejects_malformed_release_digest() {
@@ -158,113 +97,61 @@ fn rejects_malformed_release_digest() {
     assert!(error.to_string().contains("SHA-256"));
 }
 
-/// Invariant: check mode is offline and never rewrites a lock that drifted from its form.
-///
-/// Witness:
-/// a lock with a trailing edit fails the check as stale and keeps the edit.
-#[test]
-fn check_detects_lock_drift() {
-    let root = tempfile::tempdir().expect("temporary repository");
-    let lock = select_release(RELEASES, None).expect("release");
-    write_lock(root.path(), &lock, false).expect("lock");
-    let path = root.path().join(".bsmr-go-toolchain.json");
-    let mut drift = fs::read_to_string(&path).expect("lock");
-    drift.push('\n');
-    fs::write(&path, &drift).expect("drift");
-
-    let error = write_lock(root.path(), &lock, true).expect_err("must detect drift");
-
-    assert!(matches!(error, GoToolchainError::Stale(_)));
-    assert_eq!(fs::read_to_string(&path).expect("lock"), drift);
+/// Writes one module or workspace file and reads its exact pin.
+fn pin_of(file: &str, source: &str) -> Result<String, GoToolchainError> {
+    let root = tempfile::tempdir().expect("temporary module");
+    fs::write(root.path().join(file), source).expect("module file");
+    module_pin(root.path()).map(|pin| pin.version().to_owned())
 }
 
-/// Confirms a partially replaced SDK and bootstrap wrapper cannot pass acquisition checks.
+/// Confirms valid and invalid module pin forms follow Go's modfile grammar and pin policy.
 #[test]
-fn rejects_mismatched_bootstrap_acquisition() {
-    let root = tempfile::tempdir().expect("temporary repository");
-    let sdk = root.path().join("toolchains/.bsmr-go-sdk");
-    let tools = root.path().join("toolchains/.bsmr-go-tools");
-    fs::create_dir_all(sdk.join("bin")).expect("SDK directory");
-    fs::create_dir_all(&tools).expect("tools directory");
-    fs::write(sdk.join("VERSION"), "go1.26.5\n").expect("SDK version");
-    fs::write(sdk.join("bin/go"), []).expect("Go executable");
-    fs::write(tools.join("go_wrapper"), []).expect("wrapper executable");
-    let lock = select_release(RELEASES, None).expect("release");
-    let lock_value = serde_json::to_value(&lock).expect("serialized lock");
-    let host_os = if std::env::consts::OS == "macos" {
-        "darwin"
-    } else {
-        std::env::consts::OS
-    };
-    let host_arch = if std::env::consts::ARCH == "aarch64" {
-        "arm64"
-    } else {
-        "amd64"
-    };
-    let archive = lock_value["archives"]
-        .as_array()
-        .expect("archives")
-        .iter()
-        .find(|archive| archive["os"] == host_os && archive["arch"] == host_arch)
-        .expect("host archive");
-    let metadata = serde_json::json!({
-        "generated_by": "bsmr go toolchain",
-        "state": "acquired",
-        "version": "1.26.5",
-        "os": host_os,
-        "arch": host_arch,
-        "sha256": archive["sha256"],
-    });
+fn parses_and_rejects_module_pin_forms() {
+    let valid = [
+        ("go 1.26.0\ntoolchain go1.26.1\n", "1.26.1"),
+        ("go 1.26.1\n", "1.26.1"),
+        (
+            "go 1.26\ntoolchain go1.26.1\nignore (\n\ttoolchain\n)\n",
+            "1.26.1",
+        ),
+        ("go 1.26.0\r\n\ttoolchain\tgo1.26.1 // exact\r\n", "1.26.1"),
+    ];
+    for (body, expected) in valid {
+        let source = format!("module example.com/p\n\n{body}");
+        assert_eq!(pin_of("go.mod", &source).expect(body), expected, "{body}");
+    }
+    let invalid = [
+        "go 1.26\n",
+        "go 1.27rc1\n",
+        "go 1.26.2\ntoolchain go1.26.1\n",
+        "go 1.26.0\ntoolchain (\n\tgo1.26.1\n)\n",
+        "go 1.26.0\ntoolchain\u{a0}go1.26.1\n",
+        "/* bad */\ngo 1.26.1\n",
+        "go 1.26.0\ntoolchain go2.0.0\n",
+        "go 1.26.0\ntoolchain go0.1.0\n",
+        "go 1.26.1\ngo 1.26.2\n",
+    ];
+    for body in invalid {
+        let source = format!("module example.com/p\n\n{body}");
+        assert!(pin_of("go.mod", &source).is_err(), "{body}");
+    }
+}
+
+/// Confirms a workspace root takes the pin from `go.work`, even beside `go.mod`.
+#[test]
+fn pin_reads_workspace_file() {
+    let root = tempfile::tempdir().expect("temporary workspace");
+    fs::write(root.path().join("go.work"), "go 1.26.1\n\nuse ./app\n").expect("workspace file");
+    let pin = module_pin(root.path()).expect("workspace pin");
+    assert_eq!((pin.file(), pin.version()), ("go.work", "1.26.1"));
     fs::write(
-        sdk.join(".bsmr-metadata.json"),
-        serde_json::to_vec(&metadata).expect("SDK metadata"),
+        root.path().join("go.mod"),
+        "module example.com/root\n\ngo 1.26.0\ntoolchain go1.26.2\n",
     )
-    .expect("SDK metadata file");
-    let mut stale_tools = metadata;
-    stale_tools["state"] = serde_json::Value::String("acquiring".to_owned());
-    fs::write(
-        tools.join(".bsmr-metadata.json"),
-        serde_json::to_vec(&stale_tools).expect("tools metadata"),
-    )
-    .expect("tools metadata file");
-
-    let error = acquired_go(&root.path().join("toolchains"), &lock)
-        .expect_err("must reject partial acquisition");
-
-    assert!(matches!(error, GoToolchainError::NotAcquired));
+    .expect("module file");
+    let pin = module_pin(root.path()).expect("workspace pin overrides go.mod");
+    assert_eq!((pin.file(), pin.version()), ("go.work", "1.26.1"));
 }
-
-/// Confirms a substring collision cannot claim ownership of an SDK directory.
-#[test]
-fn rejects_forged_acquisition_marker() {
-    let root = tempfile::tempdir().expect("temporary repository");
-    let sdk = root.path().join("toolchains/.bsmr-go-sdk");
-    fs::create_dir_all(&sdk).expect("SDK directory");
-    fs::write(
-        sdk.join(".bsmr-metadata.json"),
-        r#"{"note":"bsmr go toolchain"}"#,
-    )
-    .expect("forged ownership marker");
-
-    let error = validate_acquisition_owners(&root.path().join("toolchains"))
-        .expect_err("forgery must fail closed");
-
-    assert!(matches!(error, GoToolchainError::UserOwned(_)));
-}
-
-/// Confirms ordinary acquisition preserves the exact lock without release-metadata access.
-#[test]
-fn reacquires_existing_lock_without_resolving_latest() {
-    let root = tempfile::tempdir().expect("temporary repository");
-    let expected = select_release(RELEASES, Some("1.26.5")).expect("release");
-    write_lock(root.path(), &expected, false).expect("lock");
-
-    let actual = futures::executor::block_on(configure(root.path(), None, false, false))
-        .expect("existing lock");
-
-    assert_eq!(actual, expected);
-}
-
 /// Confirms `tool` roots are requested only from SDKs that define the meta-pattern.
 #[test]
 fn gates_tool_directives_on_sdk_version() {
@@ -282,10 +169,9 @@ fn gates_tool_directives_on_sdk_version() {
     );
 }
 
-/// Invariant: acquisition lands in the directory of the package `toolchains//` names.
+/// Invariant: the locked toolchain joins the package `toolchains//` names.
 ///
-/// The injected toolchain reads `.bsmr-go-sdk` and `.bsmr-go-tools` relative to that package.
-/// `bsmr init` aliases `toolchains` to the root cell, so a new project acquires at its root.
+/// `bsmr init` aliases `toolchains` to the root cell, so a new project's toolchain is at its root.
 ///
 /// Witness:
 /// the configuration `bsmr init` writes resolves `toolchains` to the project root.
@@ -325,7 +211,7 @@ fn declared_toolchains_project(directory: &Path) -> ProjectRoot {
 /// package before `bsmr go toolchain` builds it; `bsmr` 0.0.8 created it the same way.
 ///
 /// Witness:
-/// a project that declares `toolchains = toolchains` and has only the lock gains
+/// a project that declares `toolchains = toolchains` and has no such directory gains
 /// `toolchains/BUILD.bsmr` with the default toolchains other than Go, and a rerun keeps an
 /// edited manifest.
 #[test]
@@ -333,15 +219,12 @@ fn creates_a_missing_declared_toolchains_package() {
     let directory = tempfile::tempdir().expect("temporary repository");
     let project_root = declared_toolchains_project(directory.path());
     let root = project_root.root().as_path();
-    let lock = select_release(RELEASES, None).expect("release");
-    write_lock(root, &lock, false).expect("lock");
     let toolchains = futures::executor::block_on(toolchains_directory(&project_root))
         .expect("configured toolchains");
     assert_eq!(toolchains, root.join("toolchains"));
     assert!(!toolchains.exists());
 
     remove_leftovers(root, &toolchains).expect("nothing to retire");
-    validate_acquisition_owners(&toolchains).expect("nothing acquired");
     create_toolchains_package(&toolchains).expect("toolchains package");
 
     let manifest = toolchains.join("BUILD.bsmr");
@@ -445,14 +328,14 @@ fn keeps_edited_generated_manifest() {
     );
 }
 
-/// Invariant: in a declared `toolchains` cell, the migration keeps the cell's package and SDK.
+/// Invariant: in a declared `toolchains` cell, the migration keeps the cell's package.
 ///
 /// The generated manifest there defines `toolchains//`; deleting it would undefine the cell,
 /// and keeping `bsmr_go_toolchains()` would declare `go` twice beside the injected targets.
 ///
 /// Witness:
-/// the manifest keeps only `system_demo_toolchains(include_go = False)`, the definition is
-/// removed, and both acquisition directories remain.
+/// the manifest keeps only `system_demo_toolchains(include_go = False)`, and the definition and
+/// both acquisition directories are removed.
 #[test]
 fn rewrites_the_generated_manifest_of_a_declared_cell() {
     let root = tempfile::tempdir().expect("temporary repository");
@@ -465,7 +348,7 @@ fn rewrites_the_generated_manifest_of_a_declared_cell() {
     assert!(manifest.contains("system_demo_toolchains(include_go = False)"));
     assert!(!manifest.contains("bsmr_go_toolchains"));
     assert!(!toolchains.join("bsmr_go_toolchain.bzl").exists());
-    assert!(toolchains.join(".bsmr-go-sdk").is_dir());
-    assert!(toolchains.join(".bsmr-go-tools").is_dir());
+    assert!(!toolchains.join(".bsmr-go-sdk").exists());
+    assert!(!toolchains.join(".bsmr-go-tools").exists());
     reject_leftovers(root.path(), &toolchains).expect("nothing left");
 }

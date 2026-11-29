@@ -9,6 +9,58 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.11](https://github.com/dedalus-labs/bsmr/compare/v0.0.10...v0.0.11) (2026-11-29)
+
+
+### Features
+
+* **cli:** add bsmr deps receipt create and verify commands ([#467](https://github.com/dedalus-labs/bsmr/issues/467)) ([9228527](https://github.com/dedalus-labs/bsmr/commit/92285272b6ce8f8d34ce74ca926952d318889014))
+* **cli:** add bsmr deps verify, explain, and update commands ([#466](https://github.com/dedalus-labs/bsmr/issues/466)) ([14d14a0](https://github.com/dedalus-labs/bsmr/commit/14d14a09835d9da2b38e16038ef95e85eb69195a))
+* **deps:** add catalog-driven dependency-set update ([#463](https://github.com/dedalus-labs/bsmr/issues/463)) ([3a6d919](https://github.com/dedalus-labs/bsmr/commit/3a6d919bc4c2bd51e53297b18f2c9668887f2314))
+* **deps:** add component manifest and dependency-set model ([#459](https://github.com/dedalus-labs/bsmr/issues/459)) ([f60fee3](https://github.com/dedalus-labs/bsmr/commit/f60fee340f678222fa069c5c34cfb5ef5b0f8d85))
+* **deps:** add contract conflict and closure explanation ([#464](https://github.com/dedalus-labs/bsmr/issues/464)) ([f8943e1](https://github.com/dedalus-labs/bsmr/commit/f8943e186895d80ba6582ab1b55f3219963e8d8c))
+* **deps:** add dependency lockfile model and native lockfile bindings ([#460](https://github.com/dedalus-labs/bsmr/issues/460)) ([82088f1](https://github.com/dedalus-labs/bsmr/commit/82088f16d3a365656b315fdd430aee3c0e923109))
+* **deps:** add dependency-set digest kinds, errors, and contract ranges ([#458](https://github.com/dedalus-labs/bsmr/issues/458)) ([224d628](https://github.com/dedalus-labs/bsmr/commit/224d628115833ee1d880bf9bbe1d61daccf59b30))
+* **deps:** add immutable release receipt model and verifier ([#462](https://github.com/dedalus-labs/bsmr/issues/462)) ([726ac43](https://github.com/dedalus-labs/bsmr/commit/726ac43340702b3d1a5fd52da7e3d6da0dede216))
+* **deps:** add offline lockfile verifier and build gate ([#461](https://github.com/dedalus-labs/bsmr/issues/461)) ([8b279cc](https://github.com/dedalus-labs/bsmr/commit/8b279cc7bdf2a92dc4661b0dbd9793d2c7cb8e03))
+* **go:** support stripped native binaries ([#402](https://github.com/dedalus-labs/bsmr/issues/402)) ([cfac26a](https://github.com/dedalus-labs/bsmr/commit/cfac26ad76cf22dfd4392b02e470e9492f451d1f))
+* **output:** expose the selected isolation root ([#435](https://github.com/dedalus-labs/bsmr/issues/435)) ([4058840](https://github.com/dedalus-labs/bsmr/commit/4058840f3f53a30ae997061933a038aff6193831))
+* **output:** keep checkout outputs in the user state root ([#472](https://github.com/dedalus-labs/bsmr/issues/472)) ([1837ea4](https://github.com/dedalus-labs/bsmr/commit/1837ea4486c6e4b05b6039866d2fa736ea0c4cce))
+* **output:** support external output root in ProjectRoot and executors ([#471](https://github.com/dedalus-labs/bsmr/issues/471)) ([2acccde](https://github.com/dedalus-labs/bsmr/commit/2acccde033b5441a45314a02b8ce4a7dc3ea9928))
+
+
+### Bug Fixes
+
+* **build:** declare tempfile and toml in the build API manifest ([#422](https://github.com/dedalus-labs/bsmr/issues/422)) ([43d40f2](https://github.com/dedalus-labs/bsmr/commit/43d40f25bfa76991144ccf8340e1da0955b0981a))
+* **ci:** qualify exact Go toolchain pins ([#444](https://github.com/dedalus-labs/bsmr/issues/444)) ([b387749](https://github.com/dedalus-labs/bsmr/commit/b387749d6da7018c47e6ad96611e0d837da45220))
+* **ci:** qualify shared user stores ([#442](https://github.com/dedalus-labs/bsmr/issues/442)) ([a6de633](https://github.com/dedalus-labs/bsmr/commit/a6de633745bea5ea15fae2ba29c70f9d4e7949f4))
+* **ci:** qualify the Cargo user store ([#441](https://github.com/dedalus-labs/bsmr/issues/441)) ([141f639](https://github.com/dedalus-labs/bsmr/commit/141f63972b5af484c10dc43de0b5b7ab8dfedd72))
+* **ci:** read VOUCHED.td from the base branch tip ([#434](https://github.com/dedalus-labs/bsmr/issues/434)) ([37d71f6](https://github.com/dedalus-labs/bsmr/commit/37d71f67bd14be51ac2f9234510679211ebd4993))
+* **daemon:** identify the daemon by a held lock, not a reusable PID ([#425](https://github.com/dedalus-labs/bsmr/issues/425)) ([44310d8](https://github.com/dedalus-labs/bsmr/commit/44310d89227d9fed625fffeaa8479c18d9850957))
+* **daemon:** stop deleting temporary dump directories ([#443](https://github.com/dedalus-labs/bsmr/issues/443)) ([a18a975](https://github.com/dedalus-labs/bsmr/commit/a18a9753f3454f0d992748f6cacdb2c1450ed7a4))
+* **deps:** drop bytemuck's nightly SIMD features from the self-build manifest ([34737b6](https://github.com/dedalus-labs/bsmr/commit/34737b6f81fd13572210573736d09e3b9bf6cc1e))
+* **deps:** restore canonical Cargo.lock order ([#421](https://github.com/dedalus-labs/bsmr/issues/421)) ([da2b5af](https://github.com/dedalus-labs/bsmr/commit/da2b5afcadb37f3b1f9f10930d736672f29aa1b2))
+* **deps:** unblock merge queue dependency audits ([#411](https://github.com/dedalus-labs/bsmr/issues/411)) ([ed7e7aa](https://github.com/dedalus-labs/bsmr/commit/ed7e7aaf4e3aa203d2c0d5c436d6e7e694bfa3cf))
+* **docs:** retain generated site assets ([#151](https://github.com/dedalus-labs/bsmr/issues/151)) ([d2196e9](https://github.com/dedalus-labs/bsmr/commit/d2196e94540475280d2c02a4322ed23ca1fd3a0a))
+* **go:** build with the verified SDK archive instead of a source-tree copy ([#440](https://github.com/dedalus-labs/bsmr/issues/440)) ([a9ef553](https://github.com/dedalus-labs/bsmr/commit/a9ef553b7a0454d77cc1818e51d5c2eb7214baf2))
+* **go:** compile the bootstrap wrapper as a build action ([#448](https://github.com/dedalus-labs/bsmr/issues/448)) ([13b6b1e](https://github.com/dedalus-labs/bsmr/commit/13b6b1ed65b6b6217825fad57604481416d4c9ff))
+* **go:** create a missing toolchains// package before the SDK build ([#416](https://github.com/dedalus-labs/bsmr/issues/416)) ([72bcf53](https://github.com/dedalus-labs/bsmr/commit/72bcf53cddc818aa8ab7e4ee12dc91b6c6d52f76))
+* **go:** drop the select_lock import and check_version left by the lock removal ([4065e04](https://github.com/dedalus-labs/bsmr/commit/4065e04c18834cacb32caa40d96dbcd39e225818))
+* **go:** let a cell-root go.mod define the toolchains package ([#455](https://github.com/dedalus-labs/bsmr/issues/455)) ([d4a98b9](https://github.com/dedalus-labs/bsmr/commit/d4a98b951e82331669ae4a08fdf21090b7da5939))
+* **go:** read verified SDK metadata from the user root during evaluation ([#454](https://github.com/dedalus-labs/bsmr/issues/454)) ([aec3a06](https://github.com/dedalus-labs/bsmr/commit/aec3a06ff9e65654b4d82bb5e4a2492a3fd007da))
+* **go:** require an exact toolchain pin in go.mod ([#437](https://github.com/dedalus-labs/bsmr/issues/437)) ([a796e52](https://github.com/dedalus-labs/bsmr/commit/a796e5211038d4a5d16699f200aafefafbb68b5c))
+* **go:** run the SDK from its archive output instead of a source-tree copy ([#453](https://github.com/dedalus-labs/bsmr/issues/453)) ([16dbbe7](https://github.com/dedalus-labs/bsmr/commit/16dbbe773e2585f48df9c56c71eaed92d265956e))
+* **go:** select package sources for the requested target ([#401](https://github.com/dedalus-labs/bsmr/issues/401)) ([91b4f15](https://github.com/dedalus-labs/bsmr/commit/91b4f15455ce4875168f014ba92558bcf58ff37b))
+* **go:** stop writing the project toolchain lock ([#456](https://github.com/dedalus-labs/bsmr/issues/456)) ([7018b53](https://github.com/dedalus-labs/bsmr/commit/7018b5313711309d626ae431acb8c362778b849d))
+* **materializer:** check a directory artifact once per command ([#449](https://github.com/dedalus-labs/bsmr/issues/449)) ([094cf39](https://github.com/dedalus-labs/bsmr/commit/094cf3998aeceb48fe54bc90398cda035e2275e9))
+* **rust:** clear the new heapless and url advisories ([#457](https://github.com/dedalus-labs/bsmr/issues/457)) ([242456e](https://github.com/dedalus-labs/bsmr/commit/242456e6cbb36839f268966e0602771679bba96b))
+* **rust:** link transitive dependencies and cache native compiles ([#418](https://github.com/dedalus-labs/bsmr/issues/418)) ([7230a04](https://github.com/dedalus-labs/bsmr/commit/7230a04085d22314a8058985c0aed0d31b6e5386))
+* **status:** omit the daemon auth token from status output ([#417](https://github.com/dedalus-labs/bsmr/issues/417)) ([563a168](https://github.com/dedalus-labs/bsmr/commit/563a168995806689c24b8249323054f6e77ae0c9))
+* **test:** avoid colliding Cargo reference binaries ([#445](https://github.com/dedalus-labs/bsmr/issues/445)) ([936c28e](https://github.com/dedalus-labs/bsmr/commit/936c28eb2406d5d78f99617c8fce305b68476adf))
+* **typescript:** run vitest suites in bsmr test ([#427](https://github.com/dedalus-labs/bsmr/issues/427)) ([132eca7](https://github.com/dedalus-labs/bsmr/commit/132eca75fadaebc62881dc1880a96b7c2eae4ff7))
+* **watcher:** complete the notify barrier when an overflow forces a full rescan ([#451](https://github.com/dedalus-labs/bsmr/issues/451)) ([52a282a](https://github.com/dedalus-labs/bsmr/commit/52a282a001e17e222f0909ca0809ddae7ba94dd5))
+* **watcher:** scope notify rescans to source paths ([#420](https://github.com/dedalus-labs/bsmr/issues/420)) ([5413e61](https://github.com/dedalus-labs/bsmr/commit/5413e6117579f0d106ab13747594adb27f215c24))
+
 ## [0.0.10](https://github.com/dedalus-labs/bsmr/compare/v0.0.9...v0.0.10) (2026-10-01)
 
 
