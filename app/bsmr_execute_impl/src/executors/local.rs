@@ -17,6 +17,7 @@
 use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::ops::ControlFlow;
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::LazyLock;
@@ -35,6 +36,7 @@ use bsmr_common::local_resource_state::LocalResourceHolder;
 use bsmr_core::content_hash::ContentBasedPathHash;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::output_path::BuildArtifactPath;
+use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use bsmr_core::soft_error;
@@ -120,6 +122,7 @@ use tracing::info;
 
 use crate::executors::firecracker::FirecrackerExecutor;
 use crate::executors::namespace::NamespaceExecutor;
+use crate::executors::seatbelt::SeatbeltExecutor;
 use crate::executors::worker::WorkerHandle;
 use crate::executors::worker::WorkerPool;
 use crate::incremental_actions_helper::get_incremental_path_map;
@@ -158,6 +161,7 @@ pub struct LocalExecutor {
     memory_tracker: Option<MemoryTrackerHandle>,
     daemon_id: DaemonId,
     backend: LocalExecutionBackend,
+    declared_inputs: Option<Result<LocalExecutionBackend, String>>,
 }
 
 /// Selects one local process boundary for the complete action.
@@ -166,6 +170,7 @@ pub enum LocalExecutionBackend {
     Host,
     Firecracker(Arc<FirecrackerExecutor>),
     Namespace(Arc<NamespaceExecutor>),
+    Seatbelt(Arc<SeatbeltExecutor>),
 }
 
 impl LocalExecutionBackend {
@@ -174,6 +179,7 @@ impl LocalExecutionBackend {
         match self {
             Self::Host => remote_execution::Platform::default(),
             Self::Namespace(executor) => executor.platform(),
+            Self::Seatbelt(executor) => executor.platform(),
             Self::Firecracker(executor) => remote_execution::Platform {
                 properties: crate::executors::firecracker::sandbox_platform_properties(
                     executor.environment_digest(),
@@ -216,12 +222,22 @@ impl LocalExecutor {
             memory_tracker,
             daemon_id,
             backend: LocalExecutionBackend::Host,
+            declared_inputs: None,
         }
     }
 
     /// Selects the process boundary while retaining local scheduling and materialization.
     pub fn with_backend(mut self, backend: LocalExecutionBackend) -> Self {
         self.backend = backend;
+        self
+    }
+
+    /// Supplies the verified declared-input sandbox for actions marked `declared_inputs_only`.
+    pub fn with_declared_inputs(
+        mut self,
+        declared_inputs: Option<Result<LocalExecutionBackend, String>>,
+    ) -> Self {
+        self.declared_inputs = declared_inputs;
         self
     }
 
@@ -252,7 +268,7 @@ impl LocalExecutor {
         fs_util::create_dir_all(output_root)?;
 
         let output_name = OsStr::new(bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT);
-        let mut desired: std::collections::HashMap<OsString, std::path::PathBuf> =
+        let mut desired: std::collections::HashMap<OsString, PathBuf> =
             std::collections::HashMap::new();
         desired.insert(output_name.to_owned(), output_root.as_path().to_path_buf());
 
@@ -265,7 +281,7 @@ impl LocalExecutor {
             desired.insert(name, entry.path());
         }
 
-        let mut existing: std::collections::HashMap<OsString, std::path::PathBuf> =
+        let mut existing: std::collections::HashMap<OsString, PathBuf> =
             std::collections::HashMap::new();
         for entry in std::fs::read_dir(execroot.as_path())? {
             let entry = entry?;
@@ -497,8 +513,26 @@ impl LocalExecutor {
                         .exec_cmd(request.args(), env, request.timeout())
                         .await)
                 } else {
-                    match &self.backend {
-                        LocalExecutionBackend::Host => {
+                    let effective_backend = if !matches!(&self.backend, LocalExecutionBackend::Host)
+                    {
+                        Ok(&self.backend)
+                    } else if request.declared_inputs_only() {
+                        match &self.declared_inputs {
+                            Some(Ok(b)) => Ok(b),
+                            Some(Err(reason)) => {
+                                Err(bsmr_error!(bsmr_error::ErrorTag::Input, "{reason}"))
+                            }
+                            None => Err(bsmr_error!(
+                                bsmr_error::ErrorTag::Input,
+                                "isolated action requires a verified declared-input executor"
+                            )),
+                        }
+                    } else {
+                        Ok(&LocalExecutionBackend::Host)
+                    };
+                    match effective_backend {
+                        Err(e) => Err(e),
+                        Ok(LocalExecutionBackend::Host) => {
                             self.exec(
                                 &args[0],
                                 &args[1..],
@@ -514,7 +548,7 @@ impl LocalExecutor {
                             )
                             .await
                         }
-                        LocalExecutionBackend::Firecracker(executor) => {
+                        Ok(LocalExecutionBackend::Firecracker(executor)) => {
                             let staging_root = self
                                 .artifact_fs
                                 .fs()
@@ -530,29 +564,66 @@ impl LocalExecutor {
                                 )
                                 .await
                         }
-                        LocalExecutionBackend::Namespace(executor) => {
+                        Ok(
+                            isolated @ (LocalExecutionBackend::Namespace(_)
+                            | LocalExecutionBackend::Seatbelt(_)),
+                        ) => {
                             async {
-                                let action = self
+                                let (launcher, args, import): (
+                                    PathBuf,
+                                    Vec<OsString>,
+                                    Box<dyn FnOnce(&ProjectRoot) -> bsmr_error::Result<()> + Send>,
+                                ) = self
                                     .blocking_executor
-                                    .execute_io_inline(|| {
-                                        executor.prepare(
-                                            prepared_action,
-                                            request,
-                                            &self.artifact_fs,
-                                            digest_config,
-                                        )
+                                    .execute_io_inline(|| match isolated {
+                                        LocalExecutionBackend::Namespace(ns) => {
+                                            let a = ns.prepare(
+                                                prepared_action,
+                                                request,
+                                                &self.artifact_fs,
+                                                digest_config,
+                                            )?;
+                                            Ok((
+                                                ns.launcher(),
+                                                a.arguments.clone(),
+                                                Box::new(move |p: &ProjectRoot| {
+                                                    let r = a.import_outputs(p);
+                                                    tokio::task::spawn_blocking(move || drop(a));
+                                                    r
+                                                })
+                                                    as _,
+                                            ))
+                                        }
+                                        LocalExecutionBackend::Seatbelt(sb) => {
+                                            let a = sb.prepare(
+                                                prepared_action,
+                                                request,
+                                                &self.artifact_fs,
+                                                digest_config,
+                                            )?;
+                                            Ok((
+                                                sb.launcher(),
+                                                a.arguments.clone(),
+                                                Box::new(move |p: &ProjectRoot| {
+                                                    let r = a.import_outputs(p);
+                                                    tokio::task::spawn_blocking(move || drop(a));
+                                                    r
+                                                })
+                                                    as _,
+                                            ))
+                                        }
+                                        _ => unreachable!(),
                                     })
                                     .await?;
-                                let launcher = executor.launcher();
                                 let result = self
                                     .exec(
                                         launcher.to_str().ok_or_else(|| {
                                             bsmr_error!(
                                                 bsmr_error::ErrorTag::Input,
-                                                "namespace launcher path must be UTF-8"
+                                                "launcher path must be UTF-8"
                                             )
                                         })?,
-                                        &action.arguments,
+                                        &args,
                                         std::iter::empty::<(&str, &str)>(),
                                         ProjectRelativePath::empty(),
                                         request.timeout(),
@@ -566,10 +637,10 @@ impl LocalExecutor {
                                     .await?;
                                 if matches!(result.status, GatherOutputStatus::Finished { .. }) {
                                     self.blocking_executor
-                                        .execute_io_inline(|| {
-                                            action.import_outputs(self.artifact_fs.fs())
-                                        })
+                                        .execute_io_inline(|| import(self.artifact_fs.fs()))
                                         .await?;
+                                } else {
+                                    tokio::task::spawn_blocking(move || drop(import));
                                 }
                                 bsmr_error::Ok(result)
                             }

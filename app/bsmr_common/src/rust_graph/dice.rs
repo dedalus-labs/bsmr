@@ -418,13 +418,16 @@ impl Key for RustPlanKey {
             }));
         }
         let platform = ctx.compute(&crate::execution::ExecutionPlatformKey).await?;
-        let execution = if platform
-            .iter()
-            .any(|(name, value)| name == "bsmr.sandbox.backend" && value == "namespace")
-            && platform.iter().any(|(name, value)| {
-                name == "bsmr.sandbox.profile" && value == crate::execution::NAMESPACE_PROFILE
-            }) {
+        let execution = if crate::execution::has_declared_inputs_profile(&platform) {
             super::configured::CodeExecution::DeclaredInputs
+        } else if ctx
+            .compute(&crate::execution::DeclaredInputsPlatformKey)
+            .await?
+            .as_ref()
+            .as_ref()
+            .is_ok_and(|props| crate::execution::has_declared_inputs_profile(props))
+        {
+            super::configured::CodeExecution::PerActionDeclaredInputs
         } else {
             super::configured::CodeExecution::CompilerOnly
         };

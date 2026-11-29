@@ -232,6 +232,7 @@ async fn make_default_dice_state(
                 action_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
                 remote_dep_file_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
                 platform: Default::default(),
+                declared_inputs_platform: None,
                 cache_uploader: Arc::new(NoOpCacheUploader {}),
                 output_trees_download_config:
                     bsmr_execute::re::output_trees_download_config::OutputTreesDownloadConfig::new(

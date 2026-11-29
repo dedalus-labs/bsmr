@@ -15,6 +15,9 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const binary = resolve(process.argv[2]!);
 const prelude = process.argv[3];
+if (process.platform === "linux") {
+	await run("node", [resolve(import.meta.dirname, "rust/observation.ts"), binary, ...(prelude === undefined ? [] : [prelude])]);
+}
 const root = realpathSync(mkdtempSync(join(tmpdir(), "native-rust-")));
 const rustc = (await run("rustup", ["which", "--toolchain", "nightly-2026-04-11", "rustc"])).stdout.trim();
 const cargo = (await run("rustup", ["which", "--toolchain", "nightly-2026-04-11", "cargo"])).stdout.trim();
@@ -147,9 +150,22 @@ try {
 	writeFileSync(join(cwd, "both/Cargo.toml"), bothManifest + '[[bin]]\nname="lib"\npath="src/main.rs"\n');
 	await assert.rejects(run(binary, ["build", "both:lib"], options), /binary target name `lib` is reserved/);
 	writeFileSync(join(cwd, "both/Cargo.toml"), bothManifest);
-	writeFileSync(join(cwd, "app/build.rs"), 'fn main() { panic!("must not execute during graph import"); }');
-	await assert.rejects(run(binary, ["build", "app"], options), /verified declared-input executor/, "package code must not run without verified isolation");
-	console.log("ok: inferred Rust, native tests, composable recipes, manifest invalidation, cache reuse");
+	rmSync(join(cwd, "recipe"), { recursive: true });
+	const hasIsolation = process.platform === "darwin" || await run("bwrap", ["--unshare-user", "--ro-bind", "/", "/", "/usr/bin/true"]).then(() => true, () => false);
+	if (hasIsolation) {
+		writeFileSync(join(cwd, "app/build.rs"), 'fn main() { println!("cargo:rustc-env=FROM_BUILD_SCRIPT=isolated"); }\n');
+		writeFileSync(join(cwd, "app/src/main.rs"), 'fn main() { println!("{}:{}", renamed::value(), env!("FROM_BUILD_SCRIPT")); }\n');
+		await build("buildScript", "9:isolated");
+		writeFileSync(join(cwd, "app/build.rs"), `fn main() { std::fs::read_to_string(${JSON.stringify(outside)}).expect("read outside"); }\n`);
+		await assert.rejects(run(binary, ["build", "app"], options), /read outside|Operation not permitted|No such file|Permission denied/, "isolated build script must not read undeclared host files");
+		writeFileSync(join(cwd, "app/build.rs"), `fn main() { std::fs::write(${JSON.stringify(outside)}, "escape").expect("write outside"); }\n`);
+		await assert.rejects(run(binary, ["build", "app"], options), /write outside|Operation not permitted|No such file|Read-only|Permission denied/, "isolated build script must not write outside declared outputs");
+		assert.equal(readFileSync(outside, "utf8"), "outside", "denied write must leave undeclared host file intact");
+	} else {
+		writeFileSync(join(cwd, "app/build.rs"), 'fn main() { panic!("must not execute without verified isolation"); }\n');
+		await assert.rejects(run(binary, ["build", "app"], options), /verified declared-input executor/, "package code must not run without verified isolation");
+	}
+	console.log("ok: inferred Rust, isolated build scripts, native tests, composable recipes, manifest invalidation, cache reuse");
 } finally {
 	await Promise.all(checkouts.map((directory) => run(binary, ["kill"], { ...options, cwd: directory })));
 	rmSync(root, { recursive: true });

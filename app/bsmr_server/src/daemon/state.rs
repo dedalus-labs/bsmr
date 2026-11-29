@@ -60,6 +60,7 @@ use bsmr_execute::materialize::materializer::Materializer;
 use bsmr_execute::re::manager::ReConnectionManager;
 use bsmr_execute_impl::executors::local::ForkserverAccess;
 use bsmr_execute_impl::executors::namespace::NamespaceCache;
+use bsmr_execute_impl::executors::seatbelt::SeatbeltCache;
 use bsmr_execute_impl::materializers::deferred::AccessTimesUpdates;
 use bsmr_execute_impl::materializers::deferred::DeferredMaterializer;
 use bsmr_execute_impl::materializers::deferred::DeferredMaterializerConfigs;
@@ -153,6 +154,10 @@ pub struct DaemonStateData {
     /// Retains one private namespace runtime across commands without trusting source paths.
     #[allocative(skip)]
     pub(crate) namespace_cache: Arc<NamespaceCache>,
+
+    /// Retains one verified macOS Seatbelt probe across commands.
+    #[allocative(skip)]
+    pub(crate) seatbelt_cache: Arc<SeatbeltCache>,
 
     /// Whether to consult the offline-cache bsmr-out dir for network action
     /// outputs prior to running them. If no cached output exists, the action
@@ -688,6 +693,7 @@ impl DaemonState {
                 materializer,
                 forkserver,
                 namespace_cache: Arc::new(NamespaceCache::default()),
+                seatbelt_cache: Arc::new(SeatbeltCache::default()),
                 use_network_action_output_cache,
                 disk_state_options,
                 start_time: std::time::Instant::now(),

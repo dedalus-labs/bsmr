@@ -18,6 +18,7 @@ use bsmr_common::file_ops::metadata::FileMetadata;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_directory::directory::directory::Directory;
 use bsmr_directory::directory::directory_iterator::DirectoryIterator;
+use bsmr_directory::directory::directory_ref::DirectoryRef;
 use bsmr_directory::directory::entry::DirectoryEntry;
 use bsmr_execute::digest_config::DigestConfig;
 use bsmr_execute::directory::ActionDirectoryMember;
@@ -25,6 +26,7 @@ use bsmr_execute::directory::ActionImmutableDirectory;
 use bsmr_fs::error::IoResultExt;
 use bsmr_fs::fs_util;
 use bsmr_fs::paths::abs_path::AbsPath;
+use bsmr_sandbox::GuestOutput;
 use parking_lot::Mutex;
 
 use crate::executors::firecracker;
@@ -42,10 +44,14 @@ enum StagingError {
         /// Target that would escape the action's filesystem.
         target: PathBuf,
     },
+    #[error("sandbox writable path {parent:?} overlaps declared input {input:?}")]
+    InputOutputOverlap { parent: PathBuf, input: PathBuf },
+    #[error("sandbox input symlink shares a writable output parent: {0:?}")]
+    WritableSymlink(PathBuf),
 }
 
-/// Own verified files shared only by read-only mounts within one command.
-pub(super) struct Cache {
+/// Own verified files shared only by read-only mounts or rules within one command.
+pub(crate) struct Cache {
     /// Private storage on the action output filesystem, so linking cannot cross devices.
     directory: tempfile::TempDir,
     /// Only complete, verified files enter this index. Permissions are part of the key.
@@ -54,7 +60,7 @@ pub(super) struct Cache {
 
 impl Cache {
     /// Keep the verified copies separate from the project's mutable files.
-    pub(super) fn new(parent: &Path) -> bsmr_error::Result<Self> {
+    pub(crate) fn new(parent: &Path) -> bsmr_error::Result<Self> {
         Ok(Self {
             directory: tempfile::Builder::new()
                 .prefix(".bsmr-inputs-")
@@ -64,7 +70,7 @@ impl Cache {
     }
 
     /// Create a private input snapshot whose files match the analyzed action digests.
-    pub(super) fn stage(
+    pub(crate) fn stage(
         &self,
         project: &ProjectRoot,
         root: &Path,
@@ -139,6 +145,58 @@ impl Cache {
         files.insert(metadata.clone(), verified);
         Ok(())
     }
+}
+
+/// Check output overlap and collect `(path, is_dir)` read-only inputs under writable output parents.
+pub(crate) fn collect_readonly_roots<'a, D: DirectoryRef<'a, Leaf = ActionDirectoryMember>>(
+    dir: D,
+    prefix: &Path,
+    parents: &[PathBuf],
+    outputs: &[GuestOutput],
+    readonly: &mut Vec<(PathBuf, bool)>,
+) -> bsmr_error::Result<()> {
+    for (name, entry) in dir.entries() {
+        let input = prefix.join(name.as_str());
+        let leaf = matches!(entry, DirectoryEntry::Leaf(_));
+        if leaf {
+            let hit = parents
+                .iter()
+                .chain(outputs.iter().map(|o| &o.path))
+                .find(|p| p.starts_with(&input));
+            if let Some(p) = hit {
+                return Err(StagingError::InputOutputOverlap {
+                    parent: p.clone(),
+                    input,
+                }
+                .into());
+            }
+        }
+        if let Some(o) = outputs.iter().find(|o| input.starts_with(&o.path)) {
+            return Err(StagingError::InputOutputOverlap {
+                parent: o.path.clone(),
+                input,
+            }
+            .into());
+        }
+        let under = parents.iter().any(|p| input.starts_with(p));
+        let descends = !leaf
+            && (outputs.iter().any(|o| o.path.starts_with(&input))
+                || parents.iter().any(|p| p.starts_with(&input)));
+        match entry {
+            DirectoryEntry::Dir(sub) if descends => {
+                collect_readonly_roots(sub, &input, parents, outputs, readonly)?
+            }
+            DirectoryEntry::Dir(_) if under => readonly.push((input, true)),
+            DirectoryEntry::Leaf(ActionDirectoryMember::File(_)) if under => {
+                readonly.push((input, false))
+            }
+            DirectoryEntry::Leaf(_) if under => {
+                return Err(StagingError::WritableSymlink(input).into());
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Match the original transport's executable modes and epoch modification times.

@@ -394,6 +394,7 @@ def _cargo_buildscript_impl(ctx: AnalysisContext) -> list[Provider]:
         cmd,
         env = env,
         category = "buildscript",
+        declared_inputs_only = ctx.attrs.declared_inputs_only,
     )
 
     return [
@@ -432,6 +433,7 @@ _cargo_buildscript_rule = rule(
         "rustc_host_tuple": attrs.dep(default = "prelude//rust/tools:rustc_host_tuple"),
         "rustc_link_lib": attrs.bool(default = False),
         "rustc_link_search": attrs.bool(default = False),
+        "declared_inputs_only": attrs.bool(default = False),
         "version": attrs.string(),
         "_cxx_toolchain": toolchains_common.cxx(),
         "_exec_os_type": bsmr.exec_os_type_arg(),

@@ -305,6 +305,7 @@ impl HasActionExecutor for DiceComputations<'_> {
         let CommandExecutorResponse {
             executor,
             platform,
+            declared_inputs_platform,
             action_cache_checker,
             remote_dep_file_cache_checker,
             cache_uploader,
@@ -329,7 +330,8 @@ impl HasActionExecutor for DiceComputations<'_> {
                 artifact_fs,
                 executor_config.options,
                 platform,
-            ),
+            )
+            .with_declared_inputs_platform(declared_inputs_platform),
             blocking_executor,
             materializer,
             events,
