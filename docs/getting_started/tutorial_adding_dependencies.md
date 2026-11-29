@@ -139,7 +139,7 @@ folder
 
 ```bash
 cd greeter_lib
-bsmr build :library --show-full-output
+bsmr build :library --show-output
 ```
 
 You will see an output like this:

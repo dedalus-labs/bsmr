@@ -23,15 +23,15 @@ with [`bsmr build`](../../users/commands/build) or
 show the output location, run `bsmr build --help` or `bsmr targets --help`.
 
 ```sh
-bsmr targets --show-full-output <target>
-bsmr build --show-full-output <target>
+bsmr targets --show-output <target>
+bsmr build --show-output <target>
 ```
 
 To locate the selected isolation's output directory without starting a daemon,
 run `bsmr root --kind output`. Add `--dir PATH` to select another project, or
 use `bsmr --isolation-dir NAME root --kind output` for a different isolation.
 The command prints an absolute path under `~/.bsmr/checkouts` even when the
-directory does not exist. Continue to use `build --show-full-json-output` for
+directory does not exist. Continue to use `build --show-output=json` for
 individual artifacts.
 
 ## Upgrade from an in-tree `bsmr-out`

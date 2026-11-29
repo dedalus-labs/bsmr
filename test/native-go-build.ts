@@ -62,7 +62,7 @@ async function build(directory: string, phase: string, message = "original\n", {
 	if (target !== undefined) flags.push("--target-platforms", `//platforms:linux_${target}`);
 	if (strip) flags.push("-c", "go.strip=true");
 	const context = { ...options, cwd: directory };
-	const { stdout, stderr } = await run(executable, ["build", "//cmd/probe:bin", "//cmd/probe:test", ...flags, "--show-full-json-output", "--console", "simple"], context);
+	const { stdout, stderr } = await run(executable, ["build", "//cmd/probe:bin", "//cmd/probe:test", ...flags, "--show-output=json", "--console", "simple"], context);
 	const outputs: Record<string, string> = JSON.parse(stdout);
 	const program = outputs["root//cmd/probe:bin"];
 	const test = outputs["root//cmd/probe:test"];
@@ -121,7 +121,7 @@ async function systemBootstrap(directory: string, name: string) {
 	const context = { ...options, cwd: directory };
 	for (const phase of ["cold", "repeated"]) {
 		await clean(directory);
-		const { stdout, stderr } = await run(executable, ["build", "prelude//go/tools:pkg_analyzer", "--show-full-json-output", "--console", "simple"], context);
+		const { stdout, stderr } = await run(executable, ["build", "prelude//go/tools:pkg_analyzer", "--show-output=json", "--console", "simple"], context);
 		const output = Object.values(JSON.parse(stdout) as Record<string, string>)[0];
 		assert.ok(output && readFileSync(output).length > 0);
 		const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];
@@ -200,7 +200,7 @@ try {
 	assert.ok(automatic.local.filter(({ identity }) => identity.includes("(go_link ")).length === 2);
 	assert.equal(automatic.cached.filter(({ identity }) => identity.includes("(go_link ")).length, 0);
 	// The system phases run the locked SDK from outside the source tree, which never holds a copy.
-	const archive = await run(executable, ["build", "toolchains//:go_sdk_archive", "--show-full-json-output", "--console", "none"], { ...options, cwd: second });
+	const archive = await run(executable, ["build", "toolchains//:go_sdk_archive", "--show-output=json", "--console", "none"], { ...options, cwd: second });
 	const sdkRoot = join(root, "sdk");
 	cpSync(Object.values(JSON.parse(archive.stdout) as Record<string, string>)[0] ?? "", sdkRoot, { recursive: true, verbatimSymlinks: true });
 	assert.equal(existsSync(join(second, ".bsmr-go-sdk")), false);

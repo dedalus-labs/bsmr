@@ -375,7 +375,7 @@ impl StreamingCommand for TargetsCommand {
                 bsmrd,
                 events_ctx,
                 target_request,
-                self.show_output.is_full().then_some(project_root),
+                project_root,
                 format,
             )
             .await
@@ -412,7 +412,7 @@ async fn targets_show_outputs(
     bsmrd: &mut BsmrdClientConnector,
     events_ctx: &mut EventsCtx,
     target_request: TargetsRequest,
-    root_path: Option<ProjectRoot>,
+    root_path: ProjectRoot,
     format: PrintOutputsFormat,
 ) -> ExitResult {
     let response = bsmrd

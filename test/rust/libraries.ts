@@ -40,7 +40,7 @@ async function load(path: string, expected: string): Promise<void> {
 /** Building the executable must also produce its dependency's declared C library. */
 async function build(outputRoot: string, expected: string, cached: boolean, nativeLibraries: string[], lto?: string): Promise<void> {
 	const profile = lto ? ["-c", "rust.profile=release"] : [];
-	const { stdout, stderr } = await run(binary, ["build", "app", ...profile, "--show-full-json-output", "--console", "simple"], options);
+	const { stdout, stderr } = await run(binary, ["build", "app", ...profile, "--show-output=json", "--console", "simple"], options);
 	const executable = Object.values(JSON.parse(stdout) as Record<string, string>)[0]!;
 	assert.equal((await run(executable, [], options)).stdout.trim(), expected);
 	const libraries = [...new Set(globSync(`**/libshared*.${extension}`, { cwd: outputRoot }).filter((path) => !path.includes("/output_artifacts/")).map((path) => realpathSync(join(outputRoot, path))))];
@@ -99,7 +99,7 @@ try {
 	await run(binary, ["clean"], options);
 	writeFileSync(join(root, "shared/src/lib.rs"), files["shared/src/lib.rs"]!.replace("7", "9"));
 	await build(outputRoot, "9", false, nativeLibraries);
-	const library = await run(binary, ["build", "shared:lib[cdylib]", "--show-full-json-output"], options);
+	const library = await run(binary, ["build", "shared:lib[cdylib]", "--show-output=json"], options);
 	await load(Object.values(JSON.parse(library.stdout) as Record<string, string>)[0]!, "9");
 	for (const lto of ["thin", "fat"]) {
 		writeFileSync(join(root, "Cargo.toml"), files["Cargo.toml"]! + `[profile.release]\nlto="${lto}"\n`);
@@ -110,7 +110,7 @@ try {
 	}
 	for (const kind of ["cdylib", "staticlib"]) {
 		writeFileSync(join(root, "shared/Cargo.toml"), files["shared/Cargo.toml"]!.replace('["rlib","cdylib","staticlib"]', JSON.stringify([kind])));
-		const result = await run(binary, ["build", "shared", "--show-full-json-output"], options);
+		const result = await run(binary, ["build", "shared", "--show-output=json"], options);
 		const output = Object.values(JSON.parse(result.stdout) as Record<string, string>)[0]!;
 		if (kind === "cdylib") await load(output, "9");
 		else await link(output, "9", nativeLibraries);

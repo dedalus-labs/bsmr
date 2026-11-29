@@ -32,7 +32,7 @@ Let's see a [`golangci-lint`](https://github.com/golangci/golangci-lint)
 example:
 
 ```
-$ export GOPACKAGESDRIVER=$(bsmr build prelude//go/tools/gopackagesdriver:gopackagesdriver --show-full-simple-output)
+$ export GOPACKAGESDRIVER=$(bsmr build prelude//go/tools/gopackagesdriver:gopackagesdriver --show-output=simple)
 $ golangci-lint run foo/bar/baz.go
 $ golangci-lint run file=foo/bar/baz.go # use file= if previous command doesn't work
 $ golangci-lint run root//foo/bar:bar

@@ -57,7 +57,7 @@ async function verifyAction(output: string, value: string) {
 
 /** Builds a real module and verifies the executors from this exact invocation. */
 async function build(expected: Executors, value: string) {
-	const { stdout, stderr } = await run(executable, ["build", "probe", "--show-full-json-output", "--console", "simple"], options);
+	const { stdout, stderr } = await run(executable, ["build", "probe", "--show-output=json", "--console", "simple"], options);
 	const outputs: Record<string, string> = JSON.parse(stdout);
 	assert.equal(Object.keys(outputs).length, 1);
 	const output = Object.values(outputs)[0];
@@ -87,7 +87,7 @@ try {
 		writeFileSync(join(cwd, ".bsmr"), readFileSync(join(cwd, ".bsmr"), "utf8") + "\n[external_cells]\nprelude = disabled\n");
 	}
 	const first = await build({ pnpm_install: "Local", typescript_library: "Local" }, "original");
-	const installed = await run(executable, ["build", ":__bsmr_dependencies", "--show-full-json-output", "--console", "simple"], options);
+	const installed = await run(executable, ["build", ":__bsmr_dependencies", "--show-output=json", "--console", "simple"], options);
 	const installPaths = Object.values(JSON.parse(installed.stdout) as Record<string, string>);
 	assert.equal(installPaths.length, 1);
 	const installPath = installPaths[0];

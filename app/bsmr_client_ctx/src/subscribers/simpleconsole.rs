@@ -35,6 +35,7 @@ use bsmr_event_observer::humanized::HumanizedBytes;
 use bsmr_event_observer::unpack_event::VisitorError;
 use bsmr_event_observer::unpack_event::unpack_event;
 use bsmr_event_observer::verbosity::Verbosity;
+use bsmr_event_observer::what_ran::ReproPaths;
 use bsmr_event_observer::what_ran::WhatRanCommandConsoleFormat;
 use bsmr_event_observer::what_ran::WhatRanOutputCommand;
 use bsmr_event_observer::what_ran::WhatRanOutputWriter;
@@ -166,12 +167,19 @@ pub struct SimpleConsole<E> {
     last_shown_snapshot_ts: Option<SystemTime>,
     health_check_reports_receiver: Option<Receiver<Vec<DisplayReport>>>,
     pub(crate) output_limit: ConsoleOutputLimit,
+    pub(crate) repro_paths: Option<ReproPaths>,
 }
 
 impl<E> SimpleConsole<E>
 where
     E: EventObserverExtra,
 {
+    /// Configures real execution and output paths for formatting local repro commands.
+    pub(crate) fn with_repro_paths(mut self, repro_paths: Option<ReproPaths>) -> Self {
+        self.repro_paths = repro_paths;
+        self
+    }
+
     pub(crate) fn with_tty(
         trace_id: TraceId,
         verbosity: Verbosity,
@@ -189,6 +197,7 @@ where
             last_shown_snapshot_ts: None,
             health_check_reports_receiver,
             output_limit: ConsoleOutputLimit::new(),
+            repro_paths: None,
         }
     }
 
@@ -209,6 +218,7 @@ where
             last_shown_snapshot_ts: None,
             health_check_reports_receiver,
             output_limit: ConsoleOutputLimit::new(),
+            repro_paths: None,
         }
     }
 
@@ -318,7 +328,11 @@ where
             EmitResult::Skipped => display::ActionErrorOutputFormat::ExcludeOutputStreams,
         };
 
-        let message = error_display.simple_format_with_timestamps(with_timestamps, output_format);
+        let message = error_display.simple_format_with_timestamps(
+            with_timestamps,
+            output_format,
+            self.repro_paths.as_ref(),
+        );
         if self.tty_mode == TtyMode::Disabled {
             // patternlint-disable-next-line bsmr-cli-simpleconsole-echo
             crate::eprintln!("{}", display::sanitize_output_colors(message.as_bytes()))?;

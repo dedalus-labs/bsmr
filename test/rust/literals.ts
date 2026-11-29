@@ -32,7 +32,7 @@ try {
 	await run(binary, ["init"], options);
 	cpSync(resolve(import.meta.dirname, "../../prelude"), join(root, "prelude"), { recursive: true });
 	appendFileSync(join(root, ".bsmr"), "\n[external_cells]\nprelude = disabled\n");
-	const build = await run(binary, ["build", "probe:probe", "--show-full-json-output", "--console", "simple"], options);
+	const build = await run(binary, ["build", "probe:probe", "--show-output=json", "--console", "simple"], options);
 	const executable = Object.values(JSON.parse(build.stdout) as Record<string, string>)[0]!;
 	assert.equal((await run(executable, [], options)).stdout.trim(), value);
 	writeFileSync(join(root, "probe/BUILD.bsmr"), rule.replace('name="probe",', 'name="probe", env={"NOTE":"ambiguous"},'));

@@ -439,7 +439,7 @@ fn materialize_sdk_archive(root: &Path) -> Result<PathBuf, GoCommandError> {
         .args([
             "build",
             "toolchains//:go_sdk_archive",
-            "--show-full-json-output",
+            "--show-output=json",
             "--console=none",
         ])
         .current_dir(root)
