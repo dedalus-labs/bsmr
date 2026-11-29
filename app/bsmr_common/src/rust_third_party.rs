@@ -228,7 +228,7 @@ async fn ensure_reindeer(ctx: &DiceComputations<'_>) -> bsmr_error::Result<PathB
 
 /// Replace an exact configuration token once or fail with a clear diagnostic.
 fn replace_once(
-    package: &PackageLabel,
+    package: PackageLabel,
     source: &str,
     from: &'static str,
     to: &str,
@@ -314,9 +314,9 @@ async fn generate_build_file(
             fs::write(dest, contents)?;
         }
 
-        let section = replace_once(&package, &raw_config, "[bsmr]", &format!("[{external}]"))?;
+        let section = replace_once(package, &raw_config, "[bsmr]", &format!("[{external}]"))?;
         let translated = replace_once(
-            &package,
+            package,
             &section,
             "bsmrfile_imports",
             &format!("{external}file_imports"),
