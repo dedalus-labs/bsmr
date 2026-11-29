@@ -8,9 +8,8 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import {
-	chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync,
+	chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync,
 } from "node:fs";
-import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -21,47 +20,14 @@ const bbStorage = "ghcr.io/buildbarn/bb-storage:20261102T091443Z-ca3d8b4";
 const bbScheduler = "ghcr.io/buildbarn/bb-scheduler:20261102T094740Z-c9ba98c";
 const bbWorker = "ghcr.io/buildbarn/bb-worker:20261102T094740Z-c9ba98c";
 const bbInstaller = "ghcr.io/buildbarn/bb-runner-installer:20261102T094740Z-c9ba98c";
+const curlImage =
+	"curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69";
 const ubuntuRunner =
 	"ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b";
 const redisImage =
 	"redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe";
 
 type WhatRanEntry = Readonly<{ identity: string; reproducer: Readonly<{ executor: string }> }>;
-
-/**
- * Wait until a condition returns true before a deadline.
- *
- * @param predicate - Readiness check evaluated asynchronously.
- * @param timeoutMs - Maximum wait duration in milliseconds.
- * @param label - Human-readable description for timeout errors.
- * @throws An error when the deadline expires before the predicate succeeds.
- */
-async function waitUntil(
-	predicate: () => Promise<boolean> | boolean,
-	timeoutMs: number,
-	label: string,
-): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (await predicate()) return;
-		await new Promise((done) => setTimeout(done, 250));
-	}
-	throw new Error(`timed out waiting for ${label} after ${timeoutMs}ms`);
-}
-
-/**
- * Check whether a local TCP port accepts a connection.
- *
- * @param port - Localhost TCP port.
- * @returns True when a connection succeeds.
- */
-function tcpReady(port: number): Promise<boolean> {
-	return new Promise((done) => {
-		const socket = createConnection({ host: "127.0.0.1", port });
-		socket.once("connect", () => { socket.destroy(); done(true); });
-		socket.once("error", () => { socket.destroy(); done(false); });
-	});
-}
 
 /**
  * Spawn a background server process with combined log capture and pattern waiting.
@@ -92,17 +58,19 @@ function spawnServer(file: string, args: readonly string[], label: string): Read
 	};
 	child.stdout.on("data", onData);
 	child.stderr.on("data", onData);
+	let exited: Error | undefined;
 	child.once("exit", (code, signal) => {
-		const error = new Error(
+		exited = new Error(
 			`${label} exited unexpectedly (code=${String(code)}, signal=${String(signal)})\n${chunks.join("")}`,
 		);
-		for (const waiter of waiters.splice(0)) waiter.reject(error);
+		for (const waiter of waiters.splice(0)) waiter.reject(exited);
 	});
 	return {
 		child,
 		logs: () => chunks.join(""),
 		waitForOutput: (pattern: RegExp, timeoutMs: number) => {
 			if (pattern.test(chunks.join(""))) return Promise.resolve();
+			if (exited !== undefined) return Promise.reject(exited);
 			return new Promise<void>((resolvePromise, rejectPromise) => {
 				const timer = setTimeout(() => {
 					const idx = waiters.findIndex((entry) => entry.resolve === done);
@@ -229,8 +197,7 @@ async function verifyNativeLink(bsmr: string, nativelinkBin: string, root: strin
 	);
 	const server = spawnServer(resolve(nativelinkBin), [configPath], "nativelink");
 	try {
-		await waitUntil(() => tcpReady(50051), 30_000, "nativelink client port");
-		await waitUntil(() => tcpReady(50061), 30_000, "nativelink worker port");
+		await server.waitForOutput(/Worker registered with scheduler/, 60_000);
 		await verifyRoundTrip(bsmr, exampleDir, "nativelink", root);
 	} catch (error) {
 		throw new Error(`${error instanceof Error ? error.message : String(error)}\n--- nativelink logs ---\n${server.logs()}`);
@@ -282,6 +249,7 @@ function writeBuildbarnCluster(dir: string): string {
   },
   actionCache: { backend: t.ac, getAuthorizer: { allow: {} }, putAuthorizer: { allow: {} } },
   executeAuthorizer: { allow: {} },
+  global: { diagnosticsHttpServer: { httpServers: [{ listenAddresses: [':9980'], authenticationPolicy: { allow: {} } }], enablePrometheus: false, enablePprof: false, enableActiveSpans: false } },
 }
 `);
 	writeFileSync(join(cfg, "storage.jsonnet"), `local t = import 'topology.libsonnet';
@@ -365,13 +333,19 @@ function writeBuildbarnCluster(dir: string): string {
     image: ${bbWorker}
     command: [/config/worker.jsonnet]
     volumes: [./config:/config:ro, ./volumes/worker:/worker]
-    depends_on: [storage, scheduler]
+    depends_on: { storage: { condition: service_started }, scheduler: { condition: service_started }, runner: { condition: service_healthy } }
   runner:
     image: ${ubuntuRunner}
-    command: [sh, -c, "while ! test -f /bb/installed; do sleep 0.2; done; exec /bb/bb_runner /config/runner.jsonnet"]
+    command: [/bb/bb_runner, /config/runner.jsonnet]
     network_mode: none
     volumes: [./config:/config:ro, ./volumes/bb:/bb:ro, ./volumes/worker:/worker]
-    depends_on: [runner-installer]
+    healthcheck: { test: [CMD, test, -S, /worker/runner], interval: 1s, timeout: 2s, retries: 120 }
+    depends_on: { runner-installer: { condition: service_completed_successfully } }
+  frontend-ready:
+    image: ${curlImage}
+    command: [sleep, infinity]
+    healthcheck: { test: [CMD, curl, -fsS, "http://frontend:9980/-/healthy"], interval: 1s, timeout: 2s, retries: 120 }
+    depends_on: [frontend]
 `);
 	return composePath;
 }
@@ -387,15 +361,13 @@ async function verifyBuildbarn(bsmr: string, root: string): Promise<void> {
 	const dir = join(root, "buildbarn");
 	const composePath = writeBuildbarnCluster(dir);
 	const project = "bsmr-reapi-buildbarn";
-	await exec("docker", ["compose", "-p", project, "-f", composePath, "up", "-d"], { cwd: dir, timeout: 180_000 });
 	try {
-		await waitUntil(() => tcpReady(8980), 60_000, "buildbarn frontend");
-		await waitUntil(
-			() => existsSync(join(dir, "volumes/bb/installed")) && existsSync(join(dir, "volumes/worker/runner")),
-			60_000,
-			"buildbarn runner socket",
-		);
-		await new Promise((done) => setTimeout(done, 2000));
+		// The images are distroless, so a curl sidecar reports the frontend's health; the scheduler
+		// queues the first action until the worker registers, so the worker needs no readiness check.
+		await exec("docker", ["compose", "-p", project, "-f", composePath, "up", "-d", "--wait", "--wait-timeout", "120"], {
+			cwd: dir,
+			timeout: 180_000,
+		});
 		await verifyRoundTrip(bsmr, exampleDir, "buildbarn", root);
 	} catch (error) {
 		const logs = await exec("docker", ["compose", "-p", project, "-f", composePath, "logs", "--tail=40"], { cwd: dir })
@@ -446,11 +418,11 @@ remote_execution:
   default_image: "none"
 `);
 	await exec("docker", ["rm", "-f", redisName]).catch(() => undefined);
-	await exec("docker", ["run", "-d", "--name", redisName, "-p", "127.0.0.1:16379:6379", redisImage], { timeout: 120_000 });
+	const redis = spawnServer("docker", ["run", "--rm", "--name", redisName, "-p", "127.0.0.1:16379:6379", redisImage], "redis");
 	let app: ReturnType<typeof spawnServer> | undefined;
 	let executor: ReturnType<typeof spawnServer> | undefined;
 	try {
-		await waitUntil(() => tcpReady(16379), 30_000, "buildbuddy redis");
+		await redis.waitForOutput(/Ready to accept connections/, 120_000);
 		app = spawnServer(
 			resolve(appBin),
 			[`--config_file=${appConfig}`, "--port=18080", "--grpc_port=1985", "--monitoring_port=19090", "--disable_telemetry"],
