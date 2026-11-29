@@ -79,7 +79,7 @@ class Io:
 
     def build(self, target: str) -> dict[str, str]:
         """Require a successful build and return actual compiler executor records."""
-        res = self.run("build", target, "--console", "simple", "--show-full-json-output")
+        res = self.run("build", target, "--console", "simple", "--show-output=json")
         assert res.returncode == 0, res.stdout + res.stderr
         if target == ":app":
             output = next(iter(json.loads(res.stdout).values()))

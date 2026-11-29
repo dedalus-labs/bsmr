@@ -137,7 +137,7 @@ function instance(runner: Runner, name: string, cache: CachePaths): Instance {
 /** Returns the exact optimized command for one runner. */
 function command(value: Instance): readonly [string, readonly string[]] {
 	if (value.runner === "bsmr") {
-		return [bsmr, ["--isolation-dir", "benchmark", "build", targetWheel, targetEntry, targetSource, "--show-full-json-output", "--console", "none"]];
+		return [bsmr, ["--isolation-dir", "benchmark", "build", targetWheel, targetEntry, targetSource, "--show-output=json", "--console", "none"]];
 	}
 	return [bazelisk, [
 		`--output_user_root=${value.outputRoot}`,
