@@ -23,7 +23,9 @@ use super::DependencyLock;
 use super::DependencySet;
 use super::DependencySetError;
 use super::LockfileEcosystem;
+use super::normalized_url_path_segments;
 use super::sha256_prefixed;
+use super::validate_repository_url;
 
 /// One component's requirement on a named contract.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -405,7 +407,7 @@ fn check_manifest_and_policy_consistency(
                     .provenance
                     .allowed_repositories
                     .iter()
-                    .any(|prefix| locked.repository.starts_with(prefix));
+                    .any(|allowed| repository_matches_allowed(&locked.repository, allowed));
                 if !allowed {
                     return Err(DependencySetError::PolicyViolation {
                         component: locked.name.clone(),
@@ -435,6 +437,31 @@ fn check_manifest_and_policy_consistency(
         }
     }
     Ok(())
+}
+
+/// Returns true when `repository` matches `allowed` on scheme, authority, and whole URL path segments.
+fn repository_matches_allowed(repository: &str, allowed: &str) -> bool {
+    let (Ok(repo_url), Ok(allowed_url)) = (
+        validate_repository_url(repository),
+        validate_repository_url(allowed),
+    ) else {
+        return false;
+    };
+    if repo_url.scheme() != allowed_url.scheme()
+        || repo_url.host() != allowed_url.host()
+        || repo_url.port_or_known_default() != allowed_url.port_or_known_default()
+        || repo_url.username() != allowed_url.username()
+        || repo_url.password() != allowed_url.password()
+    {
+        return false;
+    }
+    let (Some(repo_segments), Some(allowed_segments)) = (
+        normalized_url_path_segments(&repo_url),
+        normalized_url_path_segments(&allowed_url),
+    ) else {
+        return false;
+    };
+    repo_segments.starts_with(&allowed_segments)
 }
 
 /// Collects unique contract providers across the lock and local manifests.

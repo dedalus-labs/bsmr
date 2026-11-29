@@ -183,6 +183,57 @@ def verify_create_lock_from_catalog(cli: CliRunner) -> None:
     cli.run("deps", "verify")
 
 
+def verify_repository_allowlist(cli: CliRunner) -> None:
+    """Prove `provenance.allowed_repositories` matches whole URL path segments."""
+    (cli.root / "bsmr.component.toml").write_text(
+        "schema = 1\n"
+        'name = "app"\n'
+        "[provenance]\n"
+        'allowed_repositories = ["https://example.com/org"]\n'
+        "[requires]\n"
+        '"example.kernel.uapi" = { min = 7, max = 7 }\n'
+    )
+
+    def write_kernel_lock(repository: str) -> None:
+        (cli.root / "bsmr.lock").write_text(
+            "schema = 1\n\n"
+            "[[components]]\n"
+            'name = "kernel"\n'
+            f'repository = "{repository}"\n'
+            f'revision = "{SHA_A}"\n'
+            f'tree = "{DIGEST_1}"\n'
+            f'manifest = "{DIGEST_2}"\n'
+            "patches = []\n"
+            "[components.provides]\n"
+            '"example.kernel.uapi" = 7\n'
+        )
+
+    write_kernel_lock("https://example.com/org/kernel")
+    cli.run("deps", "verify")
+
+    for rejected in (
+        "https://example.com/org-evil/kernel",
+        "https://example.com/org/../evil/kernel",
+        "https://example.com.evil.com/org/kernel",
+    ):
+        write_kernel_lock(rejected)
+        cli.run("deps", "verify", expect_ok=False)
+
+    # Malformed allow-list entries fail manifest validation with a typed URL error.
+    write_kernel_lock("https://example.com/org/kernel")
+    for bad_entry in ("not-a-url", "https://example.com/org?bad=1"):
+        (cli.root / "bsmr.component.toml").write_text(
+            "schema = 1\n"
+            'name = "app"\n'
+            "[provenance]\n"
+            f'allowed_repositories = ["{bad_entry}"]\n'
+            "[requires]\n"
+            '"example.kernel.uapi" = { min = 7, max = 7 }\n'
+        )
+        invalid = cli.run("deps", "verify", expect_ok=False)
+        assert "invalid repository url" in invalid.stderr.lower()
+
+
 def verify_equivalent_identities(cli: CliRunner) -> dict[str, object]:
     """Verify formatting-independent DependencySet and DependencyLock digests."""
     (cli.root / "bsmr.component.toml").write_text(manifest_text())
@@ -353,6 +404,7 @@ def main() -> None:
         cli = CliRunner(binary=binary, root=root, env=env)
         try:
             verify_create_lock_from_catalog(cli)
+            verify_repository_allowlist(cli)
             first = verify_equivalent_identities(cli)
             closures = first["component_closures"]
             assert isinstance(closures, dict)

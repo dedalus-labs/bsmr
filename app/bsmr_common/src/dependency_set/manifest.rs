@@ -20,6 +20,7 @@ use super::DependencySetError;
 use super::sha256_prefixed;
 use super::validate_component_name;
 use super::validate_contract_name;
+use super::validate_repository_url;
 use super::validate_sha256_digest;
 use super::validate_target_platform;
 use crate::cas_digest::CasDigestConfig;
@@ -37,7 +38,8 @@ pub struct PatchPolicy {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProvenancePolicy {
-    /// Allowed repository URL prefixes. When empty, any non-empty repository URL is permitted.
+    /// Allowed repository URLs matched by scheme, authority, and whole path segments.
+    /// When empty, any non-empty repository URL is permitted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_repositories: Vec<String>,
     /// Require attestation references when producing a release receipt.
@@ -141,12 +143,9 @@ impl ComponentManifest {
 
         let mut unique_repos = BTreeSet::new();
         for repo in &self.provenance.allowed_repositories {
-            if repo.trim().is_empty() {
-                return Err(DependencySetError::InvalidManifest(
-                    "provenance.allowed_repositories entries must not be empty".to_owned(),
-                ));
-            }
-            unique_repos.insert(repo.trim().to_owned());
+            let trimmed = repo.trim();
+            validate_repository_url(trimmed)?;
+            unique_repos.insert(trimmed.to_owned());
         }
         self.provenance.allowed_repositories = unique_repos.into_iter().collect();
 

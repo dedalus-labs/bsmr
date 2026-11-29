@@ -26,6 +26,7 @@ mod tests;
 
 use sha2::Digest;
 use sha2::Sha256;
+use url::Url;
 
 pub use self::explain::ContractExplanation;
 pub use self::explain::ExplainReport;
@@ -178,6 +179,10 @@ pub enum DependencySetError {
     /// A target platform identifier failed `<os>/<arch>` validation.
     #[error("invalid target platform `{target}`: {reason}")]
     InvalidTargetPlatform { target: String, reason: String },
+
+    /// A repository URL or provenance allow-list entry failed URL validation.
+    #[error("invalid repository URL `{url}`: {reason}")]
+    InvalidRepositoryUrl { url: String, reason: String },
 
     /// A bound native lockfile path escaped the repository root or used invalid separators.
     #[error("invalid lockfile path `{path}`: {reason}")]
@@ -399,6 +404,60 @@ pub fn validate_target_platform(target: &str) -> Result<(), DependencySetError> 
         });
     }
     Ok(())
+}
+
+/// Validates a repository URL or allow-list entry and returns its parsed [`Url`].
+pub fn validate_repository_url(raw: &str) -> Result<Url, DependencySetError> {
+    if raw.is_empty() {
+        return Err(DependencySetError::InvalidRepositoryUrl {
+            url: raw.to_owned(),
+            reason: "must not be empty".to_owned(),
+        });
+    }
+    let parsed = Url::parse(raw).map_err(|err| DependencySetError::InvalidRepositoryUrl {
+        url: raw.to_owned(),
+        reason: err.to_string(),
+    })?;
+    if parsed.host().is_none() {
+        return Err(DependencySetError::InvalidRepositoryUrl {
+            url: raw.to_owned(),
+            reason: "must include a host".to_owned(),
+        });
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(DependencySetError::InvalidRepositoryUrl {
+            url: raw.to_owned(),
+            reason: "must not include a query string or fragment".to_owned(),
+        });
+    }
+    if normalized_url_path_segments(&parsed).is_none() {
+        return Err(DependencySetError::InvalidRepositoryUrl {
+            url: raw.to_owned(),
+            reason: "contains invalid path segments".to_owned(),
+        });
+    }
+    Ok(parsed)
+}
+
+/// Extracts URL path segments without trailing empty segments, rejecting encoded dot or separator segments.
+pub(super) fn normalized_url_path_segments(url: &Url) -> Option<Vec<&str>> {
+    let mut segments: Vec<&str> = url.path_segments()?.collect();
+    while segments.last() == Some(&"") {
+        segments.pop();
+    }
+    for segment in &segments {
+        let lower = segment.to_ascii_lowercase();
+        if lower.contains("%2f")
+            || lower.contains("%5c")
+            || matches!(
+                lower.as_str(),
+                "." | ".." | "%2e" | "%2e%2e" | ".%2e" | "%2e."
+            )
+        {
+            return None;
+        }
+    }
+    Some(segments)
 }
 
 /// Computes `sha256:<64 lowercase hex>` over `bytes`.
