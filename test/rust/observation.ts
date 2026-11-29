@@ -40,7 +40,12 @@ try {
 	cpSync(resolve(import.meta.dirname, "../fixtures/system-rust"), cwd, { recursive: true });
 	if (prelude !== undefined) {
 		cpSync(resolve(prelude), join(cwd, "prelude"), { recursive: true });
-		writeFileSync(join(cwd, ".bsmr"), readFileSync(join(cwd, ".bsmr"), "utf8") + "\n[external_cells]\nprelude = disabled\n");
+		const configPath = join(cwd, ".bsmr");
+		const config = readFileSync(configPath, "utf8");
+		const updated = /^\[external_cells\]/m.test(config)
+			? config.replace(/^(\[external_cells\]\r?\n)(?:[ \t]*prelude\s*=.*\r?\n)?/m, "$1  prelude = disabled\n")
+			: config + "\n[external_cells]\n  prelude = disabled\n";
+		writeFileSync(configPath, updated);
 	}
 	assert.deepEqual(await build(), ["Local"]);
 	assert.deepEqual(await build(), []);
