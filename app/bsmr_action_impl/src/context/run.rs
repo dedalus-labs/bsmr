@@ -313,6 +313,7 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
             bool,
         >,
         #[starlark(require = named, default = false)] eager_materialization_enabled: bool,
+        #[starlark(require = named, default = false)] declared_inputs_only: bool,
     ) -> starlark::Result<NoneType> {
         if always_run
             && (!local_only
@@ -642,6 +643,7 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
             meta_internal_extra_params: extra_params,
             expected_eligible_for_dedupe: expect_eligible_for_dedupe.into_option(),
             timeout,
+            declared_inputs_only,
         };
 
         let expect_eligible_for_dedupe = expect_eligible_for_dedupe.into_option().unwrap_or(false);

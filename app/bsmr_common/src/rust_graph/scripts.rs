@@ -84,11 +84,16 @@ impl Renderer<'_> {
                 )
             }
         };
+        let isolated = if self.isolate_actions {
+            ", declared_inputs_only = True"
+        } else {
+            ""
+        };
         Ok(format!(
             "load(\"@prelude//rust:cargo_buildscript.bzl\", \"buildscript_run\")\n\
              write_file(name = \"cfg_{index}\", out = \"rustc.cfg\", content = {cfgs}, newline = \"unix\")\n\
              write_file(name = \"host_{index}\", out = \"rustc.host\", content = {host}, newline = \"unix\")\n\
-             buildscript_run(name = \"unit_{index}\", buildscript_rule = \":unit_{binary}\", metadata_deps = {metadata}, package_name = {package}, version = {version}, manifest_dir = {sources}, features = {features}, literal_env = {environment}, rustc_cfg = \":cfg_{index}\", rustc_host_tuple = \":host_{index}\", _rust_toolchain = {toolchain}, rustc_link_lib = True, rustc_link_search = True{checkout}, visibility = [\"PUBLIC\"])\n",
+             buildscript_run(name = \"unit_{index}\", buildscript_rule = \":unit_{binary}\", metadata_deps = {metadata}, package_name = {package}, version = {version}, manifest_dir = {sources}, features = {features}, literal_env = {environment}, rustc_cfg = \":cfg_{index}\", rustc_host_tuple = \":host_{index}\", _rust_toolchain = {toolchain}, rustc_link_lib = True, rustc_link_search = True{isolated}{checkout}, visibility = [\"PUBLIC\"])\n",
             toolchain = json(self.toolchain)?,
             cfgs = json(&cfgs)?,
             host = json(&[&environment["HOST"]])?,

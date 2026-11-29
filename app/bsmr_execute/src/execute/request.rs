@@ -418,6 +418,9 @@ pub struct CommandExecutionRequest {
     /// ignoring the inherited `network_access` policy; no effect on RE. Set by the test
     /// orchestrator's `disable_local_network_isolation`, which explains the rationale.
     disable_local_network_isolation: bool,
+
+    /// When set, this action must execute inside a verified declared-input sandbox.
+    declared_inputs_only: bool,
 }
 
 impl CommandExecutionRequest {
@@ -457,6 +460,7 @@ impl CommandExecutionRequest {
             skip_resource_control: false,
             network_access: None,
             disable_local_network_isolation: false,
+            declared_inputs_only: false,
         }
     }
 
@@ -615,6 +619,15 @@ impl CommandExecutionRequest {
 
     pub fn local_environment_inheritance(&self) -> Option<&EnvironmentInheritance> {
         self.local_environment_inheritance.as_ref()
+    }
+
+    pub fn with_declared_inputs_only(mut self, declared_inputs_only: bool) -> Self {
+        self.declared_inputs_only = declared_inputs_only;
+        self
+    }
+
+    pub fn declared_inputs_only(&self) -> bool {
+        self.declared_inputs_only
     }
 
     pub fn with_force_full_hybrid_if_capable(mut self, force_full_hybrid_if_capable: bool) -> Self {

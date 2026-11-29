@@ -85,6 +85,7 @@ impl From<CommandExecutionMetadata> for ActionExecutionTimingData {
 #[derive(Clone, Dupe)]
 pub struct CommandExecutor(Arc<CommandExecutorData>);
 
+#[derive(Clone)]
 struct CommandExecutorData {
     inner: Arc<dyn PreparedCommandExecutor>,
     action_cache_checker: Arc<dyn PreparedCommandOptionalExecutor>,
@@ -92,6 +93,7 @@ struct CommandExecutorData {
     artifact_fs: ArtifactFs,
     options: CommandGenerationOptions,
     re_platform: RE::Platform,
+    declared_inputs_platform: Option<Result<RE::Platform, String>>,
     cache_uploader: Arc<dyn UploadCache>,
 }
 
@@ -112,8 +114,17 @@ impl CommandExecutor {
             artifact_fs,
             options,
             re_platform,
+            declared_inputs_platform: None,
             cache_uploader,
         }))
+    }
+
+    pub fn with_declared_inputs_platform(
+        mut self,
+        platform: Option<Result<RE::Platform, String>>,
+    ) -> Self {
+        Arc::make_mut(&mut self.0).declared_inputs_platform = platform;
+        self
     }
 
     pub fn fs(&self) -> &ArtifactFs {
@@ -215,6 +226,27 @@ impl CommandExecutor {
             let input_digest = request.paths().input_directory().fingerprint();
 
             let mut platform = self.0.re_platform.clone();
+            if request.declared_inputs_only()
+                && !platform
+                    .properties
+                    .iter()
+                    .any(|p| p.name == "bsmr.sandbox.backend")
+            {
+                match &self.0.declared_inputs_platform {
+                    Some(Ok(isolated)) => platform
+                        .properties
+                        .extend(isolated.properties.iter().cloned()),
+                    Some(Err(reason)) => {
+                        return Err(bsmr_error!(bsmr_error::ErrorTag::Input, "{reason}"));
+                    }
+                    None => {
+                        return Err(bsmr_error!(
+                            bsmr_error::ErrorTag::Input,
+                            "isolated action requires a verified declared-input executor"
+                        ));
+                    }
+                }
+            }
             let all_args = if self.0.options.use_bazel_protocol_remote_persistent_workers
                 && let Some(worker) = request.worker()
                 && let Some(key) = worker.remote_key.as_ref()

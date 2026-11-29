@@ -1713,6 +1713,7 @@ def _rustc_invoke(
             not (crate_type_linked(common_args.crate_type) and common_args.emit == Emit("link"))
         ) else None,
         error_handler = toolchain_info.rust_error_handler,
+        declared_inputs_only = ctx.attrs.declared_inputs_only,
         **({
             "metadata_env_var": "BSMR_RUST_INPUTS",
             "metadata_path": "{}-inputs.json".format(prefix),
@@ -1728,6 +1729,7 @@ def _rustc_invoke(
             identifier = identifier,
             # Defer to `bsmr.default_allow_cache_upload` unless explicitly opted in.
             allow_cache_upload = allow_cache_upload or None,
+            declared_inputs_only = ctx.attrs.declared_inputs_only,
         )
 
     return Invoke(

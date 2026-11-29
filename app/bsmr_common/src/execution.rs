@@ -18,8 +18,14 @@ use dupe::Dupe;
 use pagable::Pagable;
 use pagable::pagable_typetag;
 
-/// Cache identity and native package admission must agree on this exact policy.
+/// Cache identity and native package admission must agree on this exact Linux policy.
 pub const NAMESPACE_PROFILE: &str = "declared-inputs-v3";
+
+/// Returns whether the platform properties identify a verified declared-input executor.
+pub fn has_declared_inputs_profile(properties: &[(String, String)]) -> bool {
+    let has = |k: &str, v: &str| properties.iter().any(|(n, val)| n == k && val == v);
+    has("bsmr.sandbox.backend", "namespace") && has("bsmr.sandbox.profile", NAMESPACE_PROFILE)
+}
 
 /// Invalidates analysis and completed actions when runtime bytes or policy change.
 #[derive(Clone, Dupe, Display, Debug, Eq, Hash, PartialEq, Allocative, Pagable)]
@@ -72,6 +78,24 @@ impl InjectedKey for CommandEpoch {
     }
 
     /// Retain the command dependency when DICE pages its graph.
+    fn value_serialize() -> impl ValueSerialize<Value = Self::Value> {
+        PagableValueSerialize::<Self::Value>::new()
+    }
+}
+
+/// Shares the built-in verified declared-input executor identity (or unavailability reason).
+#[derive(Clone, Dupe, Display, Debug, Eq, Hash, PartialEq, Allocative, Pagable)]
+#[display("{:?}", self)]
+#[pagable_typetag(dice::DiceKeyDyn)]
+pub struct DeclaredInputsPlatformKey;
+
+impl InjectedKey for DeclaredInputsPlatformKey {
+    type Value = Arc<Result<Vec<(String, String)>, String>>;
+
+    fn equality(x: &Self::Value, y: &Self::Value) -> bool {
+        x == y
+    }
+
     fn value_serialize() -> impl ValueSerialize<Value = Self::Value> {
         PagableValueSerialize::<Self::Value>::new()
     }

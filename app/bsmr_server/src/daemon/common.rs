@@ -108,6 +108,7 @@ pub struct CommandExecutorFactory {
     output_trees_download_config: OutputTreesDownloadConfig,
     daemon_id: DaemonId,
     backend: LocalExecutionBackend,
+    declared_inputs: Result<LocalExecutionBackend, String>,
 }
 
 impl CommandExecutorFactory {
@@ -135,6 +136,7 @@ impl CommandExecutorFactory {
         output_trees_download_config: OutputTreesDownloadConfig,
         daemon_id: DaemonId,
         backend: LocalExecutionBackend,
+        declared_inputs: Result<LocalExecutionBackend, String>,
     ) -> Self {
         let cache_upload_permission_checker = Arc::new(ActionCacheUploadPermissionChecker::new());
 
@@ -164,6 +166,7 @@ impl CommandExecutorFactory {
             output_trees_download_config,
             daemon_id,
             backend,
+            declared_inputs,
         }
     }
 
@@ -217,7 +220,15 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 self.memory_tracker.dupe(),
                 self.daemon_id.dupe(),
             )
+            .with_declared_inputs(Some(self.declared_inputs.clone()))
         };
+
+        let declared_inputs_platform = Some(
+            self.declared_inputs
+                .as_ref()
+                .map(LocalExecutionBackend::platform)
+                .map_err(Clone::clone),
+        );
 
         let local_cache_new = || -> bsmr_error::Result<(
             Arc<dyn PreparedCommandOptionalExecutor>,
@@ -270,6 +281,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                     .with_backend(self.backend.clone()),
                 ),
                 platform: self.backend.platform(),
+                declared_inputs_platform: None,
                 action_cache_checker,
                 remote_dep_file_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
                 cache_uploader,
@@ -291,6 +303,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
             return Ok(CommandExecutorResponse {
                 executor: Arc::new(local_executor_new(&LocalExecutorOptions::default())),
                 platform: Default::default(),
+                declared_inputs_platform,
                 action_cache_checker,
                 remote_dep_file_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
                 cache_uploader,
@@ -338,6 +351,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                     Some(CommandExecutorResponse {
                         executor: Arc::new(local_executor_new(local)),
                         platform: Default::default(),
+                        declared_inputs_platform,
                         action_cache_checker,
                         remote_dep_file_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
                         cache_uploader,
@@ -528,6 +542,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 executor.map(|executor| CommandExecutorResponse {
                     executor,
                     platform: remote_options.re_properties.to_re_platform(),
+                    declared_inputs_platform,
                     action_cache_checker,
                     remote_dep_file_cache_checker,
                     cache_uploader,

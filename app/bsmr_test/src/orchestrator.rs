@@ -1514,6 +1514,7 @@ impl BsmrTestOrchestrator<'_> {
         let CommandExecutorResponse {
             executor,
             platform,
+            declared_inputs_platform: _,
             action_cache_checker,
             remote_dep_file_cache_checker: _,
             cache_uploader,
@@ -1568,6 +1569,7 @@ impl BsmrTestOrchestrator<'_> {
         let CommandExecutorResponse {
             executor,
             platform,
+            declared_inputs_platform: _,
             action_cache_checker: _,
             remote_dep_file_cache_checker: _,
             cache_uploader: _,

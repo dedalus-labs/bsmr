@@ -5,7 +5,7 @@
 
 // Stages declared actions for execution in a verified Linux namespace runtime.
 
-mod inputs;
+pub(crate) mod inputs;
 pub(crate) mod runtime;
 
 use std::ffi::OsString;
@@ -18,10 +18,7 @@ use bsmr_common::execution::NAMESPACE_PROFILE;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_directory::directory::directory::Directory;
-use bsmr_directory::directory::directory_iterator::DirectoryIterator;
-use bsmr_directory::directory::entry::DirectoryEntry;
 use bsmr_execute::digest_config::DigestConfig;
-use bsmr_execute::directory::ActionDirectoryMember;
 use bsmr_execute::execute::prepared::PreparedAction;
 use bsmr_execute::execute::request::CommandExecutionRequest;
 use bsmr_sandbox::GuestOutput;
@@ -58,10 +55,6 @@ pub(crate) struct NamespaceAction {
 enum NamespaceError {
     #[error("namespace execution requires a supported Linux launcher, host is {0}/{1}")]
     UnsupportedHost(&'static str, &'static str),
-    #[error("namespace writable path {parent:?} overlaps declared input {input:?}")]
-    InputOutputOverlap { parent: PathBuf, input: PathBuf },
-    #[error("namespace input symlink shares a writable output parent: {0:?}")]
-    WritableSymlink(PathBuf),
 }
 
 impl NamespaceCache {
@@ -172,64 +165,22 @@ impl NamespaceExecutor {
                 parents.push(parent.to_owned());
             }
         }
-        let mut readonly_roots = Vec::<PathBuf>::new();
-        for (input, entry) in request
-            .paths()
-            .input_directory()
-            .ordered_walk()
-            .with_paths()
-        {
-            let input = Path::new(input.as_str());
-            let leaf = matches!(entry, DirectoryEntry::Leaf(_));
-            for parent in parents
-                .iter()
-                .chain(action.outputs.iter().map(|output| &output.path))
-            {
-                if leaf && parent.starts_with(input) {
-                    return Err(NamespaceError::InputOutputOverlap {
-                        parent: parent.clone(),
-                        input: input.to_owned(),
-                    }
-                    .into());
-                }
-            }
-            if let Some(output) = action
-                .outputs
-                .iter()
-                .find(|output| input.starts_with(&output.path))
-            {
-                return Err(NamespaceError::InputOutputOverlap {
-                    parent: output.path.clone(),
-                    input: input.to_owned(),
-                }
-                .into());
-            }
-            let structural_directory = !leaf
-                && (action
-                    .outputs
-                    .iter()
-                    .any(|output| output.path.starts_with(input))
-                    || parents.iter().any(|parent| parent.starts_with(input)));
-            if structural_directory
-                || !parents.iter().any(|parent| input.starts_with(parent))
-                || readonly_roots
-                    .last()
-                    .is_some_and(|root| input.starts_with(root))
-            {
-                continue;
-            }
+        let mut readonly_roots = Vec::new();
+        inputs::collect_readonly_roots(
+            request.paths().input_directory().as_ref(),
+            Path::new(""),
+            &parents,
+            &action.outputs,
+            &mut readonly_roots,
+        )?;
+        for (input, is_dir) in &readonly_roots {
             let destination = outputs.join(input);
             fs::create_dir_all(destination.parent().expect("input has a parent"))?;
-            match entry {
-                DirectoryEntry::Dir(_) => fs::create_dir(&destination)?,
-                DirectoryEntry::Leaf(ActionDirectoryMember::File(_)) => {
-                    fs::File::create(destination)?;
-                }
-                DirectoryEntry::Leaf(_) => {
-                    return Err(NamespaceError::WritableSymlink(input.to_owned()).into());
-                }
+            if *is_dir {
+                fs::create_dir(&destination)?;
+            } else {
+                fs::File::create(destination)?;
             }
-            readonly_roots.push(input.to_owned());
         }
 
         let mut arguments = [
@@ -270,7 +221,7 @@ impl NamespaceExecutor {
                 Path::new("/workspace").join(parent).into(),
             ]);
         }
-        for input in readonly_roots {
+        for (input, _) in readonly_roots {
             arguments.extend([
                 "--ro-bind".into(),
                 inputs.join(&input).into(),

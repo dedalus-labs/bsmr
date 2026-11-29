@@ -270,6 +270,7 @@ pub(crate) struct UnregisteredRunAction {
     pub(crate) meta_internal_extra_params: Arc<MetaInternalExtraParams>,
     pub(crate) expected_eligible_for_dedupe: Option<bool>,
     pub(crate) timeout: Option<Duration>,
+    pub(crate) declared_inputs_only: bool,
 }
 
 impl UnregisteredAction for UnregisteredRunAction {
@@ -1279,9 +1280,10 @@ impl RunAction {
                 self.inner.remote_execution_custom_image.clone().map(|s| *s),
             )
             .with_meta_internal_extra_params(self.inner.meta_internal_extra_params.clone())
-            .with_outputs_for_error_handler(outputs_for_error_handler);
+            .with_outputs_for_error_handler(outputs_for_error_handler)
+            .with_declared_inputs_only(self.inner.declared_inputs_only);
 
-        if !ctx.run_action_knobs().sandboxed {
+        if !ctx.run_action_knobs().sandboxed && !self.inner.declared_inputs_only {
             req = req.with_local_environment_inheritance(
                 EnvironmentInheritance::local_command_exclusions(),
             );
