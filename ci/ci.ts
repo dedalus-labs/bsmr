@@ -467,6 +467,10 @@ export const ci = workflow({
 					env: { BSMR_BINARY: "target/debug/bsmr" },
 					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_clean_checkout.py"] }),
 				},
+				{
+					name: "Verify first-run init builds",
+					run: command({ file: "python3", args: ["test/init/first_run.py", "target/debug/bsmr"] }),
+				},
 				setupNode,
 				{
 					name: "Verify native architecture",
@@ -527,10 +531,6 @@ export const ci = workflow({
 				{
 					name: "Verify stale daemon records",
 					run: command({ file: "python3", args: ["test/daemon/stale.py", "target/debug/bsmr"] }),
-				},
-				{
-					name: "Verify first-run init builds",
-					run: command({ file: "python3", args: ["test/init/first_run.py", "target/debug/bsmr"] }),
 				},
 				{
 					name: "Verify file watcher overflow",
