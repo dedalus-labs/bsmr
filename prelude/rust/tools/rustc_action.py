@@ -384,11 +384,7 @@ def verify_inputs(
         metadata = json.loads(input_metadata.read_text())
         if metadata["version"] != 1:
             raise ValueError("unsupported action input manifest version")
-        allowed = set()
-        for entry in metadata["digests"]:
-            entry_path = Path(entry["path"])
-            if not entry_path.is_symlink():
-                allowed.add(entry_path.resolve(strict=True))
+        allowed = {Path(entry["path"]).resolve(strict=True) for entry in metadata["digests"]}
         directories = set()
     for name in names:
         path = Path(name.replace("\\ ", " ")).resolve(strict=True)
