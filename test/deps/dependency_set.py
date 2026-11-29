@@ -158,6 +158,15 @@ def write_catalog(root: Path) -> tuple[Path, str]:
         f'tree = "{DIGEST_3}"\n'
         f'manifest = "{manifest_v7}"\n'
         "[candidates.provides]\n"
+        '"example.kernel.uapi" = 7\n\n'
+        "[[candidates]]\n"
+        'component = "kernel"\n'
+        "release = 10\n"
+        'repository = "https://example.com/kernel"\n'
+        f'revision = "{SHA_A}"\n'
+        f'tree = "{DIGEST_1}"\n'
+        f'manifest = "{manifest_v7}"\n'
+        "[candidates.provides]\n"
         '"example.kernel.uapi" = 7\n'
     )
     path = root / "catalog.toml"
@@ -352,6 +361,27 @@ def verify_catalog_update(cli: CliRunner, baseline_web_closure: str) -> None:
         DIGEST_1,
         expect_ok=False,
     )
+
+    # Explain marks only the single candidate update would pick as selected.
+    explained = json.loads(
+        cli.run(
+            "deps",
+            "explain",
+            "--catalog",
+            str(catalog_path),
+            "--catalog-digest",
+            catalog_digest,
+            "--json",
+        ).stdout
+    )
+    selected_releases = [d["release"] for d in explained["catalog_decisions"] if d["selected"]]
+    assert selected_releases == [11]
+    assert [d["release"] for d in explained["catalog_decisions"]] == [12, 11, 10]
+    assert [d["outcome"] for d in explained["catalog_decisions"]] == [
+        "rejected",
+        "selected",
+        "compatible_not_selected",
+    ]
 
     # Omitting component names updates only cataloged components and preserves web.
     updated = json.loads(

@@ -14,6 +14,7 @@ use serde::Serialize;
 use super::CandidateCatalog;
 use super::CandidateDecision;
 use super::CandidateEntry;
+use super::CandidateOutcome;
 use super::ContractRequirer;
 use super::DependencyLock;
 use super::DependencySet;
@@ -201,6 +202,7 @@ pub fn explain(
                 .cmp(&b.component)
                 .then_with(|| b.release.cmp(&a.release))
         });
+        let mut selected_release_by_component: BTreeMap<&str, u64> = BTreeMap::new();
         for entry in entries {
             let mut trial_lock = normalized_lock.clone();
             let locked = entry.to_locked_component();
@@ -209,24 +211,40 @@ pub fn explain(
             } else {
                 trial_lock.components.push(locked);
             }
-            match check_candidate_compatibility(
-                dependency_set,
-                &trial_lock,
-                &entry.component,
-                root,
-            ) {
-                Ok(()) => catalog_decisions.push(CandidateDecision {
-                    component: entry.component.clone(),
-                    release: entry.release,
-                    revision: entry.revision.clone(),
-                    selected: true,
-                    deciding_contract: None,
-                    reason: "compatible with all contract requirements".to_owned(),
-                }),
+            match check_candidate_compatibility(dependency_set, &trial_lock, root) {
+                Ok(()) => {
+                    let (outcome, selected, reason) = if let Some(&winner) =
+                        selected_release_by_component.get(entry.component.as_str())
+                    {
+                        (
+                            CandidateOutcome::CompatibleNotSelected,
+                            false,
+                            format!("compatible; newer compatible release {winner} selected"),
+                        )
+                    } else {
+                        selected_release_by_component
+                            .insert(entry.component.as_str(), entry.release);
+                        (
+                            CandidateOutcome::Selected,
+                            true,
+                            format!("selected newest compatible release {}", entry.release),
+                        )
+                    };
+                    catalog_decisions.push(CandidateDecision {
+                        component: entry.component.clone(),
+                        release: entry.release,
+                        revision: entry.revision.clone(),
+                        outcome,
+                        selected,
+                        deciding_contract: None,
+                        reason,
+                    });
+                }
                 Err((deciding_contract, reason)) => catalog_decisions.push(CandidateDecision {
                     component: entry.component.clone(),
                     release: entry.release,
                     revision: entry.revision.clone(),
+                    outcome: CandidateOutcome::Rejected,
                     selected: false,
                     deciding_contract,
                     reason,

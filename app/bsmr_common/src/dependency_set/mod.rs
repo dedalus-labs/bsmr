@@ -50,6 +50,7 @@ pub use self::receipt::ReleaseReceipt;
 pub use self::update::CandidateCatalog;
 pub use self::update::CandidateDecision;
 pub use self::update::CandidateEntry;
+pub use self::update::CandidateOutcome;
 pub use self::update::ComponentUpdateReport;
 pub use self::update::UpdateOutcome;
 pub use self::update::update;

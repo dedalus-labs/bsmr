@@ -15,6 +15,7 @@ use bsmr_client_ctx::common::BsmrArgMatches;
 use bsmr_common::argv::Argv;
 use bsmr_common::argv::SanitizedArgv;
 use bsmr_common::dependency_set::CandidateCatalog;
+use bsmr_common::dependency_set::CandidateOutcome;
 use bsmr_common::dependency_set::DEPENDENCY_LOCK_FILE;
 use bsmr_common::dependency_set::DependencyLock;
 use bsmr_common::dependency_set::DependencySetError;
@@ -256,10 +257,10 @@ fn run_explain(root: &Path, cmd: DepsExplainCommand) -> bsmr_error::Result<()> {
         bsmr_client_ctx::println!("  closure {}: {}", component, closure)?;
     }
     for decision in &report.catalog_decisions {
-        let verdict = if decision.selected {
-            "compatible"
-        } else {
-            "rejected"
+        let verdict = match decision.outcome {
+            CandidateOutcome::Selected => "selected",
+            CandidateOutcome::CompatibleNotSelected => "skipped",
+            CandidateOutcome::Rejected => "rejected",
         };
         match &decision.deciding_contract {
             Some(contract) => bsmr_client_ctx::println!(
@@ -346,10 +347,10 @@ fn run_update(root: &Path, cmd: DepsUpdateCommand) -> bsmr_error::Result<()> {
             &report.selected_revision[..12]
         )?;
         for decision in &report.decisions {
-            let marker = if decision.selected {
-                "selected"
-            } else {
-                "rejected"
+            let marker = match decision.outcome {
+                CandidateOutcome::Selected => "selected",
+                CandidateOutcome::CompatibleNotSelected => "skipped",
+                CandidateOutcome::Rejected => "rejected",
             };
             match &decision.deciding_contract {
                 Some(contract) => bsmr_client_ctx::println!(
