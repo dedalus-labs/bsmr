@@ -19,6 +19,7 @@ use std::ffi::OsString;
 use std::ops::ControlFlow;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
@@ -78,6 +79,7 @@ use bsmr_execute::materialize::materializer::CopiedArtifact;
 use bsmr_execute::materialize::materializer::DeclareArtifactPayload;
 use bsmr_execute::materialize::materializer::MaterializationError;
 use bsmr_execute::materialize::materializer::Materializer;
+use bsmr_execute_local::CommandIo;
 use bsmr_execute_local::CommandResult;
 use bsmr_execute_local::DefaultKillProcess;
 use bsmr_execute_local::GatherOutputStatus;
@@ -117,6 +119,7 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 use tracing::info;
 
 use crate::executors::firecracker::FirecrackerExecutor;
+use crate::executors::namespace::NamespaceExecutor;
 use crate::executors::worker::WorkerHandle;
 use crate::executors::worker::WorkerPool;
 use crate::incremental_actions_helper::get_incremental_path_map;
@@ -157,10 +160,33 @@ pub struct LocalExecutor {
     backend: LocalExecutionBackend,
 }
 
+/// Selects one local process boundary for the complete action.
 #[derive(Clone)]
-enum LocalExecutionBackend {
+pub enum LocalExecutionBackend {
     Host,
     Firecracker(Arc<FirecrackerExecutor>),
+    Namespace(Arc<NamespaceExecutor>),
+}
+
+impl LocalExecutionBackend {
+    /// Return the complete process-boundary identity used by DICE and the action cache.
+    pub fn platform(&self) -> remote_execution::Platform {
+        match self {
+            Self::Host => remote_execution::Platform::default(),
+            Self::Namespace(executor) => executor.platform(),
+            Self::Firecracker(executor) => remote_execution::Platform {
+                properties: crate::executors::firecracker::sandbox_platform_properties(
+                    executor.environment_digest(),
+                )
+                .into_iter()
+                .map(|(name, value)| remote_execution::Property {
+                    name: name.to_owned(),
+                    value: value.to_owned(),
+                })
+                .collect(),
+            },
+        }
+    }
 }
 
 impl LocalExecutor {
@@ -193,10 +219,93 @@ impl LocalExecutor {
         }
     }
 
-    /// Replaces host process execution with the fail-closed Firecracker backend.
-    pub fn with_firecracker(mut self, executor: Arc<FirecrackerExecutor>) -> Self {
-        self.backend = LocalExecutionBackend::Firecracker(executor);
+    /// Selects the process boundary while retaining local scheduling and materialization.
+    pub fn with_backend(mut self, backend: LocalExecutionBackend) -> Self {
+        self.backend = backend;
         self
+    }
+
+    /// Returns the execution root for local host processes.
+    ///
+    /// When `bsmr-out` lives outside the project tree, local host commands run inside a
+    /// per-isolation view under `~/.bsmr/checkouts/<hash>/.execroot/<isolation>` that exposes
+    /// `bsmr-out` alongside symlinks to the project root's top-level entries, keeping the
+    /// project tree clean.
+    fn ensure_execroot(&self) -> bsmr_error::Result<AbsNormPathBuf> {
+        let Some(output_root) = self.artifact_fs.fs().output_root() else {
+            return Ok(self.root.clone());
+        };
+        static EXECROOT_LOCK: LazyLock<parking_lot::Mutex<()>> =
+            LazyLock::new(|| parking_lot::Mutex::new(()));
+        let _guard = EXECROOT_LOCK.lock();
+
+        let isolation = self
+            .artifact_fs
+            .output_path_resolver()
+            .root()
+            .file_name()
+            .ok_or_else(|| {
+                bsmr_error::internal_error!("Output path resolver root has no isolation component")
+            })?;
+        let execroot = bsmr_common::invocation_roots::checkout_exec_root(&self.root, isolation)?;
+        fs_util::create_dir_all(&execroot)?;
+        fs_util::create_dir_all(output_root)?;
+
+        let output_name = OsStr::new(bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT);
+        let mut desired: std::collections::HashMap<OsString, std::path::PathBuf> =
+            std::collections::HashMap::new();
+        desired.insert(output_name.to_owned(), output_root.as_path().to_path_buf());
+
+        for entry in std::fs::read_dir(self.root.as_path())? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name == output_name {
+                continue;
+            }
+            desired.insert(name, entry.path());
+        }
+
+        let mut existing: std::collections::HashMap<OsString, std::path::PathBuf> =
+            std::collections::HashMap::new();
+        for entry in std::fs::read_dir(execroot.as_path())? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let path = entry.path();
+            if !desired.contains_key(&name) {
+                let meta = std::fs::symlink_metadata(&path)?;
+                if meta.file_type().is_dir() {
+                    std::fs::remove_dir_all(&path)?;
+                } else {
+                    std::fs::remove_file(&path)?;
+                }
+            } else {
+                existing.insert(name, path);
+            }
+        }
+
+        for (name, target) in desired {
+            let link_path = execroot.as_path().join(&name);
+            let needs_create = match existing.get(&name) {
+                Some(path) => match std::fs::read_link(path) {
+                    Ok(current) if current == target => false,
+                    _ => {
+                        let meta = std::fs::symlink_metadata(path)?;
+                        if meta.file_type().is_dir() {
+                            std::fs::remove_dir_all(path)?;
+                        } else {
+                            std::fs::remove_file(path)?;
+                        }
+                        true
+                    }
+                },
+                None => true,
+            };
+            if needs_create {
+                fs_util::symlink(&target, AbsPath::new(&link_path)?).categorize_internal()?;
+            }
+        }
+
+        Ok(execroot)
     }
 
     // Compiler gets confused (on the not(unix) branch only, weirdly) if you use an async fn.
@@ -216,7 +325,8 @@ impl LocalExecutor {
         network_access: Option<NetworkAccess>,
     ) -> impl futures::future::Future<Output = bsmr_error::Result<CommandResult>> + Send + 'a {
         async move {
-            let working_directory = self.root.join_cow(working_directory);
+            let execroot = self.ensure_execroot()?;
+            let working_directory = execroot.join_cow(working_directory);
 
             let result = match &self.forkserver {
                 #[cfg(unix)]
@@ -261,7 +371,7 @@ impl LocalExecutor {
                         alive,
                         DefaultStatusDecoder,
                         DefaultKillProcess::default(),
-                        None,
+                        CommandIo::default(),
                         true,
                         cgroup,
                         freeze_rx,
@@ -289,6 +399,7 @@ impl LocalExecutor {
         }
     }
 
+    /// Prepare outputs and execute once through the selected process boundary.
     async fn exec_once(
         &self,
         action_digest: &ActionDigest,
@@ -404,15 +515,65 @@ impl LocalExecutor {
                             .await
                         }
                         LocalExecutionBackend::Firecracker(executor) => {
+                            let staging_root = self
+                                .artifact_fs
+                                .fs()
+                                .resolve(self.artifact_fs.output_path_resolver().root());
                             executor
                                 .execute(
                                     prepared_action,
                                     request,
-                                    self.root.as_path(),
+                                    self.artifact_fs.fs(),
+                                    staging_root.as_path(),
                                     digest_config,
                                     &liveliness_observer,
                                 )
                                 .await
+                        }
+                        LocalExecutionBackend::Namespace(executor) => {
+                            async {
+                                let action = self
+                                    .blocking_executor
+                                    .execute_io_inline(|| {
+                                        executor.prepare(
+                                            prepared_action,
+                                            request,
+                                            &self.artifact_fs,
+                                            digest_config,
+                                        )
+                                    })
+                                    .await?;
+                                let launcher = executor.launcher();
+                                let result = self
+                                    .exec(
+                                        launcher.to_str().ok_or_else(|| {
+                                            bsmr_error!(
+                                                bsmr_error::ErrorTag::Input,
+                                                "namespace launcher path must be UTF-8"
+                                            )
+                                        })?,
+                                        &action.arguments,
+                                        std::iter::empty::<(&str, &str)>(),
+                                        ProjectRelativePath::empty(),
+                                        request.timeout(),
+                                        Some(&EnvironmentInheritance::empty()),
+                                        liveliness_observer,
+                                        true,
+                                        cgroup,
+                                        freeze_rx,
+                                        None,
+                                    )
+                                    .await?;
+                                if matches!(result.status, GatherOutputStatus::Finished { .. }) {
+                                    self.blocking_executor
+                                        .execute_io_inline(|| {
+                                            action.import_outputs(self.artifact_fs.fs())
+                                        })
+                                        .await?;
+                                }
+                                bsmr_error::Ok(result)
+                            }
+                            .await
                         }
                     }
                 };
@@ -954,7 +1115,7 @@ impl LocalExecutor {
                     Some(&ContentBasedPathHash::for_output_artifact()),
                 )?
                 .into_path();
-            let abspath = self.root.join(&path);
+            let abspath = self.artifact_fs.fs().resolve(&path);
             let (entry, hashing_info) = build_entry_from_disk(
                 abspath,
                 FileDigestConfig::build(digest_config.cas_digest_config()),
@@ -1142,10 +1303,14 @@ impl LocalExecutor {
                 .env
                 .iter()
                 .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+            let execroot = match self.ensure_execroot() {
+                Ok(root) => root,
+                Err(e) => return ControlFlow::Break(manager.error("prepare_execroot_failed", e)),
+            };
             let (new_worker, worker_fut) = worker_pool.get_or_create_worker(
                 worker_spec,
                 env,
-                &self.root,
+                &execroot,
                 self.forkserver.dupe(),
                 dispatcher,
             );
@@ -1278,6 +1443,7 @@ impl LocalExecutor {
 
 #[async_trait]
 impl PreparedCommandExecutor for LocalExecutor {
+    /// Apply backend policy before materialization and local execution.
     async fn exec_cmd(
         &self,
         command: &PreparedCommand<'_, '_>,
@@ -1300,11 +1466,11 @@ impl PreparedCommandExecutor for LocalExecutor {
             digest_config,
         } = command;
 
-        if matches!(&self.backend, LocalExecutionBackend::Firecracker(_))
+        if !matches!(&self.backend, LocalExecutionBackend::Host)
             && let Err(error) =
                 crate::executors::firecracker::validate_action_policy(prepared_action, request)
         {
-            return manager.error("firecracker_policy", error);
+            return manager.error("sandbox_policy", error);
         }
 
         // `All` makes the forkserver skip the network namespace; see
