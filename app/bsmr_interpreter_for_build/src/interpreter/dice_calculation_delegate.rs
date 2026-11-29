@@ -587,13 +587,16 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         &mut self,
         package: PackageLabel,
     ) -> bsmr_error::Result<BTreeMap<String, (String, Vec<String>)>> {
-        let Some(raw) = self.configs.lookup(
-            self.ctx,
-            BsmrconfigKeyRef {
-                section: "typescript",
-                property: "test_inputs",
-            },
-        )?
+        let Some(raw) = self
+            .ctx
+            .get_legacy_config_property(
+                package.cell_name(),
+                BsmrconfigKeyRef {
+                    section: "typescript",
+                    property: "test_inputs",
+                },
+            )
+            .await?
         else {
             return Ok(BTreeMap::new());
         };
