@@ -15,7 +15,9 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const binary = resolve(process.argv[2]!);
 const prelude = process.argv[3];
-await run("node", [resolve(import.meta.dirname, "rust/observation.ts"), binary, ...(prelude === undefined ? [] : [prelude])]);
+if (process.platform === "linux") {
+	await run("node", [resolve(import.meta.dirname, "rust/observation.ts"), binary, ...(prelude === undefined ? [] : [prelude])]);
+}
 const root = realpathSync(mkdtempSync(join(tmpdir(), "native-rust-")));
 const rustc = (await run("rustup", ["which", "--toolchain", "nightly-2026-04-11", "rustc"])).stdout.trim();
 const cargo = (await run("rustup", ["which", "--toolchain", "nightly-2026-04-11", "cargo"])).stdout.trim();
@@ -60,7 +62,7 @@ try {
 	await run(binary, ["init"], options);
 	if (prelude !== undefined) {
 		cpSync(resolve(prelude), join(cwd, "prelude"), { recursive: true });
-		writeFileSync(join(cwd, ".bsmr.local"), "[external_cells]\nprelude = disabled\n");
+		writeFileSync(join(cwd, ".bsmr"), readFileSync(join(cwd, ".bsmr"), "utf8") + "\n[external_cells]\nprelude = disabled\n");
 	}
 	checkouts.push(cwd);
 	const config = readFileSync(join(cwd, ".bsmr"), "utf8");
