@@ -946,13 +946,24 @@ impl DiceCommandUpdater<'_, '_> {
         let backend = if !self.sandbox {
             LocalExecutionBackend::Host
         } else {
+            let default_backend = if cfg!(target_os = "macos") {
+                "seatbelt"
+            } else {
+                "firecracker"
+            };
             match root_config
                 .get(BsmrconfigKeyRef {
                     section: "sandbox",
                     property: "backend",
                 })
-                .unwrap_or("firecracker")
+                .unwrap_or(default_backend)
             {
+                "seatbelt" => {
+                    let cache = self.cmd_ctx.base_context.daemon.seatbelt_cache.clone();
+                    LocalExecutionBackend::Seatbelt(
+                        tokio::task::spawn_blocking(move || cache.load()).await??,
+                    )
+                }
                 "namespace" => {
                     let manifest = root_config
                         .get(BsmrconfigKeyRef {
@@ -1002,11 +1013,20 @@ impl DiceCommandUpdater<'_, '_> {
                 }
             }
         };
-        let declared_inputs: Result<LocalExecutionBackend, String> = Err(format!(
-            "no built-in verified declared-input executor on {}/{}",
-            std::env::consts::OS,
-            std::env::consts::ARCH,
-        ));
+        let declared_inputs: Result<LocalExecutionBackend, String> = if cfg!(target_os = "macos") {
+            let cache = self.cmd_ctx.base_context.daemon.seatbelt_cache.clone();
+            match tokio::task::spawn_blocking(move || cache.load()).await {
+                Ok(Ok(executor)) => Ok(LocalExecutionBackend::Seatbelt(executor)),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            }
+        } else {
+            Err(format!(
+                "no built-in verified declared-input executor on {}/{}",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+            ))
+        };
         let properties = backend
             .platform()
             .properties

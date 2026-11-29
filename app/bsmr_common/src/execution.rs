@@ -21,10 +21,15 @@ use pagable::pagable_typetag;
 /// Cache identity and native package admission must agree on this exact Linux policy.
 pub const NAMESPACE_PROFILE: &str = "declared-inputs-v3";
 
+/// Cache identity and native package admission must agree on this exact macOS policy.
+pub const SEATBELT_PROFILE: &str = "declared-inputs-darwin-v1";
+
 /// Returns whether the platform properties identify a verified declared-input executor.
 pub fn has_declared_inputs_profile(properties: &[(String, String)]) -> bool {
     let has = |k: &str, v: &str| properties.iter().any(|(n, val)| n == k && val == v);
-    has("bsmr.sandbox.backend", "namespace") && has("bsmr.sandbox.profile", NAMESPACE_PROFILE)
+    (has("bsmr.sandbox.backend", "namespace") && has("bsmr.sandbox.profile", NAMESPACE_PROFILE))
+        || (has("bsmr.sandbox.backend", "seatbelt")
+            && has("bsmr.sandbox.profile", SEATBELT_PROFILE))
 }
 
 /// Invalidates analysis and completed actions when runtime bytes or policy change.

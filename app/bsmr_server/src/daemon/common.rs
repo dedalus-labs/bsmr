@@ -264,7 +264,9 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 return Err(ExecutorCompatibilityError::LocalIncompatible(self.strategy).into());
             }
             let (action_cache_checker, cache_uploader) = match &self.backend {
-                LocalExecutionBackend::Namespace(_) => local_cache_new()?,
+                LocalExecutionBackend::Namespace(_) | LocalExecutionBackend::Seatbelt(_) => {
+                    local_cache_new()?
+                }
                 LocalExecutionBackend::Firecracker(_) => (
                     Arc::new(NoOpCommandOptionalExecutor {})
                         as Arc<dyn PreparedCommandOptionalExecutor>,

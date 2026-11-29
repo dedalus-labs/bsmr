@@ -122,6 +122,7 @@ use tracing::info;
 
 use crate::executors::firecracker::FirecrackerExecutor;
 use crate::executors::namespace::NamespaceExecutor;
+use crate::executors::seatbelt::SeatbeltExecutor;
 use crate::executors::worker::WorkerHandle;
 use crate::executors::worker::WorkerPool;
 use crate::incremental_actions_helper::get_incremental_path_map;
@@ -169,6 +170,7 @@ pub enum LocalExecutionBackend {
     Host,
     Firecracker(Arc<FirecrackerExecutor>),
     Namespace(Arc<NamespaceExecutor>),
+    Seatbelt(Arc<SeatbeltExecutor>),
 }
 
 impl LocalExecutionBackend {
@@ -177,6 +179,7 @@ impl LocalExecutionBackend {
         match self {
             Self::Host => remote_execution::Platform::default(),
             Self::Namespace(executor) => executor.platform(),
+            Self::Seatbelt(executor) => executor.platform(),
             Self::Firecracker(executor) => remote_execution::Platform {
                 properties: crate::executors::firecracker::sandbox_platform_properties(
                     executor.environment_digest(),
@@ -265,7 +268,7 @@ impl LocalExecutor {
         fs_util::create_dir_all(output_root)?;
 
         let output_name = OsStr::new(bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT);
-        let mut desired: std::collections::HashMap<OsString, std::path::PathBuf> =
+        let mut desired: std::collections::HashMap<OsString, PathBuf> =
             std::collections::HashMap::new();
         desired.insert(output_name.to_owned(), output_root.as_path().to_path_buf());
 
@@ -278,7 +281,7 @@ impl LocalExecutor {
             desired.insert(name, entry.path());
         }
 
-        let mut existing: std::collections::HashMap<OsString, std::path::PathBuf> =
+        let mut existing: std::collections::HashMap<OsString, PathBuf> =
             std::collections::HashMap::new();
         for entry in std::fs::read_dir(execroot.as_path())? {
             let entry = entry?;
@@ -561,7 +564,10 @@ impl LocalExecutor {
                                 )
                                 .await
                         }
-                        Ok(LocalExecutionBackend::Namespace(ns)) => {
+                        Ok(
+                            isolated @ (LocalExecutionBackend::Namespace(_)
+                            | LocalExecutionBackend::Seatbelt(_)),
+                        ) => {
                             async {
                                 let (launcher, args, import): (
                                     PathBuf,
@@ -569,22 +575,44 @@ impl LocalExecutor {
                                     Box<dyn FnOnce(&ProjectRoot) -> bsmr_error::Result<()> + Send>,
                                 ) = self
                                     .blocking_executor
-                                    .execute_io_inline(|| {
-                                        let a = ns.prepare(
-                                            prepared_action,
-                                            request,
-                                            &self.artifact_fs,
-                                            digest_config,
-                                        )?;
-                                        Ok((
-                                            ns.launcher(),
-                                            a.arguments.clone(),
-                                            Box::new(move |p: &ProjectRoot| {
-                                                let r = a.import_outputs(p);
-                                                tokio::task::spawn_blocking(move || drop(a));
-                                                r
-                                            }) as _,
-                                        ))
+                                    .execute_io_inline(|| match isolated {
+                                        LocalExecutionBackend::Namespace(ns) => {
+                                            let a = ns.prepare(
+                                                prepared_action,
+                                                request,
+                                                &self.artifact_fs,
+                                                digest_config,
+                                            )?;
+                                            Ok((
+                                                ns.launcher(),
+                                                a.arguments.clone(),
+                                                Box::new(move |p: &ProjectRoot| {
+                                                    let r = a.import_outputs(p);
+                                                    tokio::task::spawn_blocking(move || drop(a));
+                                                    r
+                                                })
+                                                    as _,
+                                            ))
+                                        }
+                                        LocalExecutionBackend::Seatbelt(sb) => {
+                                            let a = sb.prepare(
+                                                prepared_action,
+                                                request,
+                                                &self.artifact_fs,
+                                                digest_config,
+                                            )?;
+                                            Ok((
+                                                sb.launcher(),
+                                                a.arguments.clone(),
+                                                Box::new(move |p: &ProjectRoot| {
+                                                    let r = a.import_outputs(p);
+                                                    tokio::task::spawn_blocking(move || drop(a));
+                                                    r
+                                                })
+                                                    as _,
+                                            ))
+                                        }
+                                        _ => unreachable!(),
                                     })
                                     .await?;
                                 let result = self
