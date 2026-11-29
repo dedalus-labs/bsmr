@@ -58,6 +58,7 @@ _STRIP = read_bool("go", "strip", default = False, root_cell = True)
 GoPkgLinkInfo = provider(
     fields = {
         "pkgs": provider_field(typing.Any, default = None),  # {str: "artifact"}
+        "modules": provider_field(dict[str, list[str]], default = {}),  # {module_path: ["dep\t...", ...]}
     }
 )
 
@@ -81,6 +82,18 @@ def _build_mode_param(mode: GoBuildMode) -> str:
 
 def get_inherited_link_pkgs(deps: list[Dependency]) -> dict[str, GoPkg]:
     return merge_pkgs([d[GoPkgLinkInfo].pkgs for d in deps if GoPkgLinkInfo in d])
+
+def merge_link_modules(deps: list[Dependency], own: list[str] = []) -> dict[str, list[str]]:
+    """Merge per-module debug.BuildInfo lines from transitive dependencies and this target."""
+    merged = {}
+    for d in deps:
+        if GoPkgLinkInfo in d:
+            merged.update(d[GoPkgLinkInfo].modules)
+    if own:
+        first = own[0].split("\t")
+        if len(first) >= 2:
+            merged[first[1]] = own
+    return merged
 
 # TODO(cjhopman): Is link_style a LibOutputStyle or a LinkStrategy here? Based
 # on returning an empty thing for link_style != shared, it seems likely its

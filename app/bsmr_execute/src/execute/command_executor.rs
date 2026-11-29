@@ -330,6 +330,7 @@ fn re_create_action(
                 .transpose()
                 .bsmr_error_context("Cannot convert timeout to GRPC")?,
             do_not_cache,
+            platform: Some(platform.clone()),
             ..Default::default()
         };
         #[cfg(fbcode_build)]
@@ -413,6 +414,8 @@ fn re_create_action(
             .transpose()
             .bsmr_error_context("Cannot convert timeout to GRPC")?,
         do_not_cache,
+        #[allow(deprecated)]
+        platform: command.platform.clone(),
         #[cfg(fbcode_build)]
         allow_unsandboxed_action_cache_uploads,
         #[cfg(fbcode_build)]
