@@ -50,6 +50,10 @@ INHERITED_ENV = [
     "HOME",
     "RUSTUP_HOME",
     "TMPDIR",
+    # The macOS executor names the SDK and toolchain here. Without them rustc
+    # runs `xcrun` to find the SDK, which fails inside the sandbox.
+    "SDKROOT",
+    "DEVELOPER_DIR",
     # Required on Windows
     "LOCALAPPDATA",
     "PROGRAMDATA",

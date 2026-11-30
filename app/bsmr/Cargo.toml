@@ -2,7 +2,7 @@
 
 [package]
 name = "bsmr"
-version = "0.0.13"
+version = "0.0.14"
 publish = false
 edition.workspace = true
 repository.workspace = true
