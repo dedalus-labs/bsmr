@@ -7,8 +7,6 @@
 load("@root//tests:bsmr_e2e.bzl", "bsmr_e2e_test")
 load("@bsmr_build//rules:testpilot_defs.bzl", "tpx_labels")
 
-oncall("build_infra")
-
 bsmr_e2e_test(
     name = "test_build_isolated",
     srcs = ["test_build_isolated.py"],

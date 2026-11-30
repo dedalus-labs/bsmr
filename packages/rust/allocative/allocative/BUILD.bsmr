@@ -7,8 +7,6 @@
 load("@bsmr_build//rules:native_rules.bzl", "bsmr_filegroup")
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 bsmr_filegroup(
     name = "testcases",
     srcs = glob([

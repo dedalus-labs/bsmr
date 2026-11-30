@@ -8,8 +8,6 @@ load("@root//tests:bxl_test.bzl", "bxl_test")
 load("@prelude//cfg/modifier:bsmrconfig_backed_modifiers.bzl", "BsmrconfigBackedModifier", "bsmrconfig_backed_modifiers")
 load(":test_platform_rule.bzl", "test_platform")
 
-oncall("build_infra")
-
 [
     bxl_test(
         src = src,

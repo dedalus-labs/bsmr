@@ -33,8 +33,6 @@ TARGET3 = "root//tests/targets/check_dependencies_test:useless_target_3"
 
 CONTACTS = ["build_infra"]
 
-oncall("build_infra")
-
 check_dependencies_test(
     name = "allow_list_and_block_none",
     allowlist_patterns = ALLOW_LIST,

@@ -6,10 +6,6 @@
 
 # @nolint 
 
-
-
-oncall("build_infra")
-
 rust_library(
     name = "library",
     srcs = ["src/lib.rs"],

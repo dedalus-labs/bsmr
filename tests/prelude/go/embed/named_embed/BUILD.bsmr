@@ -6,8 +6,6 @@
 
 load("@root//tests/prelude:py_assertion.bzl", "py_assertion")
 
-oncall("golang")
-
 prelude = native
 
 # Generate a file - the output name differs from what Go code will embed

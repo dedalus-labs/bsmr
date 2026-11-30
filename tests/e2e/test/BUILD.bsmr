@@ -6,8 +6,6 @@
 
 load("@root//tests:bsmr_e2e.bzl", "bsmr_e2e_test")
 
-oncall("testing_frameworks")
-
 bsmr_e2e_test(
     name = "test_test_inplace",
     srcs = ["test_test_inplace.py"],

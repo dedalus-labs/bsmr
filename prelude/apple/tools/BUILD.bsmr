@@ -8,8 +8,6 @@
 load("@prelude//utils:source_listing.bzl", "source_listing")
 load(":defs.bzl", "apple_oso_scrubber_target", "bundle_telemetry_logger_target")
 
-oncall("build_infra")
-
 source_listing()
 
 apple_tools(

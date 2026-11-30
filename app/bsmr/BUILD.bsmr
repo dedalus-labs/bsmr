@@ -9,8 +9,6 @@ load("@bsmr_build//rules:rust.bzl", bsmr_rust_binary = "rust_binary")
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 load(":transition.bzl", "bsmr_client_transition_alias")
 
-oncall("build_infra")
-
 prelude = native
 
 # Opt-in allocation-site fragmentation profiler (facebook/mem_frag). Enable with

@@ -8,8 +8,6 @@ load("@bsmr_build//rules:export_files.bzl", "export_file")
 load("@bsmr_build//rules:native_rules.bzl", "alias")
 load(":defs.bzl", "bsmr_bundle", "pagable_transition_alias")
 
-oncall("build_infra")
-
 # Release Please owns this version; bsmr_build_info embeds it in every build.
 export_file(name = "VERSION")
 

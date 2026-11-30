@@ -9,8 +9,6 @@
 load("@prelude//utils:source_listing.bzl", "source_listing")
 load(":defs.bzl", "execution_platform", "has_re_client_address", "host_configuration")
 
-oncall("build_infra")
-
 source_listing()
 
 prelude = native

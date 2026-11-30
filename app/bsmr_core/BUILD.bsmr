@@ -8,8 +8,6 @@
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 load("@bsmr_build//rules:rust.bzl", "rust_unittest")
 
-oncall("build_infra")
-
 rust_library(
     name = "bsmr_core",
     srcs = glob(

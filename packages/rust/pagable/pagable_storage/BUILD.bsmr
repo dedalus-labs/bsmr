@@ -6,8 +6,6 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 rust_library(
     name = "pagable_storage",
     srcs = glob(

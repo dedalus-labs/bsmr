@@ -7,8 +7,6 @@
 load("@prelude//toolchains/android/tools:build_rules.bzl", "bsmr_java_library")
 load("@prelude//utils:source_listing.bzl", "source_listing")
 
-oncall("android_devxx")
-
 source_listing()
 
 UTILS_SRCS = [

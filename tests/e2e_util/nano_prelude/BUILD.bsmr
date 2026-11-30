@@ -6,8 +6,6 @@
 
 load("@bsmr_build//rules:native_rules.bzl", "bsmr_filegroup")
 
-oncall("build_infra")
-
 visibility = ["PUBLIC"]
 
 bsmr_filegroup(

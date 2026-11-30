@@ -7,8 +7,6 @@
 
 load("@bsmr_build//rules:native_rules.bzl", "alias")
 
-oncall("build_infra")
-
 actual = "root//packages/rust/remote_execution/oss/re_grpc:remote_execution"
 
 alias(

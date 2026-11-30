@@ -6,8 +6,6 @@
 
 load("@bsmr_build//rules:python_library.bzl", "python_library")
 
-oncall("build_infra")
-
 visibility = ["PUBLIC"]
 
 python_library(

@@ -7,8 +7,6 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 # Opt-in allocation-site fragmentation profiler (facebook/mem_frag), enabled
 # with `-c bsmr_dev.memfrag=true`. The dump watcher must be started post-fork from
 # the daemon, so this crate gets the dep + cfg too.

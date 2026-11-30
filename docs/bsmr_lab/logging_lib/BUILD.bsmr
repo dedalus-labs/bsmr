@@ -4,9 +4,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # ===----------------------------------------------------------------------===
 
-
-oncall("build_infra")
-
 rust_library(
     name = "logging_lib",
     srcs = ["src/lib.rs"],
