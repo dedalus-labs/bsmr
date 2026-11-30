@@ -54,6 +54,7 @@ def default_toolchains(include_go: bool = True):
     system_rust_toolchain(
         name = "rust",
         default_edition = "2021",
+        verify_compiler = host_info().os.is_linux,
         visibility = ["PUBLIC"],
     )
     zip_file_toolchain(

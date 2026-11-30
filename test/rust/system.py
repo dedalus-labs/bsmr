@@ -47,10 +47,10 @@ class Io:
         self.project.mkdir()
         self.run(self.binary, "init")
         shutil.copytree(FIXTURE, self.project, dirs_exist_ok=True)
-        config = self.project / ".bsmr"
-        text = config.read_text() + "\n[cell_aliases]\n  toolchains = root\n"
         if prelude is not None:
             shutil.copytree(prelude, self.project / "prelude")
+            config = self.project / ".bsmr"
+            text = config.read_text()
             if re.search(r"^\[external_cells\]", text, re.MULTILINE):
                 text = re.sub(
                     r"^(\[external_cells\]\r?\n)(?:[ \t]*prelude\s*=.*\r?\n)?",
@@ -61,7 +61,7 @@ class Io:
                 )
             else:
                 text += "\n[external_cells]\n  prelude = disabled\n"
-        config.write_text(text)
+            config.write_text(text)
 
     def build(self, channel: str) -> dict[str, str]:
         """Build with one rustup channel and return each compile's executor."""

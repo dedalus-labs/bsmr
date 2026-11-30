@@ -72,7 +72,6 @@ class Io:
             text += "\n[cells]\n  bsmr_build = build\n"
         config.write_text(
             text
-            + "\n[cell_aliases]\n  toolchains = root\n"
             + "\n[rust]\ndefault_edition = 2024\n"
             + f"\n[fixture]\nundeclared_input = {self.project / 'value.txt'}\n"
         )
