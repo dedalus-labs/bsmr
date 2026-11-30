@@ -612,6 +612,11 @@ jobs:
         shell: bash
       - name: Install Rust tooling
         uses: ./.github/actions/rust/install
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: 0.13.10
+          enable-cache: false
       - name: Install pinned Rust compiler
         run: rustup toolchain install nightly-2026-04-11 --profile minimal --no-self-update
         shell: bash
