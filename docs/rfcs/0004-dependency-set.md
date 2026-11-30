@@ -18,8 +18,8 @@ labels: ["dependency-set", "compatibility", "remote-cache", "deployment"]
 ## Summary
 
 Bessemer should define a DependencySet: the authoritative graph of components,
-provided and required interfaces, compatibility ranges, target platforms,
-patches, and provenance rules for a build. An exact `bsmr.lock` records one
+provided and required interfaces, compatibility ranges, patches, and provenance
+rules for a build. An exact `bsmr.lock` records one
 resolution satisfying those rules. A separate receipt records the build and
 test evidence for that exact resolution.
 
@@ -117,8 +117,9 @@ compatible between them.
 
 Each component therefore publishes one integer for each interface it provides.
 The integer increases only when the interface contract changes. Consumers
-require half-open ranges, with an inclusive lower bound and exclusive upper
-bound, such as `>=7,<8`. A breaking change normally increments the contract
+require structured integer range tables: inclusive bounds such as
+`{ min = 7, max = 7 }`, `{ min = 7 }`, or `{ max = 8 }`, or an explicit set
+`{ versions = [1, 3] }`. A breaking change normally increments the contract
 once; repository commits may advance many times without changing it.
 
 Examples of contracts include:
@@ -137,8 +138,8 @@ new contract. Reusing a version number for different semantics is invalid.
 Each independently released repository or artifact family owns one
 `bsmr.component.toml` manifest. The rooted graph of these manifests is the
 DependencySet. Each manifest declares the component name, contracts it provides
-and requires, target constraints, allowed patches, provenance policy, and where
-update candidates may be discovered. It does not pin the selected revision.
+and requires, allowed patches, and provenance policy. It does not pin the
+selected revision.
 
 ```toml
 schema = 1
@@ -148,12 +149,12 @@ name = "dedalus"
 "dedalus.host-agent.runtime" = 12
 
 [requires]
-"dedalus.lynx.uapi" = ">=7,<8"
-"dedalus.dedalusfs.abi" = ">=4,<5"
-"dedalus.guest-runtime.protocol" = ">=3,<4"
+"dedalus.lynx.uapi" = { min = 7, max = 7 }
+"dedalus.dedalusfs.abi" = { min = 4, max = 4 }
+"dedalus.guest-runtime.protocol" = { min = 3, max = 3 }
 ```
 
-Unknown schema versions, fields, range syntax, or contract names fail before
+Unknown schema versions, fields, range tables, or contract names fail before
 candidate selection or build execution.
 
 ### Dependency lock
@@ -243,7 +244,7 @@ a full solver is speculative machinery.
 ```console
 bsmr deps verify
 bsmr deps explain
-bsmr deps update lynx
+bsmr deps update lynx --catalog catalog.toml --catalog-digest sha256:...
 bsmr build apps/api
 ```
 

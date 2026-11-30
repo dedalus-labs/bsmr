@@ -15,9 +15,12 @@ use bsmr_client_ctx::common::BsmrArgMatches;
 use bsmr_common::argv::Argv;
 use bsmr_common::argv::SanitizedArgv;
 use bsmr_common::dependency_set::CandidateCatalog;
+use bsmr_common::dependency_set::CandidateOutcome;
 use bsmr_common::dependency_set::DEPENDENCY_LOCK_FILE;
+use bsmr_common::dependency_set::DependencyLock;
 use bsmr_common::dependency_set::DependencySetError;
 use bsmr_common::dependency_set::explain;
+use bsmr_common::dependency_set::load_dependency_set;
 use bsmr_common::dependency_set::load_project_state;
 use bsmr_common::dependency_set::refresh_lockfiles;
 use bsmr_common::dependency_set::update;
@@ -210,6 +213,7 @@ fn run_explain(root: &Path, cmd: DepsExplainCommand) -> bsmr_error::Result<()> {
         &lock,
         cmd.component.as_deref(),
         catalog.as_ref(),
+        root,
     )?;
 
     if cmd.json {
@@ -253,10 +257,10 @@ fn run_explain(root: &Path, cmd: DepsExplainCommand) -> bsmr_error::Result<()> {
         bsmr_client_ctx::println!("  closure {}: {}", component, closure)?;
     }
     for decision in &report.catalog_decisions {
-        let verdict = if decision.selected {
-            "compatible"
-        } else {
-            "rejected"
+        let verdict = match decision.outcome {
+            CandidateOutcome::Selected => "selected",
+            CandidateOutcome::CompatibleNotSelected => "skipped",
+            CandidateOutcome::Rejected => "rejected",
         };
         match &decision.deciding_contract {
             Some(contract) => bsmr_client_ctx::println!(
@@ -289,10 +293,10 @@ fn run_update(root: &Path, cmd: DepsUpdateCommand) -> bsmr_error::Result<()> {
         .as_deref()
         .map(|p| root.join(p))
         .unwrap_or_else(|| root.join(DEPENDENCY_LOCK_FILE));
-    let (dependency_set, lock) =
-        load_project_state(root, manifest_path.as_deref(), Some(&lock_path))?;
 
     if cmd.refresh_lockfiles {
+        let (dependency_set, lock) =
+            load_project_state(root, manifest_path.as_deref(), Some(&lock_path))?;
         let (updated_lock, verified, refreshed) =
             refresh_lockfiles(&dependency_set, &lock, root, &cmd.components)?;
         if !cmd.dry_run {
@@ -321,10 +325,12 @@ fn run_update(root: &Path, cmd: DepsUpdateCommand) -> bsmr_error::Result<()> {
         )
         .into());
     };
+    let dependency_set = load_dependency_set(root, manifest_path.as_deref())?;
+    let lock = DependencyLock::from_path_or_empty(&lock_path)?;
     let catalog =
         CandidateCatalog::from_path(&root.join(catalog_path), cmd.catalog_digest.as_deref())?;
 
-    let outcome = update(&dependency_set, &lock, &cmd.components, &catalog)?;
+    let outcome = update(&dependency_set, &lock, &cmd.components, &catalog, root)?;
     if !cmd.dry_run {
         outcome.lock.write_atomic(&lock_path)?;
     }
@@ -341,10 +347,10 @@ fn run_update(root: &Path, cmd: DepsUpdateCommand) -> bsmr_error::Result<()> {
             &report.selected_revision[..12]
         )?;
         for decision in &report.decisions {
-            let marker = if decision.selected {
-                "selected"
-            } else {
-                "rejected"
+            let marker = match decision.outcome {
+                CandidateOutcome::Selected => "selected",
+                CandidateOutcome::CompatibleNotSelected => "skipped",
+                CandidateOutcome::Rejected => "rejected",
             };
             match &decision.deciding_contract {
                 Some(contract) => bsmr_client_ctx::println!(
