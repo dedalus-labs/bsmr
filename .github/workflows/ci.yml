@@ -191,13 +191,9 @@ jobs:
           - architecture: x64
             testRunner: blacksmith-16vcpu-ubuntu-2404
             selfHostRunner: blacksmith-8vcpu-ubuntu-2404
-            dotSlashArchive: dotslash-linux-musl.x86_64.v0.5.9.tar.gz
-            dotSlashSha256: 4c75c6eb7890ae35993b962073f6d9bbe78b42b81a5691303ad70f63bfbf7196
           - architecture: arm64
             testRunner: blacksmith-16vcpu-ubuntu-2404-arm
             selfHostRunner: blacksmith-8vcpu-ubuntu-2404-arm
-            dotSlashArchive: dotslash-linux-musl.aarch64.tar.gz
-            dotSlashSha256: 11323ef72fac5885d7c54bff70d666486bd800a8d908d0acd3bd838fd8a9b0db
     timeout-minutes: 30
     permissions:
       contents: read
@@ -232,13 +228,9 @@ jobs:
           - architecture: x64
             testRunner: blacksmith-16vcpu-ubuntu-2404
             selfHostRunner: blacksmith-8vcpu-ubuntu-2404
-            dotSlashArchive: dotslash-linux-musl.x86_64.v0.5.9.tar.gz
-            dotSlashSha256: 4c75c6eb7890ae35993b962073f6d9bbe78b42b81a5691303ad70f63bfbf7196
           - architecture: arm64
             testRunner: blacksmith-16vcpu-ubuntu-2404-arm
             selfHostRunner: blacksmith-8vcpu-ubuntu-2404-arm
-            dotSlashArchive: dotslash-linux-musl.aarch64.tar.gz
-            dotSlashSha256: 11323ef72fac5885d7c54bff70d666486bd800a8d908d0acd3bd838fd8a9b0db
     timeout-minutes: 30
     permissions:
       contents: read
@@ -412,36 +404,6 @@ jobs:
           binary: target/debug/bsmr
           img: ${{ format('{0}/oci-img', runner.temp) }}
           platform: linux/amd64
-      - name: Download pinned DotSlash
-        run: curl --proto =https --tlsv1.2 --fail --location --silent --show-error "$HOLLYWOOD_COMMAND_ARG_7" --output "$HOLLYWOOD_COMMAND_ARG_9"
-        shell: bash
-        env:
-          HOLLYWOOD_COMMAND_ARG_7: ${{ format('https://github.com/facebook/dotslash/releases/download/v0.5.9/{0}', matrix.dotSlashArchive) }}
-          HOLLYWOOD_COMMAND_ARG_9: ${{ format('{0}/dotslash.tar.gz', runner.temp) }}
-      - name: Verify DotSlash
-        uses: ./.github/actions/ci/verify-sha256
-        with:
-          path: ${{ format('{0}/dotslash.tar.gz', runner.temp) }}
-          expected: ${{ matrix.dotSlashSha256 }}
-      - name: Extract DotSlash
-        run: tar -xzf "$HOLLYWOOD_COMMAND_ARG_1" -C "$HOLLYWOOD_COMMAND_ARG_3"
-        shell: bash
-        env:
-          HOLLYWOOD_COMMAND_ARG_1: ${{ format('{0}/dotslash.tar.gz', runner.temp) }}
-          HOLLYWOOD_COMMAND_ARG_3: ${{ runner.temp }}
-      - name: Add DotSlash to PATH
-        run: |-
-          node -e 'const fs = require("node:fs");
-          const path = process.argv[1];
-          const output = process.env.GITHUB_PATH;
-          if (!path || !output) throw new Error("path and GITHUB_PATH are required");
-          fs.appendFileSync(output, path + "\n");' "$HOLLYWOOD_COMMAND_ARG_2"
-        shell: bash
-        env:
-          HOLLYWOOD_COMMAND_ARG_2: ${{ runner.temp }}
-      - name: Generate Rust build dependencies
-        run: node ci/rust-build-dependencies.mjs
-        shell: bash
       - name: Check Starlark
         run: python3 test.py --ci --git --bsmr=target/debug/bsmr --lint-starlark-only
         shell: bash
@@ -467,8 +429,6 @@ jobs:
           - architecture: x64
             testRunner: blacksmith-16vcpu-ubuntu-2404
             selfHostRunner: blacksmith-8vcpu-ubuntu-2404
-            dotSlashArchive: dotslash-linux-musl.x86_64.v0.5.9.tar.gz
-            dotSlashSha256: 4c75c6eb7890ae35993b962073f6d9bbe78b42b81a5691303ad70f63bfbf7196
     timeout-minutes: 60
     permissions:
       contents: read
@@ -519,36 +479,6 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 26.5.1
-      - name: Download pinned DotSlash
-        run: curl --proto =https --tlsv1.2 --fail --location --silent --show-error "$HOLLYWOOD_COMMAND_ARG_7" --output "$HOLLYWOOD_COMMAND_ARG_9"
-        shell: bash
-        env:
-          HOLLYWOOD_COMMAND_ARG_7: ${{ format('https://github.com/facebook/dotslash/releases/download/v0.5.9/{0}', matrix.dotSlashArchive) }}
-          HOLLYWOOD_COMMAND_ARG_9: ${{ format('{0}/dotslash.tar.gz', runner.temp) }}
-      - name: Verify DotSlash
-        uses: ./.github/actions/ci/verify-sha256
-        with:
-          path: ${{ format('{0}/dotslash.tar.gz', runner.temp) }}
-          expected: ${{ matrix.dotSlashSha256 }}
-      - name: Extract DotSlash
-        run: tar -xzf "$HOLLYWOOD_COMMAND_ARG_1" -C "$HOLLYWOOD_COMMAND_ARG_3"
-        shell: bash
-        env:
-          HOLLYWOOD_COMMAND_ARG_1: ${{ format('{0}/dotslash.tar.gz', runner.temp) }}
-          HOLLYWOOD_COMMAND_ARG_3: ${{ runner.temp }}
-      - name: Add DotSlash to PATH
-        run: |-
-          node -e 'const fs = require("node:fs");
-          const path = process.argv[1];
-          const output = process.env.GITHUB_PATH;
-          if (!path || !output) throw new Error("path and GITHUB_PATH are required");
-          fs.appendFileSync(output, path + "\n");' "$HOLLYWOOD_COMMAND_ARG_2"
-        shell: bash
-        env:
-          HOLLYWOOD_COMMAND_ARG_2: ${{ runner.temp }}
-      - name: Generate Rust build dependencies
-        run: node ci/rust-build-dependencies.mjs
-        shell: bash
       - name: Build BSMR with BSMR
         run: target/debug/bsmr --isolation-dir=ci build //:bsmr
         shell: bash
