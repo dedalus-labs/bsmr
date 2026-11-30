@@ -396,8 +396,9 @@ pub enum HybridExecutionLevel {
 }
 
 impl CommandExecutorConfig {
-    pub fn testing_local() -> Arc<CommandExecutorConfig> {
-        Arc::new(CommandExecutorConfig {
+    /// Constructs a local-only executor configuration with default host options.
+    pub fn local_default() -> CommandExecutorConfig {
+        CommandExecutorConfig {
             executor: Executor::Local(LocalExecutorOptions::default()),
             options: CommandGenerationOptions {
                 path_separator: PathSeparatorKind::system_default(),
@@ -405,7 +406,11 @@ impl CommandExecutorConfig {
                 use_bazel_protocol_remote_persistent_workers: false,
                 network_access: None,
             },
-        })
+        }
+    }
+
+    pub fn testing_local() -> Arc<CommandExecutorConfig> {
+        Arc::new(Self::local_default())
     }
 
     pub fn re_cache_enabled(&self) -> bool {

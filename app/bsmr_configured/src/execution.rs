@@ -36,11 +36,13 @@ use bsmr_core::execution_types::execution::ExecutionPlatformResolutionPartial;
 use bsmr_core::execution_types::execution_platforms::ExecutionPlatformFallback;
 use bsmr_core::execution_types::execution_platforms::ExecutionPlatforms;
 use bsmr_core::execution_types::execution_platforms::ExecutionPlatformsData;
+use bsmr_core::execution_types::executor_config::Executor;
 use bsmr_core::provider::label::ProvidersLabel;
 use bsmr_core::target::label::label::TargetLabel;
 use bsmr_core::target::target_configured_target_label::TargetConfiguredTargetLabel;
 use bsmr_error::BsmrErrorContext;
 use bsmr_error::internal_error;
+use bsmr_re_configuration::BsmrOssReConfiguration;
 use dice_futures::cancellation::CancellationContext;
 use bsmr_node::attrs::configuration_context::AttrConfigurationContext;
 use bsmr_node::attrs::configuration_context::AttrConfigurationContextImpl;
@@ -91,6 +93,26 @@ enum ExecutionPlatformComputationError {
     MissingExecutionPlatformRegistrationInfo(TargetLabel),
     #[error("Expected `{0}` (exec_marker_constraint) to provide a `ConstraintValueInfo` provider.")]
     MissingConstraintValueInfo(ProvidersLabel),
+    #[error(
+        "`[bsmr_re_client]` configures a remote endpoint, but the selected execution platform disables remote execution and remote caching. Use `prelude//platforms:default`, set `remote_cache_enabled = True` or `remote_enabled = True` on the platform's `CommandExecutorConfig`, or remove `[bsmr_re_client]` from `.bsmr`."
+    )]
+    RemoteClientUnusedByPlatform,
+}
+
+/// Fails closed when `[bsmr_re_client]` configures a remote endpoint but the selected execution
+/// platform disables both remote execution and remote caching.
+async fn validate_remote_client_platform(
+    ctx: &mut DiceComputations<'_>,
+    platform: &ExecutionPlatform,
+) -> bsmr_error::Result<()> {
+    if !matches!(platform.executor_config().executor, Executor::Local(_)) {
+        return Ok(());
+    }
+    let root_config = ctx.get_root_config_on_dice().await?;
+    if BsmrOssReConfiguration::has_any_address_in_view(&mut root_config.view(ctx))? {
+        return Err(ExecutionPlatformComputationError::RemoteClientUnusedByPlatform.into());
+    }
+    Ok(())
 }
 
 async fn legacy_execution_platform(
@@ -640,6 +662,7 @@ async fn resolve_execution_platform_from_constraints(
 ) -> bsmr_error::Result<ExecutionPlatformResolutionPartial> {
     let mut skipped = Vec::new();
     let execution_platforms = get_execution_platforms_enabled(ctx).await?;
+    let mut selected = None;
     for exec_platform in execution_platforms.candidates() {
         match check_execution_platform(
             ctx,
@@ -652,10 +675,8 @@ async fn resolve_execution_platform_from_constraints(
         .await?
         {
             Ok(()) => {
-                return Ok(ExecutionPlatformResolutionPartial::new(
-                    Some(exec_platform.dupe()),
-                    skipped,
-                ));
+                selected = Some(exec_platform.dupe());
+                break;
             }
             Err(reason) => {
                 skipped.push((exec_platform.id(), reason));
@@ -663,17 +684,20 @@ async fn resolve_execution_platform_from_constraints(
         }
     }
 
-    match execution_platforms.fallback() {
-        ExecutionPlatformFallback::UseUnspecifiedExec => {
-            Ok(ExecutionPlatformResolutionPartial::new(None, skipped))
-        }
-        ExecutionPlatformFallback::Error => {
-            Err(ExecutionPlatformError::NoCompatiblePlatform(Arc::new(skipped)).into())
-        }
-        ExecutionPlatformFallback::Platform(platform) => Ok(
-            ExecutionPlatformResolutionPartial::new(Some(platform.dupe()), skipped),
-        ),
+    let selected = match selected {
+        Some(platform) => Some(platform),
+        None => match execution_platforms.fallback() {
+            ExecutionPlatformFallback::UseUnspecifiedExec => None,
+            ExecutionPlatformFallback::Error => {
+                return Err(ExecutionPlatformError::NoCompatiblePlatform(Arc::new(skipped)).into());
+            }
+            ExecutionPlatformFallback::Platform(platform) => Some(platform.dupe()),
+        },
+    };
+    if let Some(platform) = &selected {
+        validate_remote_client_platform(ctx, platform).await?;
     }
+    Ok(ExecutionPlatformResolutionPartial::new(selected, skipped))
 }
 
 #[derive(Clone, Dupe, Debug, Eq, Hash, PartialEq, Allocative, Pagable)]
