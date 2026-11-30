@@ -143,7 +143,7 @@ message ClientContext {
   bool target_call_stacks = 81;
   bool skip_targets_with_duplicate_names = 82;
   string trace_id = 9;
-  bool reuse_current_config = 10;
+  reserved 10;
   optional string daemon_uuid = 11;
   repeated string sanitized_argv = 12;
   enum HostArchOverride {

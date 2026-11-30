@@ -15,13 +15,14 @@ use serde::Serialize;
 
 use super::ContractRange;
 use super::DEPENDENCY_SET_FORMAT;
+use super::DEPENDENCY_SET_SCHEMA_VERSION;
 use super::DependencySetDigest;
 use super::DependencySetError;
 use super::sha256_prefixed;
 use super::validate_component_name;
 use super::validate_contract_name;
+use super::validate_repository_url;
 use super::validate_sha256_digest;
-use super::validate_target_platform;
 use crate::cas_digest::CasDigestConfig;
 
 /// Patch acceptance policy declared by a component manifest.
@@ -37,7 +38,8 @@ pub struct PatchPolicy {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProvenancePolicy {
-    /// Allowed repository URL prefixes. When empty, any non-empty repository URL is permitted.
+    /// Allowed repository URLs matched by scheme, authority, and whole path segments.
+    /// When empty, any non-empty repository URL is permitted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_repositories: Vec<String>,
     /// Require attestation references when producing a release receipt.
@@ -59,18 +61,12 @@ pub struct ComponentManifest {
     /// Named structured contract version ranges this component requires.
     #[serde(default)]
     pub requires: BTreeMap<String, ContractRange>,
-    /// Target platforms supported by this component, such as `linux/amd64`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub targets: Vec<String>,
     /// Allowed patch policy for external components.
     #[serde(default, skip_serializing_if = "PatchPolicy::is_default")]
     pub patches: PatchPolicy,
     /// Provenance constraints for locked components and receipts.
     #[serde(default, skip_serializing_if = "ProvenancePolicy::is_default")]
     pub provenance: ProvenancePolicy,
-    /// Optional catalog reference where update candidates may be discovered.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub catalog: Option<String>,
 }
 
 impl PatchPolicy {
@@ -88,6 +84,23 @@ impl ProvenancePolicy {
 }
 
 impl ComponentManifest {
+    /// Constructs a manifest containing only a component's identity and contract declarations.
+    #[must_use]
+    pub fn from_contracts(
+        name: String,
+        provides: BTreeMap<String, u64>,
+        requires: BTreeMap<String, ContractRange>,
+    ) -> Self {
+        Self {
+            schema: DEPENDENCY_SET_SCHEMA_VERSION,
+            name,
+            provides,
+            requires,
+            patches: PatchPolicy::default(),
+            provenance: ProvenancePolicy::default(),
+        }
+    }
+
     /// Parses and validates a component manifest from TOML text.
     pub fn from_toml_str(text: &str) -> Result<Self, DependencySetError> {
         let mut manifest: Self = toml::from_str(text)
@@ -106,11 +119,11 @@ impl ComponentManifest {
         Self::from_toml_str(&text)
     }
 
-    /// Validates all schema, naming, range, target, and policy invariants in place.
+    /// Validates all schema, naming, range, and policy invariants in place.
     pub fn validate_and_canonicalize(&mut self) -> Result<(), DependencySetError> {
-        if self.schema != 1 {
+        if self.schema != DEPENDENCY_SET_SCHEMA_VERSION {
             return Err(DependencySetError::InvalidManifest(format!(
-                "unsupported schema version {}; expected 1",
+                "unsupported schema version {}; expected {DEPENDENCY_SET_SCHEMA_VERSION}",
                 self.schema
             )));
         }
@@ -125,13 +138,6 @@ impl ComponentManifest {
             range.validate_and_canonicalize(contract)?;
         }
 
-        let mut unique_targets = BTreeSet::new();
-        for target in &self.targets {
-            validate_target_platform(target)?;
-            unique_targets.insert(target.clone());
-        }
-        self.targets = unique_targets.into_iter().collect();
-
         let mut unique_patches = BTreeSet::new();
         for digest in &self.patches.allowed {
             validate_sha256_digest("patches.allowed", digest)?;
@@ -141,22 +147,11 @@ impl ComponentManifest {
 
         let mut unique_repos = BTreeSet::new();
         for repo in &self.provenance.allowed_repositories {
-            if repo.trim().is_empty() {
-                return Err(DependencySetError::InvalidManifest(
-                    "provenance.allowed_repositories entries must not be empty".to_owned(),
-                ));
-            }
-            unique_repos.insert(repo.trim().to_owned());
+            let trimmed = repo.trim();
+            validate_repository_url(trimmed)?;
+            unique_repos.insert(trimmed.to_owned());
         }
         self.provenance.allowed_repositories = unique_repos.into_iter().collect();
-
-        if let Some(catalog) = &self.catalog {
-            if catalog.trim().is_empty() {
-                return Err(DependencySetError::InvalidManifest(
-                    "catalog must not be empty when specified".to_owned(),
-                ));
-            }
-        }
 
         Ok(())
     }

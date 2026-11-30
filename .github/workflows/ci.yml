@@ -356,6 +356,9 @@ jobs:
       - name: Verify file watcher overflow
         run: python3 test/watcher/overflow.py target/debug/bsmr
         shell: bash
+      - name: Verify DependencySet lockfiles
+        run: python3 test/deps/dependency_set.py target/debug/bsmr
+        shell: bash
       - name: Verify output root queries
         env:
           BSMR_BINARY: target/debug/bsmr

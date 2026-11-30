@@ -13,7 +13,7 @@ description: Cross-repository dependency rules, exact locks, and release proofs.
 
 A DependencySet is the authoritative rule graph for a build. It names the
 components that may participate, the interfaces they provide and require, the
-allowed compatibility ranges, target platforms, patches, and provenance rules.
+allowed compatibility ranges, patches, and provenance rules.
 It lets repositories move independently without letting an incompatible
 combination enter a build or deployment.
 

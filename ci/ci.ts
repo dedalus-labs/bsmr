@@ -487,6 +487,10 @@ export const ci = workflow({
 					run: command({ file: "python3", args: ["test/watcher/overflow.py", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify DependencySet lockfiles",
+					run: command({ file: "python3", args: ["test/deps/dependency_set.py", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify output root queries",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
 					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_root.py"] }),

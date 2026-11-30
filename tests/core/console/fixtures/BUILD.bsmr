@@ -1,8 +1,0 @@
-load("@bsmr_build//rules:native_rules.bzl", "bsmr_filegroup")
-
-oncall("build_infra")
-
-bsmr_filegroup(
-    name = "fixtures",
-    srcs = glob(["**"]),
-)
