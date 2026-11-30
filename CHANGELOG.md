@@ -9,6 +9,38 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.13](https://github.com/dedalus-labs/bsmr/compare/v0.0.12...v0.0.13) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deps:** declare dependencies in bsmr.toml by git or dir and version ([#540](https://github.com/dedalus-labs/bsmr/issues/540))
+
+### Features
+
+* **deps:** declare dependencies in bsmr.toml by git or dir and version ([#540](https://github.com/dedalus-labs/bsmr/issues/540)) ([1058174](https://github.com/dedalus-labs/bsmr/commit/1058174a8ff5d5324b28f8da863772e6c09d7e4d))
+* **go:** add go_module_archive rule and virtual module package support ([#521](https://github.com/dedalus-labs/bsmr/issues/521)) ([0575ca6](https://github.com/dedalus-labs/bsmr/commit/0575ca66dae68dad7b1c0430a93053d9ed176d6f))
+* **go:** add go.sum parser, h1 validation, and proxy URL helpers ([#519](https://github.com/dedalus-labs/bsmr/issues/519)) ([18456c1](https://github.com/dedalus-labs/bsmr/commit/18456c11b8f8a4dc53f9ce0bac3f0687a78bc7ca))
+* **go:** fingerprint Go module sync inputs and update Go docs ([#524](https://github.com/dedalus-labs/bsmr/issues/524)) ([1840761](https://github.com/dedalus-labs/bsmr/commit/1840761e9bbb9ab5a57467c86144b6561a187cb9))
+* **go:** lower verified external Go modules into virtual manifests ([#523](https://github.com/dedalus-labs/bsmr/issues/523)) ([05ba3a6](https://github.com/dedalus-labs/bsmr/commit/05ba3a6606970080d2df86ecc6bdc23c5dc2ed8c))
+* **go:** populate verified GOMODCACHE from go.sum without vendoring ([#522](https://github.com/dedalus-labs/bsmr/issues/522)) ([3766b38](https://github.com/dedalus-labs/bsmr/commit/3766b38e2c1733fd58066fbe4b9a1a2e9340f541))
+* **go:** verify Go module zips by h1 hash in HTTP downloads and cache ([#520](https://github.com/dedalus-labs/bsmr/issues/520)) ([d301232](https://github.com/dedalus-labs/bsmr/commit/d301232c2dda8ece1e32ae19e4b5fb24b302b938))
+* **init:** pin discovered Cargo, Go, and Python toolchains ([#538](https://github.com/dedalus-labs/bsmr/issues/538)) ([11c515e](https://github.com/dedalus-labs/bsmr/commit/11c515edf8545d7d7db68ce3ae5476f48a593d88))
+* **reapi:** enable remote caching on default platform ([#507](https://github.com/dedalus-labs/bsmr/issues/507)) ([022819f](https://github.com/dedalus-labs/bsmr/commit/022819fb21326ad213d868c7e7a5125276c0d996))
+* **rust:** generate third-party Rust dependency set inside bsmr ([#492](https://github.com/dedalus-labs/bsmr/issues/492)) ([f1f7e0e](https://github.com/dedalus-labs/bsmr/commit/f1f7e0e18a8cd13b19d4451c7344c75bea23a089))
+
+
+### Bug Fixes
+
+* **ci:** run self-host and Rust tests for CLI and reference changes ([#528](https://github.com/dedalus-labs/bsmr/issues/528)) ([8ff76c5](https://github.com/dedalus-labs/bsmr/commit/8ff76c501e7db8479199db8f89ed62798a27a412))
+* **deps:** create bsmr.lock when running deps update --catalog ([#513](https://github.com/dedalus-labs/bsmr/issues/513)) ([86e7465](https://github.com/dedalus-labs/bsmr/commit/86e746563795d3fdd9e635aeecbd90b31a6c8dce))
+* **deps:** mark only the winning candidate selected in deps explain ([#517](https://github.com/dedalus-labs/bsmr/issues/517)) ([b0fc83f](https://github.com/dedalus-labs/bsmr/commit/b0fc83f3ed435648ad035c307dc1f3d58a3b6022))
+* **deps:** match repository allow-list on whole URL path segments ([#514](https://github.com/dedalus-labs/bsmr/issues/514)) ([df750af](https://github.com/dedalus-labs/bsmr/commit/df750af0001a3da04cb74505fa16d8223ac69bc5))
+* **deps:** verify bound native lockfiles during deps update and explain ([#516](https://github.com/dedalus-labs/bsmr/issues/516)) ([cd1abc4](https://github.com/dedalus-labs/bsmr/commit/cd1abc40ff88398092416a3b8e87af1c314bad17))
+* **deps:** verify external component manifest digests against provides/requires ([#515](https://github.com/dedalus-labs/bsmr/issues/515)) ([26f8635](https://github.com/dedalus-labs/bsmr/commit/26f8635f529c3a6a1ec968a64f2ae9530988e60c))
+* **init:** bundle default system toolchains for first-run builds ([#527](https://github.com/dedalus-labs/bsmr/issues/527)) ([2f0d584](https://github.com/dedalus-labs/bsmr/commit/2f0d584b52e7b8036835344fd053c977bc33dcf2))
+* **rust:** name missing Cargo.lock and support nested Cargo workspaces ([#536](https://github.com/dedalus-labs/bsmr/issues/536)) ([ae86997](https://github.com/dedalus-labs/bsmr/commit/ae869978ce0528b0edf937c422f199311656b96b))
+
 ## [0.0.12](https://github.com/dedalus-labs/bsmr/compare/v0.0.11...v0.0.12) (2026-11-29)
 
 
