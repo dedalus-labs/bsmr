@@ -37,6 +37,7 @@ use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_manifest::SyncMode;
 use crate::commands::go_manifest::SyncReport;
+use crate::commands::go_manifest::refuse_in_tree_manifests;
 use crate::commands::go_manifest::sync_manifests;
 use crate::commands::go_toolchain;
 
@@ -233,7 +234,7 @@ fn sync_module(
     buildfile_override: Option<&str>,
     ctx: &ClientCommandContext<'_>,
 ) -> bsmr_error::Result<(usize, SyncReport)> {
-    let _buildfile = resolve_buildfile(buildfile_override, tags, ctx)?;
+    let buildfile = resolve_buildfile(buildfile_override, tags, ctx)?;
     let root = std::fs::canonicalize(module_dir).map_err(|error| GoCommandError::Io {
         operation: "canonicalize synchronization root",
         path: module_dir.to_owned(),
@@ -266,6 +267,7 @@ fn sync_module(
     };
     let (cell_name, cell_root, module_rel) = module_cell_context(&root, project_root)?;
     let graph = GoGraph::from_go_list(&output, &cell_root, "")?;
+    refuse_in_tree_manifests(&cell_root, &buildfile, &graph)?;
     let state_dir = go_manifests_directory(project_root.root())?;
     let report = sync_manifests(
         state_dir.as_path(),
@@ -442,7 +444,6 @@ fn module_cell_context(
         })?;
     Ok((cell.as_str().to_owned(), cell_root, module_rel))
 }
-
 
 /// Resolves the generator destination from the active cell configuration.
 fn resolve_buildfile(
