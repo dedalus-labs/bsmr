@@ -166,7 +166,7 @@ repository, then create and run the corpus:
 
 ```shell
 bsmr build root//:__bsmr_uv_distribution root//:__bsmr_python_distribution \
-  --show-full-json-output
+  --show-output=json
 
 BSMR_BENCH_CORPUS_ROOT=/tmp/bsmr-python-corpus \
 BSMR_BENCH_UV=/absolute/path/from/the/json/uv \

@@ -9,6 +9,45 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.12](https://github.com/dedalus-labs/bsmr/compare/v0.0.11...v0.0.12) (2026-11-29)
+
+
+### Features
+
+* **go:** load generated Go manifests from the user state root ([#484](https://github.com/dedalus-labs/bsmr/issues/484)) ([93fe9a6](https://github.com/dedalus-labs/bsmr/commit/93fe9a6bcbf9e362ad14db7f26d4d964b8df9dbb))
+* **go:** support nested Go modules from monorepo root ([#500](https://github.com/dedalus-labs/bsmr/issues/500)) ([2f59e26](https://github.com/dedalus-labs/bsmr/commit/2f59e26a3ee9bb15c15f3f2d0534f952e46507e9))
+* **go:** write Go manifests to state root and auto-sync on build ([#499](https://github.com/dedalus-labs/bsmr/issues/499)) ([7fa90fe](https://github.com/dedalus-labs/bsmr/commit/7fa90fe13ca8913bbd89a45e0602462f66a16a84))
+* **init:** write only non-default settings in .bsmr ([#483](https://github.com/dedalus-labs/bsmr/issues/483)) ([7507843](https://github.com/dedalus-labs/bsmr/commit/7507843fd2d2b7cd38f29334811e293fc006a710))
+* **rust:** add verified Linux host bwrap declared-input executor ([#497](https://github.com/dedalus-labs/bsmr/issues/497)) ([5cfca5f](https://github.com/dedalus-labs/bsmr/commit/5cfca5fdc0a5f02b3b74adc369dda49ed7022501))
+* **rust:** add verified macOS Seatbelt declared-input executor ([#486](https://github.com/dedalus-labs/bsmr/issues/486)) ([ab15d58](https://github.com/dedalus-labs/bsmr/commit/ab15d582b718f86b5e5b78f9557238505989d30f))
+* **rust:** cache verified system-toolchain compiles ([#428](https://github.com/dedalus-labs/bsmr/issues/428)) ([255ea6d](https://github.com/dedalus-labs/bsmr/commit/255ea6d8203ee7b94feb5bb3cc994e16c061ec15))
+* **rust:** observe verified compilers before graph reuse ([#433](https://github.com/dedalus-labs/bsmr/issues/433)) ([cee1f3f](https://github.com/dedalus-labs/bsmr/commit/cee1f3f5ee88fb8bb6199c74f91bd7ac1f22de71))
+* **rust:** plumb per-action declared_inputs_only sandbox routing ([#496](https://github.com/dedalus-labs/bsmr/issues/496)) ([5625e1a](https://github.com/dedalus-labs/bsmr/commit/5625e1a986b8bbdde5efb156bf2a2f93f52aa37f))
+* **state:** reclaim action tmp dirs and bound checkouts and http-v1 ([#491](https://github.com/dedalus-labs/bsmr/issues/491)) ([431bd1b](https://github.com/dedalus-labs/bsmr/commit/431bd1b08245f497150ea40e1552caf7fbb9556b))
+* **typescript:** add deterministic PATH/HOME, dist-script workspace deps, and test_inputs ([#489](https://github.com/dedalus-labs/bsmr/issues/489)) ([b829762](https://github.com/dedalus-labs/bsmr/commit/b8297627d32f33f20b3a1a1c78560e6271ff1add))
+
+
+### Bug Fixes
+
+* **build:** report commit-bearing dev versions for unreleased builds ([#429](https://github.com/dedalus-labs/bsmr/issues/429)) ([45bd47d](https://github.com/dedalus-labs/bsmr/commit/45bd47dc34963d073f92959714a1a8e33b3416a2))
+* **build:** report unchanged cached outputs as up to date ([#430](https://github.com/dedalus-labs/bsmr/issues/430)) ([226c70b](https://github.com/dedalus-labs/bsmr/commit/226c70b0e21a358d098776e8872cb7c912bc1224))
+* **cli:** shrink help to core commands, delete legacy flags, and clean help text ([#493](https://github.com/dedalus-labs/bsmr/issues/493)) ([63b3e1e](https://github.com/dedalus-labs/bsmr/commit/63b3e1e82bbbd65c35270f4aeaadca813139dcfd))
+* **cli:** unify --show-output and print real paths in repro commands ([#494](https://github.com/dedalus-labs/bsmr/issues/494)) ([8d21861](https://github.com/dedalus-labs/bsmr/commit/8d218618edd9bc089f5700e76d89a0da9ead214d))
+* **daemon:** exit after 15m idle, pause timer during active commands, and disambiguate process title ([#490](https://github.com/dedalus-labs/bsmr/issues/490)) ([15587a6](https://github.com/dedalus-labs/bsmr/commit/15587a68819579fe8b027cc61509dee09e111bb8))
+* **daemon:** never dial a daemon record whose lock is not held ([#506](https://github.com/dedalus-labs/bsmr/issues/506)) ([0f47c9f](https://github.com/dedalus-labs/bsmr/commit/0f47c9f235190ca278021d967a668a88c42fa842))
+* **errors:** make user-facing errors actionable and strip internal names ([#495](https://github.com/dedalus-labs/bsmr/issues/495)) ([fcc237b](https://github.com/dedalus-labs/bsmr/commit/fcc237bec89fd9d73ea795ce4c270c37aab766ab))
+* **go:** emit compact manifests without copyright headers ([#477](https://github.com/dedalus-labs/bsmr/issues/477)) ([ce4a307](https://github.com/dedalus-labs/bsmr/commit/ce4a307a5989db67e82848cdd8564975918d9ed5))
+* **go:** refuse generated manifests left in the project tree ([#503](https://github.com/dedalus-labs/bsmr/issues/503)) ([cc53d45](https://github.com/dedalus-labs/bsmr/commit/cc53d45feedeac02a8450dcf1bff194831b13c61))
+* **go:** retain upstream lexer attribution and license ([#476](https://github.com/dedalus-labs/bsmr/issues/476)) ([6277bc4](https://github.com/dedalus-labs/bsmr/commit/6277bc41a9088100bf3432c2748bc4285ef98c8f))
+* **go:** stop deleting tracked files during toolchain setup ([#479](https://github.com/dedalus-labs/bsmr/issues/479)) ([179472d](https://github.com/dedalus-labs/bsmr/commit/179472d1c9476523fa590e936bd7492af8adea69))
+* **python:** support polyglot roots, directory aliases, lockfile hints, and case-insensitive wheel metadata ([#488](https://github.com/dedalus-labs/bsmr/issues/488)) ([d970568](https://github.com/dedalus-labs/bsmr/commit/d97056897f4f7aad50fcd7bce6204e6e8872dc5d))
+* **re:** populate Action.platform per REAPI v2.2 ([#480](https://github.com/dedalus-labs/bsmr/issues/480)) ([477f5ab](https://github.com/dedalus-labs/bsmr/commit/477f5ab0418c4493def48db71629728547c74d26))
+* **rust:** fix macOS tar symlink mode, sysroot rust-objcopy, and Python 3.9 relpath ([#498](https://github.com/dedalus-labs/bsmr/issues/498)) ([16f0850](https://github.com/dedalus-labs/bsmr/commit/16f0850d72dbd9b6d52d3d141401578c9952652c))
+* **rust:** verify generated inputs against hashed action files ([#432](https://github.com/dedalus-labs/bsmr/issues/432)) ([7bc5efe](https://github.com/dedalus-labs/bsmr/commit/7bc5efecc9f7dcdb99e3b27199b271873af1278c))
+* **test:** fail when no tests ran ([#485](https://github.com/dedalus-labs/bsmr/issues/485)) ([7fb4063](https://github.com/dedalus-labs/bsmr/commit/7fb4063274ea047d88889e2e8487172df6cf1948))
+* unbreak self-host CI after the show-output and root-defaults changes ([#526](https://github.com/dedalus-labs/bsmr/issues/526)) ([2e6d241](https://github.com/dedalus-labs/bsmr/commit/2e6d2414fa31d7a59221682688c30ac8d1744b96))
+* **watcher:** ignore node_modules and isolate pnpm/rust graph inputs ([#487](https://github.com/dedalus-labs/bsmr/issues/487)) ([97b2f7c](https://github.com/dedalus-labs/bsmr/commit/97b2f7cc0b333bf926063b4c5421007764c70f22))
+
 ## [0.0.11](https://github.com/dedalus-labs/bsmr/compare/v0.0.10...v0.0.11) (2026-11-29)
 
 
