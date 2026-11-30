@@ -404,7 +404,9 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                         source.push_str(
                             &bsmr_common::rust_graph::dice::build_file(self.ctx, package).await?,
                         );
-                        if package.cell_relative_path().is_empty() {
+                        if bsmr_common::rust_graph::dice::is_workspace_root(self.ctx, package)
+                            .await?
+                        {
                             source.push_str(
                                 &bsmr_common::rust_graph::checkout::render(self.ctx, package)
                                     .await?,
