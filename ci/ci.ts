@@ -68,8 +68,7 @@ const setupGo = {
 } as const;
 const setupUv = {
 	name: "Set up uv",
-	uses: "astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d",
-	with: { version: "0.13.10", "enable-cache": false },
+	run: command({ file: "pipx", args: ["install", "uv==0.13.10"] }),
 } as const;
 const rustToolchain = "nightly-2026-04-11";
 const installRust = {
