@@ -194,7 +194,6 @@ async function verifyDefaultPlatformCache(bsmr: string, exampleDir: string, root
 		`[bsmr_re_client]
 cas_address = grpc://127.0.0.1:50051
 action_cache_address = grpc://127.0.0.1:50051
-tls = false
 instance_name = main
 `,
 	);
@@ -234,7 +233,28 @@ instance_name = main
 			assert.equal(run2.get(stage), "Cache", `default-platform run 2 ${stage} must hit the remote action cache`);
 		}
 
-		process.stdout.write("nativelink (default platform): PASS (run 1 local: 4, run 2 remote cache hits: 4)\n");
+		// A `tls` that contradicts the addresses' scheme is rejected before any connection.
+		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["kill"]);
+		writeFileSync(
+			join(projectDir, ".bsmr"),
+			`[bsmr_re_client]
+address = grpc://127.0.0.1:50051
+tls = true
+instance_name = main
+`,
+		);
+		await assert.rejects(
+			() => runBsmr(bsmr, projectDir, isolationDir, cache2, ["build", "//tests:tests", "--console", "simple"]),
+			(error: unknown) => {
+				const stderr = error instanceof Error && "stderr" in error ? String(error.stderr) : String(error);
+				assert.match(stderr, /contradicts the `grpc:\/\/` addresses/, `expected a scheme conflict error, got:\n${stderr}`);
+				return true;
+			},
+		);
+
+		process.stdout.write(
+			"nativelink (default platform): PASS (run 1 local: 4, run 2 remote cache hits: 4, scheme sets plaintext, tls conflict rejected)\n",
+		);
 	} finally {
 		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["clean"]).catch(() => undefined);
 		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["kill"]).catch(() => undefined);
@@ -265,7 +285,6 @@ root = .
 
 [bsmr_re_client]
 address = grpc://127.0.0.1:50051
-tls = false
 instance_name = main
 
 [build]

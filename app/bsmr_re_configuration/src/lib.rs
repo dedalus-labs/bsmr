@@ -58,7 +58,8 @@ pub struct BsmrOssReConfiguration {
     pub engine_address: Option<String>,
     /// Address for RBE Action Cache service.
     pub action_cache_address: Option<String>,
-    /// Whether to use TLS to interact with remote execution.
+    /// Whether to use TLS to interact with remote execution. An address's `grpc://` or `grpcs://`
+    /// scheme decides it; `tls` applies only to addresses without one.
     pub tls: bool,
     /// Path to a CA certificates bundle. This must be PEM-encoded. If none is set, a default
     /// bundle will be used.
@@ -138,6 +139,63 @@ impl FromStr for HttpHeader {
     }
 }
 
+/// A `[bsmr_re_client]` transport that addresses and `tls` contradict.
+#[derive(Debug, bsmr_error::Error)]
+#[bsmr(tag = Input)]
+pub enum ReTransportError {
+    /// One address says `grpc://` and another says `grpcs://`.
+    #[error(
+        "`[bsmr_re_client]` addresses mix `grpc://` (plaintext) and `grpcs://` (TLS); use one \
+         scheme for every service"
+    )]
+    MixedSchemes,
+
+    /// `tls` contradicts the scheme every address states.
+    #[error(
+        "`[bsmr_re_client] tls = {configured}` contradicts the `{scheme}://` addresses; \
+         `grpc://` is plaintext and `grpcs://` is TLS, so remove `tls`"
+    )]
+    SchemeConflict {
+        configured: bool,
+        scheme: &'static str,
+    },
+}
+
+/// Returns the transport an address's scheme states: `grpc://` is plaintext and `grpcs://` is
+/// TLS, the same convention Bazel uses. Other spellings state nothing.
+fn scheme_tls(address: &str) -> Option<bool> {
+    if address.starts_with("grpcs://") {
+        Some(true)
+    } else if address.starts_with("grpc://") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Decides TLS from the addresses' schemes, then from `tls`, then TLS for scheme-less addresses.
+fn resolve_tls<'a>(
+    addresses: impl Iterator<Item = &'a String>,
+    configured: Option<bool>,
+) -> Result<bool, ReTransportError> {
+    let stated: std::collections::BTreeSet<bool> =
+        addresses.filter_map(|address| scheme_tls(address)).collect();
+    let mut stated = stated.into_iter();
+    match (stated.next(), stated.next(), configured) {
+        (Some(_), Some(_), _) => Err(ReTransportError::MixedSchemes),
+        (Some(scheme), None, Some(configured)) if scheme != configured => {
+            Err(ReTransportError::SchemeConflict {
+                configured,
+                scheme: if scheme { "grpcs" } else { "grpc" },
+            })
+        }
+        (Some(scheme), None, _) => Ok(scheme),
+        (None, _, Some(configured)) => Ok(configured),
+        // A scheme-less address is a remote service, which is reached over TLS.
+        (None, _, None) => Ok(true),
+    }
+}
+
 impl BsmrOssReConfiguration {
     /// Returns whether any REAPI service endpoint address is configured.
     pub fn has_any_address(&self) -> bool {
@@ -189,17 +247,18 @@ impl BsmrOssReConfiguration {
     pub fn from_bsmr_config(bsmr_config: &BsmrConfig) -> bsmr_error::Result<Self> {
         let (cas_address, engine_address, action_cache_address) =
             Self::parse_addresses(&mut &*bsmr_config)?;
+        let configured_tls = bsmr_config.parse(BsmrconfigKeyRef {
+            section: BSMR_RE_CLIENT_CFG_SECTION,
+            property: "tls",
+        })?;
+        let addresses = [&cas_address, &engine_address, &action_cache_address];
+        let tls = resolve_tls(addresses.into_iter().flatten(), configured_tls)?;
 
         Ok(Self {
             cas_address,
             engine_address,
             action_cache_address,
-            tls: bsmr_config
-                .parse(BsmrconfigKeyRef {
-                    section: BSMR_RE_CLIENT_CFG_SECTION,
-                    property: "tls",
-                })?
-                .unwrap_or(true),
+            tls,
             tls_ca_certs: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "tls_ca_certs",
