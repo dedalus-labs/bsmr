@@ -42,7 +42,7 @@ dependency's own `[deps]` the same way. One name resolves to one source, and
 every requirement on the path must match. A `git` dependency cannot declare a
 `dir` dependency, because that directory exists only on its author's machine.
 `bsmr.lock` records each dependency's source, exact version, Git commit, and
-tree.
+tree, and for a `git` dependency the tag it was fetched by.
 
 ```console
 bsmr deps verify
@@ -50,11 +50,18 @@ bsmr build //...
 ```
 
 Builds verify `bsmr.lock` before resolving any target and never write it or
-choose a newer version. A locked commit missing from `~/.bsmr/git-v1` is
-fetched by its exact ID, and its tree must match the lock. A project that
-declares dependencies without a lock, or whose dependencies moved, fails with
-an instruction to run `bsmr deps update`. A project without `bsmr.toml` and
-`bsmr.lock` skips the check.
+choose a newer version. A locked tag missing from `~/.bsmr/git-v1` is fetched,
+and it must still name the locked commit, whose tree must match the lock. A tag
+already in the cache was checked when it was fetched, so verifying needs no
+network. A project that declares dependencies without a lock, or whose
+dependencies moved, fails with an instruction to run `bsmr deps update`. A
+project without `bsmr.toml` and `bsmr.lock` skips the check.
+
+The lock verifies what each dependency is. It does not choose what the build
+reads: a `dir` dependency's checkout must match its locked tree, and the build
+compiles the sources the project's cells point at. A `git` dependency is
+verified in the cache, but the build does not read it from there, so a cell
+that builds that dependency must point at a checkout of the locked commit.
 
 Uncommitted edits in a `dir` checkout build normally. `bsmr deps verify --json`
 lists those dependencies under `dirty`.

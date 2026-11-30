@@ -21,6 +21,7 @@ use super::LockedDependency;
 use super::PROJECT_MANIFEST_FILE;
 use super::ProjectManifest;
 use super::Source;
+use super::git::Checkout;
 use super::git::GitCache;
 use super::git::read_checkout;
 
@@ -73,6 +74,8 @@ struct Found {
     locked: LockedDependency,
     /// Canonical directory or URL, so two spellings of one source compare equal.
     identity: String,
+    /// The `bsmr.toml` whose requirement chose this version.
+    required_by: String,
     /// Whether a `dir` checkout has uncommitted changes.
     dirty: bool,
 }
@@ -171,8 +174,7 @@ fn resolve_dir(
     let dir = canonical_dir(&base.join(dir))?;
     let rel = relative_dir(root, &dir)?;
     let identity = dir.display().to_string();
-    if let Some(existing) = already_found(requirement, &identity, found)? {
-        check_version(requirement, &existing.locked.version, &rel)?;
+    if seen_before(requirement, &identity, found)? {
         return Ok((None, Vec::new()));
     }
 
@@ -193,6 +195,7 @@ fn resolve_dir(
         name: requirement.name.clone(),
         dir: Some(rel),
         git: None,
+        tag: None,
         version,
         revision: checkout.revision,
         tree: checkout.tree,
@@ -200,6 +203,7 @@ fn resolve_dir(
     let next = Found {
         locked,
         identity,
+        required_by: requirement.required_by.clone(),
         dirty: checkout.dirty,
     };
     Ok((Some(next), children))
@@ -212,13 +216,12 @@ fn resolve_git(
     pinning: Pinning<'_>,
     found: &BTreeMap<String, Found>,
 ) -> Result<Step, DependencySetError> {
-    if let Some(existing) = already_found(requirement, url, found)? {
-        check_version(requirement, &existing.locked.version, url)?;
+    if seen_before(requirement, url, found)? {
         return Ok((None, Vec::new()));
     }
 
     let cache = GitCache::open(url)?;
-    let (version, checkout) = match pinning {
+    let (tag, version, checkout) = match pinning {
         Pinning::Newest => {
             let requested = &requirement.dependency.version;
             let Some((tag, version)) = cache.newest_tag(requested)? else {
@@ -228,21 +231,17 @@ fn resolve_git(
                     requirement: requested.to_string(),
                 });
             };
-            (version, cache.fetch_tag(&tag)?)
+            let checkout = cache.fetch_tag(&tag)?;
+            (tag, version, checkout)
         }
         Pinning::Locked(lock) => {
             let locked = locked_git_entry(lock, &requirement.name, url)?;
             check_version(requirement, &locked.version, url)?;
-            let checkout = cache.fetch_commit(&locked.revision)?;
-            if checkout.tree != locked.tree {
-                return Err(DependencySetError::TreeMismatch {
-                    name: requirement.name.clone(),
-                    revision: locked.revision.clone(),
-                    expected: locked.tree.clone(),
-                    actual: checkout.tree,
-                });
-            }
-            (locked.version.clone(), checkout)
+            let Some(tag) = locked.tag.clone() else {
+                unreachable!("`DependencyLock::read` rejects a Git entry without a tag");
+            };
+            let checkout = verify_locked_tag(&cache, &requirement.name, &tag, locked)?;
+            (tag, locked.version.clone(), checkout)
         }
     };
 
@@ -257,6 +256,7 @@ fn resolve_git(
         name: requirement.name.clone(),
         dir: None,
         git: Some(url.to_owned()),
+        tag: Some(tag),
         version,
         revision: checkout.revision,
         tree: checkout.tree,
@@ -264,28 +264,75 @@ fn resolve_git(
     let next = Found {
         locked,
         identity: url.to_owned(),
+        required_by: requirement.required_by.clone(),
         dirty: false,
     };
     Ok((Some(next), children))
 }
 
-/// Returns the entry for a name seen before, failing if it came from another source.
-fn already_found<'a>(
+/// Returns whether this name already resolved, failing if the earlier resolution
+/// came from another source or chose a version this requirement rejects.
+fn seen_before(
     requirement: &Requirement,
     identity: &str,
-    found: &'a BTreeMap<String, Found>,
-) -> Result<Option<&'a Found>, DependencySetError> {
+    found: &BTreeMap<String, Found>,
+) -> Result<bool, DependencySetError> {
     let Some(existing) = found.get(&requirement.name) else {
-        return Ok(None);
+        return Ok(false);
     };
     if existing.identity != identity {
         return Err(DependencySetError::ConflictingSource {
             name: requirement.name.clone(),
             first: existing.identity.clone(),
+            first_by: existing.required_by.clone(),
             second: identity.to_owned(),
+            second_by: requirement.required_by.clone(),
         });
     }
-    Ok(Some(existing))
+    if !requirement
+        .dependency
+        .version
+        .matches(&existing.locked.version)
+    {
+        return Err(DependencySetError::ConflictingRequirements {
+            name: requirement.name.clone(),
+            version: existing.locked.version.to_string(),
+            chosen_by: existing.required_by.clone(),
+            requirement: requirement.dependency.version.to_string(),
+            required_by: requirement.required_by.clone(),
+        });
+    }
+    Ok(true)
+}
+
+/// Checks that the cached or freshly fetched `tag` still names the locked commit and tree.
+fn verify_locked_tag(
+    cache: &GitCache,
+    name: &str,
+    tag: &str,
+    locked: &LockedDependency,
+) -> Result<Checkout, DependencySetError> {
+    let checkout = cache.locked_tag(tag)?;
+    let cache_path = cache.path().display().to_string();
+    if checkout.revision != locked.revision {
+        return Err(DependencySetError::TagMoved {
+            name: name.to_owned(),
+            tag: tag.to_owned(),
+            expected: locked.revision.clone(),
+            actual: checkout.revision,
+            cache: cache_path,
+        });
+    }
+    if checkout.tree != locked.tree {
+        return Err(DependencySetError::TreeMismatch {
+            name: name.to_owned(),
+            revision: locked.revision.clone(),
+            expected: locked.tree.clone(),
+            actual: checkout.tree,
+            cache: cache_path,
+        });
+    }
+    Ok(checkout)
 }
 
 /// Returns the locked entry of a Git dependency, failing if it is missing or from another URL.
