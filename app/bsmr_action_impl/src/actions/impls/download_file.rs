@@ -72,7 +72,6 @@ pub(crate) struct UnregisteredDownloadFileAction {
     checksum: Checksum,
     size_bytes: Option<u64>,
     url: Arc<str>,
-    vpnless_url: Option<Arc<str>>,
     is_executable: bool,
 }
 
@@ -81,14 +80,12 @@ impl UnregisteredDownloadFileAction {
         checksum: Checksum,
         size_bytes: Option<u64>,
         url: Arc<str>,
-        vpnless_url: Option<Arc<str>>,
         is_executable: bool,
     ) -> Self {
         Self {
             checksum,
             size_bytes,
             url,
-            vpnless_url,
             is_executable,
         }
     }

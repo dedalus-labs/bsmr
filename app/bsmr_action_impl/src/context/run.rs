@@ -35,7 +35,6 @@ use bsmr_build_api::interpreter::rule_defs::provider::builtin::run_info::RunInfo
 use bsmr_build_api::interpreter::rule_defs::provider::builtin::worker_run_info::WorkerRunInfo;
 use bsmr_core::category::CategoryRef;
 use bsmr_core::deferred::base_deferred_key::BaseDeferredKey;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RemoteExecutorDependency;
 use bsmr_error::BsmrErrorContext;
 use bsmr_error::conversion::from_any_with_tag;
@@ -279,16 +278,12 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
         #[starlark(require = named)] exe: Option<
             Either<ValueOf<'v, &'v WorkerRunInfo<'v>>, ValueOf<'v, &'v RunInfo<'v>>>,
         >,
-        #[starlark(require = named, default = false)] unique_input_inodes: bool,
         #[starlark(require = named, default = NoneOr::None)] error_handler: NoneOr<
             StarlarkCallable<'v>,
         >,
         eval: &mut Evaluator<'v, '_, '_>,
         #[starlark(require = named, default=UnpackList::default())]
         remote_execution_dependencies: UnpackList<SmallMap<&'v str, &'v str>>,
-        #[starlark(require = named, default=UnpackList::default())] re_gang_workers: UnpackList<
-            SmallMap<&'v str, &'v str>,
-        >,
         #[starlark(require = named, default = NoneOr::None)] timeout_seconds: NoneOr<u32>,
         #[starlark(require = named, default = NoneOr::None)] meta_internal_extra_params: NoneOr<
             DictRef<'v>,
@@ -573,11 +568,6 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
             .map(RemoteExecutorDependency::parse)
             .collect::<bsmr_error::Result<ThinBoxSlice<RemoteExecutorDependency>>>()?;
 
-        let re_gang_workers = re_gang_workers
-            .into_iter()
-            .map(ReGangWorker::parse)
-            .collect::<bsmr_error::Result<ThinBoxSlice<ReGangWorker>>>()?;
-
         let extra_params =
             parse_meta_internal_extra_params(meta_internal_extra_params.into_option())?;
 
@@ -620,9 +610,7 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
             allow_dep_file_cache_upload,
             allow_offline_output_cache,
             force_full_hybrid_if_capable,
-            unique_input_inodes,
             remote_execution_dependencies: re_dependencies,
-            re_gang_workers,
             meta_internal_extra_params: extra_params,
             expected_eligible_for_dedupe: expect_eligible_for_dedupe.into_option(),
             timeout,

@@ -65,7 +65,6 @@ use bsmr_core::category::CategoryRef;
 use bsmr_core::content_hash::ContentBasedPathHash;
 use bsmr_core::deferred::base_deferred_key::BaseDeferredKey;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RemoteExecutorDependency;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::output_path::BuildArtifactPath;
@@ -260,9 +259,7 @@ pub(crate) struct UnregisteredRunAction {
     pub(crate) allow_dep_file_cache_upload: bool,
     pub(crate) allow_offline_output_cache: bool,
     pub(crate) force_full_hybrid_if_capable: bool,
-    pub(crate) unique_input_inodes: bool,
     pub(crate) remote_execution_dependencies: ThinBoxSlice<RemoteExecutorDependency>,
-    pub(crate) re_gang_workers: ThinBoxSlice<ReGangWorker>,
     pub(crate) meta_internal_extra_params: Arc<MetaInternalExtraParams>,
     pub(crate) expected_eligible_for_dedupe: Option<bool>,
     pub(crate) timeout: Option<Duration>,
@@ -1269,9 +1266,7 @@ impl RunAction {
             .with_low_pass_filter(self.inner.low_pass_filter)
             .with_outputs_cleanup(!self.inner.no_outputs_cleanup)
             .with_force_full_hybrid_if_capable(self.inner.force_full_hybrid_if_capable)
-            .with_unique_input_inodes(self.inner.unique_input_inodes)
             .with_remote_execution_dependencies(self.inner.remote_execution_dependencies.to_vec())
-            .with_re_gang_workers(self.inner.re_gang_workers.to_vec())
             .with_meta_internal_extra_params(self.inner.meta_internal_extra_params.clone())
             .with_outputs_for_error_handler(outputs_for_error_handler)
             .with_declared_inputs_only(self.inner.declared_inputs_only);

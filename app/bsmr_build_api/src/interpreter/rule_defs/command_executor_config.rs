@@ -27,7 +27,6 @@ use bsmr_core::execution_types::executor_config::HybridExecutionLevel;
 use bsmr_core::execution_types::executor_config::LocalExecutorOptions;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
 use bsmr_core::execution_types::executor_config::PathSeparatorKind;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RePlatformFields;
 use bsmr_core::execution_types::executor_config::RemoteEnabledExecutor;
 use bsmr_core::execution_types::executor_config::RemoteEnabledExecutorOptions;
@@ -111,7 +110,6 @@ pub fn register_command_executor_config(builder: &mut GlobalsBuilder) {
     /// * `network_access`: Network access policy for commands using this executor. Supports `all`, `none`, `loopback`, `strict`, and `private`.
     /// * `remote_execution_resource_units`: The resources (eg. GPUs) to use for remote execution
     /// * `remote_execution_dependencies`: Dependencies for remote execution for this platform
-    /// * `remote_execution_gang_workers`: Gang workers for gang scheduling in remote execution (enumerated gang spec)
     /// * `meta_internal_extra_params`: Json dict of extra params to pass to RE related to Meta internal infra.
     ///   Supports the following keys:
     ///   - `remote_execution_policy`: Policy settings for remote execution
@@ -148,8 +146,6 @@ pub fn register_command_executor_config(builder: &mut GlobalsBuilder) {
         remote_execution_resource_units: NoneOr<i64>,
         #[starlark(default=UnpackList::default(), require = named)]
         remote_execution_dependencies: UnpackList<SmallMap<&'v str, &'v str>>,
-        #[starlark(default=UnpackList::default(), require = named)]
-        remote_execution_gang_workers: UnpackList<SmallMap<&'v str, &'v str>>,
         #[starlark(default = NoneOr::None, require = named)] meta_internal_extra_params: NoneOr<
             DictRef<'v>,
         >,
@@ -191,11 +187,6 @@ pub fn register_command_executor_config(builder: &mut GlobalsBuilder) {
                 .into_iter()
                 .map(RemoteExecutorDependency::parse)
                 .collect::<bsmr_error::Result<Vec<RemoteExecutorDependency>>>()?;
-
-            let re_gang_workers = remote_execution_gang_workers
-                .into_iter()
-                .map(ReGangWorker::parse)
-                .collect::<bsmr_error::Result<Vec<ReGangWorker>>>()?;
 
             let extra_params =
                 parse_meta_internal_extra_params(meta_internal_extra_params.into_option())?;
@@ -312,7 +303,6 @@ pub fn register_command_executor_config(builder: &mut GlobalsBuilder) {
                         remote_cache_enabled,
                         remote_dep_file_cache_enabled,
                         dependencies: re_dependencies,
-                        gang_workers: re_gang_workers,
                         meta_internal_extra_params: extra_params,
                         priority,
                     })
@@ -330,7 +320,6 @@ pub fn register_command_executor_config(builder: &mut GlobalsBuilder) {
                         remote_cache_enabled: true,
                         remote_dep_file_cache_enabled,
                         dependencies: re_dependencies,
-                        gang_workers: re_gang_workers,
                         meta_internal_extra_params: extra_params,
                         priority,
                     })

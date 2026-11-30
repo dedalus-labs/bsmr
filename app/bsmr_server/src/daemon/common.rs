@@ -29,7 +29,6 @@ use bsmr_core::execution_types::executor_config::HybridExecutionLevel;
 use bsmr_core::execution_types::executor_config::LocalExecutorOptions;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
 use bsmr_core::execution_types::executor_config::PathSeparatorKind;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RePlatformFields;
 use bsmr_core::execution_types::executor_config::RemoteEnabledExecutor;
 use bsmr_core::execution_types::executor_config::RemoteEnabledExecutorOptions;
@@ -295,7 +294,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                                    re_action_key: &Option<String>,
                                    remote_cache_enabled: bool,
                                    dependencies: &[RemoteExecutorDependency],
-                                   gang_workers: &[ReGangWorker],
                                    priority: Option<i32>| {
             ReExecutor {
                 artifact_fs: artifact_fs.clone(),
@@ -313,7 +311,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 materialize_failed_inputs: self.materialize_failed_inputs,
                 materialize_failed_outputs: self.materialize_failed_outputs,
                 dependencies: dependencies.to_vec(),
-                gang_workers: gang_workers.to_vec(),
                 deduplicate_get_digests_ttl_calls: self.deduplicate_get_digests_ttl_calls,
                 output_trees_download_config: self.output_trees_download_config.dupe(),
                 priority,
@@ -417,7 +414,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                                 &remote_options.re_action_key,
                                 remote_options.remote_cache_enabled,
                                 &remote_options.dependencies,
-                                &remote_options.gang_workers,
                                 remote_options.priority,
                             )))
                         }
@@ -436,7 +432,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                                 &remote_options.re_action_key,
                                 remote_options.remote_cache_enabled,
                                 &remote_options.dependencies,
-                                &remote_options.gang_workers,
                                 remote_options.priority,
                             );
                             let executor_preference = self.strategy.hybrid_preference();
@@ -586,7 +581,6 @@ pub fn get_default_executor_config(host_platform: HostPlatformOverride) -> Comma
             remote_cache_enabled: true,
             remote_dep_file_cache_enabled: false,
             dependencies: vec![],
-            gang_workers: vec![],
             meta_internal_extra_params: MetaInternalExtraParams::default_arc(),
             priority: None,
         })

@@ -22,7 +22,6 @@ use bsmr_common::file_ops::metadata::TrackedFileDigest;
 use bsmr_core::execution_types::executor_config::CommandGenerationOptions;
 use bsmr_core::execution_types::executor_config::ExecutorNetworkAccess;
 use bsmr_core::execution_types::executor_config::OutputPathsBehavior;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RemoteExecutorDependency;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
@@ -290,9 +289,7 @@ impl CommandExecutor {
                 digest_config,
                 self.0.options.output_paths_behavior,
                 network_access,
-                request.unique_input_inodes(),
                 request.remote_execution_dependencies(),
-                request.re_gang_workers(),
                 request.remote_worker(),
             )?;
 
@@ -314,9 +311,7 @@ fn re_create_action(
     digest_config: DigestConfig,
     output_paths_behavior: OutputPathsBehavior,
     network_access: Option<ExecutorNetworkAccess>,
-    unique_input_inodes: bool,
     remote_execution_dependencies: &Vec<RemoteExecutorDependency>,
-    re_gang_workers: &Vec<ReGangWorker>,
     worker: &Option<RemoteWorkerSpec>,
 ) -> bsmr_error::Result<PreparedAction> {
     let (worker_tool_init_action, command_args) = if let Some(worker) = worker {
@@ -422,8 +417,6 @@ fn re_create_action(
         ..Default::default()
     };
 
-    let _unused = unique_input_inodes;
-
     let action_and_blobs = action_and_blobs.build(&action);
 
     Ok(PreparedAction {
@@ -433,7 +426,6 @@ fn re_create_action(
             .platform
             .expect("We did put a platform a few lines up"),
         remote_execution_dependencies: remote_execution_dependencies.to_owned(),
-        re_gang_workers: re_gang_workers.to_owned(),
         worker_tool_init_action,
         network_access: network_access.map(NetworkAccess::from),
     })

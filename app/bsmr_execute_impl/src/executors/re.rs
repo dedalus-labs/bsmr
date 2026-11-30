@@ -20,7 +20,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RemoteExecutorDependency;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::project::ProjectRoot;
@@ -95,7 +94,6 @@ pub struct ReExecutor {
     pub materialize_failed_inputs: bool,
     pub materialize_failed_outputs: bool,
     pub dependencies: Vec<RemoteExecutorDependency>,
-    pub gang_workers: Vec<ReGangWorker>,
     pub deduplicate_get_digests_ttl_calls: bool,
     pub output_trees_download_config: OutputTreesDownloadConfig,
     pub priority: Option<i32>,
@@ -161,7 +159,6 @@ impl ReExecutor {
         action_digest: &ActionDigest,
         platform: &RE::Platform,
         dependencies: impl IntoIterator<Item = &'a RemoteExecutorDependency>,
-        re_gang_workers: &[bsmr_core::execution_types::executor_config::ReGangWorker],
         meta_internal_extra_params: &MetaInternalExtraParams,
         worker_tool_action_digest: Option<ActionDigest>,
     ) -> ControlFlow<CommandExecutionResult, (CommandExecutionManager, ExecuteResponseWithQueueStats)>
@@ -176,7 +173,6 @@ impl ReExecutor {
             action_digest.dupe(),
             platform,
             dependencies,
-            re_gang_workers,
             identity,
             &mut manager,
             self.skip_cache_read,
@@ -345,7 +341,6 @@ impl PreparedCommandExecutor for ReExecutor {
                     action_and_blobs,
                     platform,
                     remote_execution_dependencies,
-                    re_gang_workers,
                     worker_tool_init_action,
                     network_access: _,
                 },
@@ -405,13 +400,6 @@ impl PreparedCommandExecutor for ReExecutor {
 
         let execution_time = TimeSpan::start_now();
 
-        let re_gang_workers: Vec<_> = self
-            .gang_workers
-            .iter()
-            .chain(re_gang_workers.iter())
-            .cloned()
-            .collect();
-
         let (manager, response) = self
             .re_execute(
                 manager,
@@ -422,7 +410,6 @@ impl PreparedCommandExecutor for ReExecutor {
                 self.dependencies
                     .iter()
                     .chain(remote_execution_dependencies.iter()),
-                &re_gang_workers,
                 command.request.meta_internal_extra_params(),
                 worker_tool_action_digest,
             )
