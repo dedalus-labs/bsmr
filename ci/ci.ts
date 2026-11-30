@@ -68,7 +68,8 @@ const setupGo = {
 } as const;
 const setupUv = {
 	name: "Set up uv",
-	run: command({ file: "pipx", args: ["install", "uv==0.13.10"] }),
+	uses: "astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d",
+	with: { version: "0.13.10", "enable-cache": false },
 } as const;
 const rustToolchain = "nightly-2026-04-11";
 const installRust = {
@@ -405,38 +406,39 @@ export const ci = workflow({
 			env: rustEnvironment,
 			steps: [
 				...buildEngine(saveRustCache),
+				setupUv,
 				{
 					name: "Verify materializer presence checks",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
-					run: command({ file: "pipx", args: ["run", "--spec", "uv==0.13.4", "uv", "run", "--python", "3.12", "--with", "pytest==9.0.2", "pytest", "-q", "test/materializer/test_presence.py"] }),
+					run: command({ file: "uv", args: ["run", "--python", "3.12", "--with", "pytest==9.0.2", "pytest", "-q", "test/materializer/test_presence.py"] }),
 				},
 				{
 					name: "Verify shared user stores",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
-					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/stores/test_user.py"] }),
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/stores/test_user.py"] }),
 				},
 				{
 					name: "Verify persistent worker logs",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
-					run: command({ file: "pipx", args: ["run", "--spec", "uv==0.13.4", "uv", "run", "--python", "3.12", "--with", "pytest==9.0.2", "--with", "grpcio==1.76.0", "--with", "grpcio-tools==1.76.0", "pytest", "-q", "test/stores/test_workers.py"] }),
+					run: command({ file: "uv", args: ["run", "--python", "3.12", "--with", "pytest==9.0.2", "--with", "grpcio==1.76.0", "--with", "grpcio-tools==1.76.0", "pytest", "-q", "test/stores/test_workers.py"] }),
 				},
 				{
 					name: "Verify Cargo user store",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
-					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/stores/test_cargo.py"] }),
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/stores/test_cargo.py"] }),
 				},
 				{
 					name: "Verify clean checkout outputs",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
-					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_clean_checkout.py"] }),
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/output/test_clean_checkout.py"] }),
 				},
 				setupGo,
-				setupUv,
 				{
 					name: "Verify first-run init builds",
 					run: command({ file: "python3", args: ["test/init/first_run.py", "target/debug/bsmr"] }),
 				},
 				setupNode,
+				setupUv,
 				{
 					name: "Verify native architecture",
 					run: command({ file: "node", args: ["-e", "require('node:assert/strict').equal(process.arch, process.argv[1])", expr<string>("matrix.architecture")] }),
@@ -508,7 +510,7 @@ export const ci = workflow({
 				{
 					name: "Verify output root queries",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
-					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_root.py"] }),
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/output/test_root.py"] }),
 				},
 				{
 					name: "Verify external Rust dependencies",
@@ -522,7 +524,7 @@ export const ci = workflow({
 				{
 					name: "Verify exact Go toolchain pins",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
-					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/go/pin.py"] }),
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/go/pin.py"] }),
 				},
 				{
 					name: "Verify native Go build",
