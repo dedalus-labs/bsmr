@@ -240,10 +240,22 @@ impl REClientBuilder {
             .await
             .context("Failed to create channel config")?;
 
+        // Extract addresses first so cache-only builds can query Capabilities on the CAS endpoint
+        // without configuring an execution engine.
+        let cas_address = opts
+            .cas_address
+            .clone()
+            .context("Missing `[bsmr_re_client] cas_address` or `address` in `.bsmr`")?;
+        let action_cache_address = opts
+            .action_cache_address
+            .clone()
+            .context("Missing `[bsmr_re_client] action_cache_address` or `address` in `.bsmr`")?;
+        let engine_address = opts.engine_address.clone();
+        let capabilities_address = engine_address.as_deref().unwrap_or(&cas_address);
+
         // Create a single channel for fetching capabilities. Other channels are created
         // on-demand through the connection pool.
-        let engine_address = opts.engine_address.as_ref().context("No engine address")?;
-        let capabilities_channel = create_channel(&channel_config, engine_address)
+        let capabilities_channel = create_channel(&channel_config, capabilities_address)
             .context("Error creating Capabilities channel")?;
 
         let interceptor = InjectHeadersInterceptor::new(&opts.http_headers)?;
@@ -302,13 +314,6 @@ impl REClientBuilder {
             None
         };
 
-        // Extract addresses
-        let cas_address = opts.cas_address.clone().context("No CAS address")?;
-        let action_cache_address = opts
-            .action_cache_address
-            .clone()
-            .context("No action cache address")?;
-
         // Create connection pool
         let min_connections = opts.min_connections.unwrap_or(1).max(1);
         let max_connections = opts.max_connections.unwrap_or(100).max(min_connections);
@@ -335,7 +340,7 @@ impl REClientBuilder {
             max_decoding_msg_size,
             interceptor,
             cas_address,
-            engine_address.clone(),
+            engine_address,
             action_cache_address,
         ))
     }
@@ -481,7 +486,7 @@ pub struct REClient {
     max_decoding_msg_size: usize,
     interceptor: InjectHeadersInterceptor,
     cas_address: String,
-    engine_address: String,
+    engine_address: Option<String>,
     action_cache_address: String,
 }
 
@@ -632,7 +637,7 @@ impl REClient {
         max_decoding_msg_size: usize,
         interceptor: InjectHeadersInterceptor,
         cas_address: String,
-        engine_address: String,
+        engine_address: Option<String>,
         action_cache_address: String,
     ) -> Self {
         REClient {
@@ -1084,8 +1089,14 @@ impl REClient {
         )
     }
 
+    /// Returns a gRPC execution client, requiring `engine_address` or `address` in `[bsmr_re_client]`.
     async fn execution_client(&self) -> anyhow::Result<ExecutionClient<GrpcService>> {
-        let channel = self.pool.get(&self.engine_address).await?;
+        let engine_address = self.engine_address.as_deref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "Remote execution requires `[bsmr_re_client] engine_address` or `address` in `.bsmr`"
+            )
+        })?;
+        let channel = self.pool.get(engine_address).await?;
         Ok(ExecutionClient::new(InterceptedService::new(
             channel,
             self.interceptor.dupe(),

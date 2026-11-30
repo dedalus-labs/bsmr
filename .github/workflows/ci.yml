@@ -581,6 +581,63 @@ jobs:
         if: ${{ always() && steps.host_sentinel.outputs.created == 'true' }}
         run: sudo unlink /bsmr-host-sentinel
         shell: bash
+  golden_path:
+    name: Golden path
+    if: ${{ github.repository == 'dedalus-labs/bsmr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install nightly-2026-04-11 --profile minimal --component clippy --component llvm-tools-preview --component rust-src --no-self-update
+        shell: bash
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          prefix-key: bsmr-v1
+          save-if: false
+          shared-key: engine
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+      - name: Build BSMR
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: cargo build --locked --bin bsmr
+        shell: bash
+      - name: Install Cargo planner compiler
+        run: rustup toolchain install 1.98.0 --profile minimal --component llvm-tools-preview --no-self-update
+        shell: bash
+      - name: Restore Cargo planner cache
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        env:
+          RUSTUP_TOOLCHAIN: 1.98.0
+        with:
+          prefix-key: bsmr-v1
+          shared-key: planner
+          workspaces: tools/cargo -> target
+          save-if: false
+      - name: Build Cargo planner
+        run: rustup run 1.98.0 cargo build --locked --manifest-path tools/cargo/Cargo.toml --target-dir tools/cargo/target -j 2
+        shell: bash
+      - name: Install Cargo planner
+        run: cp tools/cargo/target/debug/bsmr-cargo target/debug/bsmr-cargo
+        shell: bash
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26.5.1
+      - name: Run golden path verification
+        run: node test/golden/run.ts target/debug/bsmr
+        shell: bash
   rust:
     name: Rust
     if: ${{ !cancelled() && github.repository == 'dedalus-labs/bsmr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}

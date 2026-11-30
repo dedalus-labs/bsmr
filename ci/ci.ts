@@ -694,6 +694,22 @@ export const ci = workflow({
 				},
 			],
 		}),
+		golden_path: job({
+			name: "Golden path",
+			if: trustedCiRun,
+			"runs-on": linuxPlatforms[0]!.selfHostRunner,
+			"timeout-minutes": 20,
+			permissions: rustPermissions,
+			env: rustEnvironment,
+			steps: [
+				...buildEngine(false),
+				setupNode,
+				{
+					name: "Run golden path verification",
+					run: command({ file: "node", args: ["test/golden/run.ts", "target/debug/bsmr"] }),
+				},
+			],
+		}),
 		rust: job({
 			name: "Rust",
 			if: and(not(cancelled()), trustedCiRun),
