@@ -85,7 +85,6 @@ rust_library(
         "root//app/bsmr_wrapper_common:bsmr_wrapper_common",
         "root//packages/rust/dice/dice:dice",
         "root//packages/rust/dice/dice_futures:dice_futures",
-        # @oss-disable[end= ]: "root//facebook/test_env_allowlist:test_env_allowlist",
         "root//packages/rust/gazebo/dupe:dupe",
         "root//packages/rust/gazebo/gazebo:gazebo",
         "root//packages/rust/gazebo/strong_hash:strong_hash",

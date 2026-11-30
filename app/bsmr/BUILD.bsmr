@@ -6,7 +6,6 @@
 # Defines build targets for app/bsmr.
 
 load("@bsmr_build//rules:rust.bzl", bsmr_rust_binary = "rust_binary")
-# @oss-disable[end= ]: load("@bsmr_build//rules:platform_utils.bzl", "platform_utils")
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 load(":transition.bzl", "bsmr_client_transition_alias")
 
@@ -175,7 +174,7 @@ bsmr_rust_binary(
     ),
 )
 
-platform_utils = None # @oss-enable
+platform_utils = None
 
 _dtp = platform_utils.get_cxx_platform_for_base_path(prelude.package_name()).target_platform if platform_utils else None
 

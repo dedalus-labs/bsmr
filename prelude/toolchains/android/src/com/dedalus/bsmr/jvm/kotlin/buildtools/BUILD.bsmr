@@ -23,7 +23,6 @@ bsmr_kotlin_library(
         "prelude//toolchains/android/test/com/dedalus/bsmr/jvm/kotlin/...",
     ],
     deps = [
-        # @oss-disable[end= ]: "upstream//fbandroid/java/com/facebook/kotlin/compilercompat:compilercompat",
         "prelude//toolchains/android/src/com/dedalus/bsmr/cd/resources/proto:javacd-model",
         "prelude//toolchains/android/src/com/dedalus/bsmr/core/build/execution/context:context",
         "prelude//toolchains/android/src/com/dedalus/bsmr/core/filesystems:filesystems",

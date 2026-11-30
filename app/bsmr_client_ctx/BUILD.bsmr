@@ -85,12 +85,10 @@ rust_library(
         "root//packages/rust/gazebo/dupe:dupe",
         "root//packages/rust/gazebo/gazebo:gazebo",
         "root//packages/rust/superconsole:superconsole",
-        # @oss-disable[end= ]: "//common/rust/shed/detect_eden:detect_eden",
     ] + select({
         "DEFAULT": [],
         "ovr_config//os:linux": [
             "bsmr_build//third-party/rust:termios",
-            # @oss-disable[end= ]: "//common/rust/identity:identity_env",
         ],
         "ovr_config//os:macos": [
             "bsmr_build//third-party/rust:termios",

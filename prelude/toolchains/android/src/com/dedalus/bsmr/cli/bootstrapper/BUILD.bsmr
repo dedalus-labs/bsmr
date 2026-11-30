@@ -22,7 +22,6 @@ bsmr_java_binary(
         "prelude//toolchains/android/src/com/dedalus/bsmr/jvm/java/stepsbuilder/javacd/worker:",
         "prelude//toolchains/android/src/com/dedalus/bsmr/jvm/kotlin/cd/worker:",
         "toolchains//...",
-        # @oss-disable[end= ]: "wa_android//bsmr/toolchains/...",
     ],
     deps = [
         ":bootstrapper_lib",

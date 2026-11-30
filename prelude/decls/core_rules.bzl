@@ -36,9 +36,6 @@ def _has_content_based_path_attr():
         "has_content_based_path": attrs.bool(
             default = select({
                 "DEFAULT": False,
-                # @oss-disable[end= ]: "config//os/constraints:android": True,
-                # @oss-disable[end= ]: "config//runtime/constraints:android-host-test": True,
-                # @oss-disable[end= ]: "config//runtime/constraints:android-unit-test": True,
             })
         ),
     }
@@ -49,9 +46,6 @@ def _optional_has_content_based_path_attr():
             attrs.bool(),
             default = select({
                 "DEFAULT": None,
-                # @oss-disable[end= ]: "config//os/constraints:android": True,
-                # @oss-disable[end= ]: "config//runtime/constraints:android-host-test": True,
-                # @oss-disable[end= ]: "config//runtime/constraints:android-unit-test": True,
             }),
         ),
     }

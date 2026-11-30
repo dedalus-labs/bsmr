@@ -17,7 +17,6 @@ load(
     "make_artifact_tset",
 )
 load("@prelude//apple:apple_utility.bzl", "get_apple_architecture")
-# @oss-disable[end= ]: load("@prelude//apple/meta_only:shared_library_interfaces.bzl", "get_shared_library_interface_generation_linker_flags")
 load(
     "@prelude//apple/swift:swift_incremental_support.bzl",
     "get_uses_content_based_paths",
@@ -734,7 +733,6 @@ def generate_shared_library_interface(
     interface_generation_linker_invocation.add(cmd_args(interface_generation_linker_argsfile, format = "@{}"))
 
     interface_generation_linker_invocation.add(
-        # @oss-disable[end= ]: get_shared_library_interface_generation_linker_flags(shared_library_interface_out),
         cmd_args(),
     )
     ctx.actions.run(interface_generation_linker_invocation, category = "generate_shared_library_interface", identifier = identifier)

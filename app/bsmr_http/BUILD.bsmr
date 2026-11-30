@@ -45,7 +45,6 @@ rust_library(
         "root//app/bsmr_certs:bsmr_certs",
         "root//app/bsmr_error:bsmr_error",
         "root//packages/rust/gazebo/dupe:dupe",
-        # @oss-disable[end= ]: "//common/rust/cpe:cpe",
     ] + select({
         "DEFAULT": [],
         "ovr_config//os:linux": [

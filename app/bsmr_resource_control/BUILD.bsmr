@@ -15,7 +15,6 @@ rust_library(
         ["src/**/*.rs"],
     ),
     test_deps = [
-        # @oss-disable[end= ]: "//common/rust/environment:environment",
     ],
     test_env = {
         "PREP_CGROUP_SCRIPT": "$(location root//tools/testing/cgroups:prep_cgroup)",

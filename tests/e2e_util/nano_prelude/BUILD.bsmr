@@ -5,11 +5,10 @@
 # ===----------------------------------------------------------------------===
 
 load("@bsmr_build//rules:native_rules.bzl", "bsmr_filegroup")
-# @oss-disable[end= ]: load("root//tests/e2e_util/api:visibility.fb.bzl", "visibility")
 
 oncall("build_infra")
 
-visibility = ["PUBLIC"] # @oss-enable
+visibility = ["PUBLIC"]
 
 bsmr_filegroup(
     name = "nano_prelude",

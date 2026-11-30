@@ -22,8 +22,6 @@ rust_library(
         "bsmr_build//third-party/rust:x509-parser",
         "root//app/bsmr_error:bsmr_error",
         "root//app/bsmr_util:bsmr_util",
-        # @oss-disable[end= ]: "root//facebook/find_certs:find_certs",
         "root//packages/rust/gazebo/dupe:dupe",
-        # @oss-disable[end= ]: "//common/rust/cpe:cpe",
     ],
 )

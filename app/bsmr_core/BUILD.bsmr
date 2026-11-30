@@ -72,7 +72,6 @@ rust_library(
         "root//packages/rust/lock_free_hashtable:lock_free_hashtable",
         "root//packages/rust/static_interner:static_interner",
         "root//packages/rust/starlark/starlark_map:starlark_map",
-        # @oss-disable[end= ]: "//common/rust/user:user",
     ] + select({
         "DEFAULT": [],
         "ovr_config//os:windows": [

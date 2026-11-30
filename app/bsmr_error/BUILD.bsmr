@@ -33,7 +33,6 @@ rust_library(
         },
     },
     named_deps = {
-        # @oss-disable[end= ]: "edenfs_clients": "//eden/fs/service:thrift-rust-clients",
     },
     deps = [
         "bsmr_build//third-party/rust:anyhow",
@@ -67,7 +66,6 @@ rust_library(
         "root//packages/rust/gazebo/dupe:dupe",
         "root//packages/rust/starlark/starlark_syntax:starlark_syntax",
         "root//packages/rust/superconsole:superconsole",
-        # @oss-disable[end= ]: "//thrift/lib/rust:fbthrift",
         "bsmr_build//third-party/rust:watchman_client",
     ] + select({
         "DEFAULT": [],

@@ -23,7 +23,6 @@ rust_library(
     crate_root = "src/lib.rs",
     features = select({
         "DEFAULT": ["tokio"],
-        # @oss-disable[end= ]: "ovr_config//runtime/constraints:wasm": [],
     }),
     deps = [
         "bsmr_build//third-party/rust:anyhow",

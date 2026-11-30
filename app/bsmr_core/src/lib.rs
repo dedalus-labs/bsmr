@@ -75,8 +75,7 @@ pub fn facebook_only() {}
 macro_rules! if_else_opensource {
     ($opensource:expr, $internal:expr $(,)?
     ) => {
-        // @oss-disable: $internal
-        $opensource // @oss-enable
+        $opensource
     };
 }
 

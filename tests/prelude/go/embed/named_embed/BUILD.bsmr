@@ -37,7 +37,6 @@ prelude.go_test(
     embed_srcs = {
         "config.json": ":generate_config",
     },
-    # @oss-disable[end= ]: env = {"GO_TEST2JSON_TOOL": "$(exe_target upstream//third-party/go:test2json)"},
 )
 
 py_assertion(

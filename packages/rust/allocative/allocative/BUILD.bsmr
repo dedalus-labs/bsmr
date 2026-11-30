@@ -68,7 +68,6 @@ rust_library(
         "triomphe",
     ] + select({
         "DEFAULT": ["tokio"],
-        # @oss-disable[end= ]: "ovr_config//runtime/constraints:wasm": [],
     }),
     rustc_flags = [
         "--cfg=rust_nightly",
@@ -104,6 +103,5 @@ rust_library(
         "root//packages/rust/allocative/allocative_derive:allocative_derive",
     ] + select({
         "DEFAULT": ["bsmr_build//third-party/rust:tokio"],
-        # @oss-disable[end= ]: "ovr_config//runtime/constraints:wasm": [],
     }),
 )

@@ -14,6 +14,5 @@ rust_library(
     mapped_srcs = {"root//:VERSION": "src/VERSION"},
     deps = [
         "root//app/bsmr_util:bsmr_util",
-        # @oss-disable[end= ]: "//common/rust/build_info:build_info",
     ],
 )

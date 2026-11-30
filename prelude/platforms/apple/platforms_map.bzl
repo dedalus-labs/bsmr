@@ -10,10 +10,7 @@ load(
     "@prelude//platforms/apple/meta_only:platforms_map.bzl",
     _APPLE_PLATFORMS_MAP = "APPLE_PLATFORMS_MAP",
     _APPLE_SDK_DEFAULT_PLATFORM_MAP = "APPLE_SDK_DEFAULT_PLATFORM_MAP",
-# @oss-disable[end= ]: )
 
-APPLE_PLATFORMS_MAP = {} # TODO: Define OSS platforms map # @oss-enable
-# @oss-disable[end= ]: APPLE_PLATFORMS_MAP = _APPLE_PLATFORMS_MAP
+APPLE_PLATFORMS_MAP = {} # TODO: Define OSS platforms map
 
-APPLE_SDK_DEFAULT_PLATFORM_MAP = {} # @oss-enable
-# @oss-disable[end= ]: APPLE_SDK_DEFAULT_PLATFORM_MAP = _APPLE_SDK_DEFAULT_PLATFORM_MAP
+APPLE_SDK_DEFAULT_PLATFORM_MAP = {}
