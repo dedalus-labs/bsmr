@@ -129,7 +129,10 @@ def qualify(binary: Path, base: Path) -> None:
         assert skipped.returncode != 0 and "NO TESTS RAN" in skipped.stderr, skipped.stderr
         enabled = run(str(binary), "test", "only", "-c", "rust.features=only/extra", "--console", "simple")
         assert "Pass 2" in enabled.stderr, enabled.stderr
+        pyproject = root / "pyproject.toml"
+        pyproject.unlink()
         run(str(binary), "init")
+        pyproject.write_text(files["pyproject.toml"])
         config = root / ".bsmr"
         config.write_text(config.read_text() + '\n[alias]\nb = root//a:same\n')
         assert build("b")[0] == ["9"], "directory shadowed an explicit alias"
