@@ -19,6 +19,7 @@ use std::str::FromStr;
 use allocative::Allocative;
 use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
 use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use bsmr_common::legacy_configs::view::LegacyBsmrConfigView;
 use bsmr_core::rollout_percentage::RolloutPercentage;
 
 static BSMR_RE_CLIENT_CFG_SECTION: &str = "bsmr_re_client";
@@ -29,8 +30,6 @@ pub trait RemoteExecutionStaticMetadataImpl: Sized {
     fn from_legacy_config(legacy_config: &LegacyBsmrConfig) -> bsmr_error::Result<Self>;
     fn cas_semaphore_size(&self) -> usize;
     fn exec_semaphore_size(&self) -> usize;
-    /// Returns whether any REAPI service address is configured.
-    fn has_remote_address(&self) -> bool;
 }
 
 #[derive(Clone, Debug, Allocative)]
@@ -391,12 +390,6 @@ mod fbcode {
         fn exec_semaphore_size(&self) -> usize {
             self.execution_concurrency_limit as usize
         }
-
-        fn has_remote_address(&self) -> bool {
-            self.cas_address.is_some()
-                || self.action_cache_address.is_some()
-                || self.engine_address.is_some()
-        }
     }
 }
 
@@ -422,10 +415,6 @@ mod not_fbcode {
 
         fn exec_semaphore_size(&self) -> usize {
             self.0.execution_concurrency_limit.unwrap_or(400)
-        }
-
-        fn has_remote_address(&self) -> bool {
-            self.0.has_any_address()
         }
     }
 }
@@ -532,10 +521,10 @@ impl BsmrOssReConfiguration {
 
     /// Parses a non-empty endpoint address from `[bsmr_re_client]`.
     fn parse_address(
-        legacy_config: &LegacyBsmrConfig,
+        config: &mut impl LegacyBsmrConfigView,
         property: &'static str,
     ) -> bsmr_error::Result<Option<String>> {
-        Ok(legacy_config
+        Ok(config
             .parse::<String>(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property,
@@ -543,18 +532,43 @@ impl BsmrOssReConfiguration {
             .filter(|value| !value.trim().is_empty()))
     }
 
+    /// Parses `(cas_address, engine_address, action_cache_address)` from `[bsmr_re_client]`.
+    fn parse_addresses(
+        config: &mut impl LegacyBsmrConfigView,
+    ) -> bsmr_error::Result<(Option<String>, Option<String>, Option<String>)> {
+        // `address` applies to all three services unless overridden per service.
+        let default_address = Self::parse_address(config, "address")?;
+        let cas_address =
+            Self::parse_address(config, "cas_address")?.or_else(|| default_address.clone());
+        let engine_address =
+            Self::parse_address(config, "engine_address")?.or_else(|| default_address.clone());
+        let action_cache_address =
+            Self::parse_address(config, "action_cache_address")?.or(default_address);
+        Ok((cas_address, engine_address, action_cache_address))
+    }
+
+    /// Returns whether `[bsmr_re_client]` in `config` configures any REAPI endpoint address.
+    pub fn has_any_address_in_view(
+        config: &mut impl LegacyBsmrConfigView,
+    ) -> bsmr_error::Result<bool> {
+        let (cas_address, engine_address, action_cache_address) = Self::parse_addresses(config)?;
+        Ok(Self {
+            cas_address,
+            engine_address,
+            action_cache_address,
+            ..Self::default()
+        }
+        .has_any_address())
+    }
+
     pub fn from_legacy_config(legacy_config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
-        // this is used for all three services by default, if given; if one of
-        // them has an explicit address given as well though, use that instead
-        let default_address = Self::parse_address(legacy_config, "address")?;
+        let (cas_address, engine_address, action_cache_address) =
+            Self::parse_addresses(&mut &*legacy_config)?;
 
         Ok(Self {
-            cas_address: Self::parse_address(legacy_config, "cas_address")?
-                .or_else(|| default_address.clone()),
-            engine_address: Self::parse_address(legacy_config, "engine_address")?
-                .or_else(|| default_address.clone()),
-            action_cache_address: Self::parse_address(legacy_config, "action_cache_address")?
-                .or(default_address),
+            cas_address,
+            engine_address,
+            action_cache_address,
             tls: legacy_config
                 .parse(BsmrconfigKeyRef {
                     section: BSMR_RE_CLIENT_CFG_SECTION,

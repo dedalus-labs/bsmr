@@ -867,9 +867,7 @@ impl DiceCommandUpdater<'_, '_> {
                 section: "bsmr",
                 property: "default_allow_cache_upload",
             })?
-            .unwrap_or_else(|| {
-                bsmr_core::is_open_source() && self.re_connection.has_remote_address()
-            });
+            .unwrap_or_else(|| self.re_connection.has_remote_address());
 
         if root_config
             .parse::<bool>(BsmrconfigKeyRef {

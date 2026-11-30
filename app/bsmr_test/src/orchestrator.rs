@@ -67,11 +67,8 @@ use bsmr_common::liveliness_observer::LivelinessObserver;
 use bsmr_common::local_resource_state::LocalResourceState;
 use bsmr_core::cells::cell_root_path::CellRootPathBuf;
 use bsmr_core::execution_types::executor_config::CommandExecutorConfig;
-use bsmr_core::execution_types::executor_config::CommandGenerationOptions;
 use bsmr_core::execution_types::executor_config::Executor;
-use bsmr_core::execution_types::executor_config::LocalExecutorOptions;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
-use bsmr_core::execution_types::executor_config::PathSeparatorKind;
 use bsmr_core::execution_types::executor_config::RemoteExecutorCustomImage;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::output_path::TestOutputPath;
@@ -1557,13 +1554,7 @@ impl BsmrTestOrchestrator<'_> {
         dice: &mut DiceComputations<'_>,
         fs: &ArtifactFs,
     ) -> bsmr_error::Result<CommandExecutor> {
-        let local_options = LocalExecutorOptions::default();
-        let command_options = CommandGenerationOptions {
-            path_separator: PathSeparatorKind::system_default(),
-            output_paths_behavior: Default::default(),
-            use_bazel_protocol_remote_persistent_workers: false,
-            network_access: None,
-        };
+        let executor_config = CommandExecutorConfig::local_default();
         let CommandExecutorResponse {
             executor,
             platform,
@@ -1573,7 +1564,7 @@ impl BsmrTestOrchestrator<'_> {
             cache_uploader: _,
             output_trees_download_config: _,
         } = dice
-            .get_local_command_executor_from_dice(&local_options)
+            .get_command_executor_from_dice(&executor_config)
             .await?;
         let executor = CommandExecutor::new(
             executor,
@@ -1581,7 +1572,7 @@ impl BsmrTestOrchestrator<'_> {
             Arc::new(NoOpCommandOptionalExecutor {}),
             Arc::new(NoOpCacheUploader {}),
             fs.clone(),
-            command_options,
+            executor_config.options,
             platform,
         );
         Ok(executor)

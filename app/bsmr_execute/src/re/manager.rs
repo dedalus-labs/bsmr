@@ -37,7 +37,6 @@ use bsmr_error::conversion::from_any_with_tag;
 use bsmr_error::internal_error;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use bsmr_re_configuration::RemoteExecutionStaticMetadata;
-use bsmr_re_configuration::RemoteExecutionStaticMetadataImpl;
 use chrono::DateTime;
 use chrono::Utc;
 use dupe::Dupe;
@@ -323,7 +322,14 @@ impl ReConnectionHandle {
 
     /// Returns whether `[bsmr_re_client]` configures any REAPI endpoint address.
     pub fn has_remote_address(&self) -> bool {
-        self.connection.config.static_metadata.has_remote_address()
+        #[cfg(not(fbcode_build))]
+        {
+            self.connection.config.static_metadata.0.has_any_address()
+        }
+        #[cfg(fbcode_build)]
+        {
+            false
+        }
     }
 }
 

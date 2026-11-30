@@ -22,10 +22,6 @@ use async_trait::async_trait;
 use bsmr_common::execution::DeclaredInputsPlatformKey;
 use bsmr_common::execution::ExecutionPlatformKey;
 use bsmr_core::execution_types::executor_config::CommandExecutorConfig;
-use bsmr_core::execution_types::executor_config::CommandGenerationOptions;
-use bsmr_core::execution_types::executor_config::Executor;
-use bsmr_core::execution_types::executor_config::LocalExecutorOptions;
-use bsmr_core::execution_types::executor_config::PathSeparatorKind;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_error::BsmrErrorContext;
 use bsmr_error::conversion::from_any_with_tag;
@@ -63,25 +59,6 @@ pub trait HasCommandExecutor {
         artifact_fs: &ArtifactFs,
         config: &CommandExecutorConfig,
     ) -> bsmr_error::Result<CommandExecutorResponse>;
-
-    /// Constructs a local executor for internal test-setup helpers without applying
-    /// platform-level remote-cache compatibility checks.
-    fn get_local_command_executor(
-        &self,
-        artifact_fs: &ArtifactFs,
-        options: &LocalExecutorOptions,
-    ) -> bsmr_error::Result<CommandExecutorResponse> {
-        let config = CommandExecutorConfig {
-            executor: Executor::Local(options.dupe()),
-            options: CommandGenerationOptions {
-                path_separator: PathSeparatorKind::system_default(),
-                output_paths_behavior: Default::default(),
-                use_bazel_protocol_remote_persistent_workers: false,
-                network_access: None,
-            },
-        };
-        self.get_command_executor(artifact_fs, &config)
-    }
 }
 
 impl SetCommandExecutor for UserComputationData {
@@ -98,12 +75,6 @@ pub trait DiceHasCommandExecutor {
     async fn get_command_executor_from_dice(
         &mut self,
         config: &CommandExecutorConfig,
-    ) -> bsmr_error::Result<CommandExecutorResponse>;
-
-    /// Resolves a local executor for internal test-setup helpers.
-    async fn get_local_command_executor_from_dice(
-        &mut self,
-        options: &LocalExecutorOptions,
     ) -> bsmr_error::Result<CommandExecutorResponse>;
 }
 
@@ -124,24 +95,6 @@ impl DiceHasCommandExecutor for DiceComputations<'_> {
             .map_err(|e| from_any_with_tag(e, bsmr_error::ErrorTag::Tier0))
             .bsmr_error_context("CommandExecutorDelegate should be set")?;
         holder.delegate.get_command_executor(&artifact_fs, config)
-    }
-
-    async fn get_local_command_executor_from_dice(
-        &mut self,
-        options: &LocalExecutorOptions,
-    ) -> bsmr_error::Result<CommandExecutorResponse> {
-        drop(self.compute(&ExecutionPlatformKey).await?);
-        drop(self.compute(&DeclaredInputsPlatformKey).await?);
-        let artifact_fs = self.get_artifact_fs().await?;
-        let holder = self
-            .per_transaction_data()
-            .data
-            .get::<HasCommandExecutorHolder>()
-            .map_err(|e| from_any_with_tag(e, bsmr_error::ErrorTag::Tier0))
-            .bsmr_error_context("CommandExecutorDelegate should be set")?;
-        holder
-            .delegate
-            .get_local_command_executor(&artifact_fs, options)
     }
 }
 
