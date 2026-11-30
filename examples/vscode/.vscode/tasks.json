@@ -11,7 +11,7 @@
                 "simple",
                 "--no-interactive-console",
                 "--fail-fast",
-                "--show-full-output",
+                "--show-output=plain",
                 ":main",
                 "|",
                 "powershell",
