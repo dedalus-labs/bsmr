@@ -76,7 +76,7 @@ export const bsmrBuildArguments = (targets: readonly string[], isolation: string
 	...(isolation ? ["--isolation-dir", isolation] : []),
 	"build",
 	...targets,
-	"--show-full-json-output",
+	"--show-output=json",
 	"--console",
 	"none",
 ];
