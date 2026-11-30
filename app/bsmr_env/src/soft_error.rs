@@ -135,9 +135,6 @@ static HARD_ERROR_PANIC_ALLOWLIST: LazyLock<SmallSet<String>> =
 ///   (used to report as a key).
 /// * The error is a `bsmr_error::Error`.
 ///
-/// Soft errors from Meta internal runs can be viewed
-/// [in logview](https://www.internalfb.com/logview/overview/bsmr).
-///
 /// You'll get the error back as the Ok() value if it wasn't thrown, otherwise you get a Err() to
 /// propagate.
 ///

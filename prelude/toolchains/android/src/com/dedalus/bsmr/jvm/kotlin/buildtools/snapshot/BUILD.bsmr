@@ -18,7 +18,7 @@ bsmr_kotlin_library(
         ["**/*.kt"],
     ),
     extra_kotlinc_arguments = ["-Xopt-in=kotlin.ExperimentalStdlibApi"],
-    labels = ["codegen_rule"],  # see: https://fburl.com/workplace/fhud6fe6
+    labels = ["codegen_rule"],  #
     visibility = ["PUBLIC"],
     runtime_deps = [
         "prelude//toolchains/android/third-party:kotlin-build-tools-impl",

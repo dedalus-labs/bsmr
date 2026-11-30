@@ -71,7 +71,7 @@ def _link_deps(link_infos: dict[Label, LinkableNode], deps: list[Label], link_st
     """
     Return transitive deps required to link dynamically against the given deps.
     This will following through deps of statically linked inputs and exported
-    deps of everything else (see https://fburl.com/diffusion/rartsbkw from v1).
+    deps of everything else ( from v1).
     """
 
     def find_deps(node: Label):

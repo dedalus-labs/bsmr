@@ -253,7 +253,7 @@ android_library(), android_resource(), cxx_library(), groovy_library(), java_lib
             doc = """List of dependency targets whose Java code should be excluded from the DEX files in the final APK. \
 The classes from these targets will not be dexed, but their other resources will still be included. \
 This might be useful to resolve duplicate class errors when multiple dependencies provide the same class. \
-See [this document](https://www.internalfb.com/intern/staticdocs/confucius/docs/notes/dev/projects/android/resolving_duplicate_classes_with_no_dx/) \
+See this document \
 for how to resolve duplicate classes using this attribute.""",
         ),
         "optimization_passes": attrs.int(default = 1, doc = ""),
@@ -550,7 +550,7 @@ android_app_modularity = prelude_rule(
                 doc = """List of dependency targets whose Java code should be excluded from the DEX files in the final APK. \
 The classes from these targets will not be dexed, but their other resources will still be included. \
 This might be useful to resolve duplicate class errors when multiple dependencies provide the same class. \
-See [this document](https://www.internalfb.com/intern/staticdocs/confucius/docs/notes/dev/projects/android/resolving_duplicate_classes_with_no_dx/) \
+See this document \
 for how to resolve duplicate classes using this attribute.""",
             ),
             "should_include_classes": attrs.bool(default = True, doc = ""),

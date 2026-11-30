@@ -8,13 +8,7 @@ title: Test Execution
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly, OssOnly } from
-'docusaurus-plugin-internaldocs-fb/internal';
-
 Test execution in Bessemer is a collaboration with a separate test runner process.
-
-<OssOnly>
 
 In its open-source build, Bessemer ships with a built-in simplistic test runner.
 
@@ -26,10 +20,8 @@ Users can of course develop their own test runners. Look at
 `fbcode/bsmr/app/bsmr_test_runner` as a sample. For comparison, here's how
 it's used at Meta:
 
-</OssOnly>
-
-At Meta, this test runner is <OssOnly>Tpx</OssOnly>
-<FbInternalOnly>[Tpx](https://www.internalfb.com/intern/wiki/TAE/tpx/)</FbInternalOnly>.
+At Meta, this test runner is Tpx
+.
 
 Tpx has a large number of responsibilities when used with Bessemer, which can be
 grouped as follows:
@@ -85,18 +77,12 @@ the following sub-sections.
 The following list shows what is available in `ExternalRunnerTestInfo`, with
 which the test runner can interact:
 
-- `type` - a string key that defines the type of test this is. <FbInternalOnly>
-  Tpx uses this internally to choose a translator. Examples include `gtest`,
-  `apple_test`, `custom`. Note that Tpx also allows labels to influence the
-  orchestrator selection. </FbInternalOnly>
+- `type` - a string key that defines the type of test this is.
 - `command` and `env` - respectively, a list and a key-value mapping of
-  arguments. <FbInternalOnly>These are the inputs to translation in
-  Tpx.</FbInternalOnly> They are not always visible to the test runner (for more
+  arguments. They are not always visible to the test runner (for more
   details, see
   [Verbatim arguments and handles](#verbatim-arguments-and-handles), below).
-- `labels` - a set of string labels to pass to the test runner. <FbInternalOnly>
-  They have no meaning to Bessemer, but some labels have impact on translation in
-  Tpx. </FbInternalOnly>
+- `labels` - a set of string labels to pass to the test runner.
 - `contacts` - a list of contacts for the tests; usually oncalls.
 - `executor_overrides` - a key-value mapping of executor configurations that the
   test runner can use when requesting execution from Bessemer.
@@ -112,10 +98,10 @@ For compatibility with Remote Execution (RE), there are two fields that rules
 should set in their `ExternalRunnerTestInfo` if they should be run on RE:
 
 - `use_project_relative_paths` - if `true` (the default is
-  <FbInternalOnly>`false`</FbInternalOnly> <OssOnly>`true`</OssOnly>), Bessemer
+ `true`), Bessemer
   will produce relative paths. If not, it'll produce absolute paths.
 - `run_from_project_root` - if `true` (the default is
-  <FbInternalOnly>`false`</FbInternalOnly> <OssOnly>`true`</OssOnly>), tests
+ `true`), tests
   will run from the project root (their `cwd` will be the project root, which is
   the same as all build commands). If `false`, it'll be the cell root.
 
@@ -174,20 +160,6 @@ target. This is the execution configuration that would be used for run actions
 (`ctx.actions.run`) declared in the same target. This is a default that actually
 makes little sense but works out as long as cross-compiling is not the norm.
 
-<FbInternalOnly>
-
-That said, it's easy to see where this breaks down.
-
-For example:
-
-- For iOS tests, the execution platform for builds needs to be Xcode (local or
-  RE Mac).
-- For test listing, Xcode is not needed (it's preferable to do it on RE Linux
-  where capacity is cheaper).
-- To run the tests, a simulator is required.
-
-</FbInternalOnly>
-
 To support this, `ExternalRunnerTestInfo` allows specifying override platforms,
 which are given a name. The test runner can request execution on them by passing
 their name when it sends execution requests to Bessemer, as shown in the following
@@ -232,82 +204,8 @@ ExternalRunnerTestInfo(
 
 ## Working Directory
 
-<OssOnly>
 Tests can be run from the cell root by setting `run_from_project_root = False`.
-</OssOnly>
-
-<FbInternalOnly>
-As noted above, tests run from the cell root unless `run_from_project_root` is set.
-</FbInternalOnly>
 
 To produce paths relative to the cell root for use by tests, use
 `relative_to(ctx.label.cell_root)` on `cmd_args`.
 
-<FbInternalOnly>
-
-## Caching Test Listings
-
-Running tests typically starts with a **listing** step: the test binary is
-invoked to discover what test cases exist. For large test suites this can be
-time-consuming. Bessemer caches listing results at two levels so that repeated test
-runs can skip the listing step entirely.
-
-### How it works
-
-When the test runner (Tpx) requests a listing execution, it marks the listing as
-**cacheable** unless the test target opts out. Cacheable listings benefit from
-two layers of caching:
-
-1. **DICE (in-memory) caching** — Within a single Bessemer daemon session,
-   cacheable listing results are stored in the DICE computation graph. If you run
-   `bsmr test` on the same target again without changes, the listing is skipped
-   entirely (it won't appear in `bsmr log what-ran` output).
-
-2. **Remote Execution action cache** — Listing results are also stored in the RE
-   action cache. This means caching survives daemon restarts: after a `bsmr
-   kill`, the next test run can fetch the listing result from the remote cache
-   instead of re-executing the test binary. This is especially effective on CI,
-   where many tests are re-run frequently without changes.
-
-Only **successful** listings (exit code 0) are cached. Failed listings are
-always re-executed so that transient failures don't get stuck in the cache.
-
-### Local listing cache uploads
-
-When tests run locally (not on RE), listing results can still be uploaded to the
-remote action cache for other builds to benefit from. This is controlled by the
-`test.allow_cache_uploads` bsmrconfig:
-
-```ini
-[test]
-allow_cache_uploads = true
-```
-
-### Opting out of listing caching
-
-If a test target produces non-deterministic listings (for example, tests that are
-dynamically generated at listing time), caching would return stale results. To
-opt out, add the `tpx:listing_uncacheable` label to the target's
-`ExternalRunnerTestInfo`:
-
-```python
-ExternalRunnerTestInfo(
-    command = ["my_test_binary"],
-    type = "my_test_type",
-    labels = ["tpx:listing_uncacheable"],
-)
-```
-
-When this label is present, the listing is executed every time and results are
-never uploaded to the action cache.
-
-### Configuration
-
-The following bsmrconfigs affect listing caching behavior:
-
-| Bsmrconfig | Effect |
-|---|---|
-| `test.remote_cache_enabled` | Controls whether the RE action cache is checked for listing results. |
-| `test.allow_cache_uploads` | Controls whether locally-executed listing results are uploaded to the RE action cache. |
-
-</FbInternalOnly>

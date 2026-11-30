@@ -1139,15 +1139,15 @@ fn collect_config_metadata_into(config: &BsmrConfig, data: &mut UserComputationD
                 "Setting `client.id` via config (`-c|--config client.id={}`) is deprecated \
                  because it invalidates the DICE graph which causes performance loss. \
                  Please migrate to `--client-metadata=id={}` instead. \
-                 This will become a hard error in a future Bessemer release. \
-                 For more information, see: https://internalfb.com/intern/staticdocs/bsmr/docs/rule_authors/client_metadata/",
+                 This will become a hard error in a future Bessemer release.",
                 client_id,
                 client_id
             ),
             quiet: false,
             deprecation: true,
             error_on_oss: true,
-        ).ok();
+        )
+        .ok();
     }
 
     if let Ok(schedule_type) = SandcastleScheduleType::new() {

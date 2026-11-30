@@ -1400,7 +1400,6 @@ async fn build_target_result(
 ) -> bsmr_error::Result<(BuildTargetResult, FrozenProviderCollectionValue)> {
     // NOTE: We fail if we hit an incompatible target here. This can happen if we reach an
     // incompatible target via `tests = [...]`. This should perhaps change, but that's how it works
-    // in v1: https://fb.workplace.com/groups/bsmreng/posts/8520953297953210
     let providers = ctx
         .get()
         .get_providers(&label)

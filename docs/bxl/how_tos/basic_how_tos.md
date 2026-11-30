@@ -8,9 +8,6 @@ title: Basic How-Tos
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly } from 'docusaurus-plugin-internaldocs-fb/internal';
-
 ## Writing a BXL
 
 To create a BXL, first, create a script somewhere in the repository ending in
@@ -318,17 +315,6 @@ def _impl_example(_ctx):
 
 - **Debug** - the common way to debug a BXL script is with print statements
   (`print()`, `pprint()` and `ctx.output.print()`).
-
-<FbInternalOnly>
-
-- **Debugger** - to use the debugger you can follow these instructions
-  [here](https://fb.workplace.com/groups/bsmreng/permalink/3562907607330619/).
-
-      1. `fdb --starlark-kill-bsmr attach bsmr`
-      2. place a breakpoint to the bxl file
-      3. run the bsmr bxl command
-
-</FbInternalOnly>
 
 - **Test** - BXL does not have a robust testing framework for mocking. The main
   method to test a BXL script is to actually invoke it with required inputs then

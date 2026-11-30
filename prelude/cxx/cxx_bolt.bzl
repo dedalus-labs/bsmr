@@ -7,7 +7,7 @@
 # above-listed licenses.
 
 # BOLT (Binary Optimization Layout Tool) is a post link profile guided optimizer used for
-# performance-critical services in fbcode: https://www.internalfb.com/intern/wiki/HHVM-BOLT/
+# performance-critical services.
 
 load(
     "@prelude//:artifact_tset.bzl",

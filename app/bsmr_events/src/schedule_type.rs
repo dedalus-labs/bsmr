@@ -26,7 +26,7 @@ impl SandcastleScheduleType {
     const SCHEDULE_TYPE_DIFF: &'static str = "diff";
 
     pub fn new() -> bsmr_error::Result<Self> {
-        // Same as RE does https://fburl.com/code/sj13r130
+        // Same as RE does
         let schedule_type = if let Some(env) = bsmr_env!("SCHEDULE_TYPE", applicability = internal)?
         {
             Some(env)

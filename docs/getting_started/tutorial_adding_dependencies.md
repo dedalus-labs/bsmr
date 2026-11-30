@@ -8,10 +8,6 @@ title: 'Tutorial: Adding Dependencies'
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly, OssOnly, isInternal } from
-'docusaurus-plugin-internaldocs-fb/internal';
-
 Welcome back! In our [previous tutorial](../tutorial_first_build), we created a
 simple "Hello, World!" application. Now, we'll take it a step further by
 learning how to create and adding dependencies in our project. This is a common
@@ -37,25 +33,8 @@ Our goal is to understand how Bessemer manages dependencies.
 
 1. Navigate to your project's root directory
 
-<FbInternalOnly>
-
-Navigate to the directory that contains your `greeter_bin` folder, i.e.
-`<FBSOURCE>/fbcode/scripts/$USER/bsmr_lab`.
-
-In your fbsource root,
-
-```bash
-cd fbcode/scripts/$USER/bsmr_lab
-```
-
-</FbInternalOnly>
-
-<OssOnly>
-
 Navigate to the `bsmr_lab` folder we created in the
 [previous tutorial](../tutorial_first_build).
-
-</OssOnly>
 
 2. Create the folders needed for your library
 
@@ -96,23 +75,6 @@ message.
 2. Define the library's BUILD.bsmr file: In the `greeter_lib` directory (i.e.,
    `greeter_lib/`), create a `BUILD.bsmr` file. Add the following content:
 
-<FbInternalOnly>
-
-```python
-load("@bsmr_build//rules:rust.bzl", "rust_library")
-
-rust_library(
-    name = "library",
-    srcs = ["src/lib.rs"],
-    crate_root = "src/lib.rs",
-    visibility = ["PUBLIC"],
-)
-```
-
-</FbInternalOnly>
-
-<OssOnly>
-
 ```python
 rust_library(
     name = "library",
@@ -121,8 +83,6 @@ rust_library(
     visibility = ["PUBLIC"],
 )
 ```
-
-</OssOnly>
 
 - `rust_library`: This Bessemer rule is used for compiling Rust libraries.
 - `name = "library"`: We're naming our library target "library". This name will
@@ -144,25 +104,11 @@ bsmr build :library --show-output
 
 You will see an output like this:
 
-<FbInternalOnly>
-
-```
-...
-BUILD SUCCEEDED
-upstream//scripts/$USER/bsmr_lab/greeter_lib:library /.../greeter_lib/__library__/out/LPPMD/liblibrary-1527a50c.rmeta
-```
-
-</FbInternalOnly>
-
-<OssOnly>
-
 ```
 ...
 BUILD SUCCEEDED
 root//bsmr_lab/greeter_lib:library /.../greeter_lib/__library__/out/LPPMD/liblibrary-1527a50c.rmeta
 ```
-
-</OssOnly>
 
 Now, navigate back to the project root:
 
@@ -192,23 +138,6 @@ fn main() {
 In the `greeter_bin` directory (i.e., `bsmr_lab/greeter_bin/BUILD.bsmr`), update the
 BUILD.bsmr file.
 
-<FbInternalOnly>
-
-```python
-load("@bsmr_build//rules:rust.bzl", "rust_binary")
-
-rust_binary(
-    name = "main",
-    srcs = ["src/main.rs"],
-    # Add the dep to our library
-    deps = ["upstream//scripts/$USER/bsmr_lab/greeter_lib:library"],
-)
-```
-
-</FbInternalOnly>
-
-<OssOnly>
-
 ```python
 rust_binary(
     name = "main",
@@ -218,45 +147,22 @@ rust_binary(
 )
 ```
 
-</OssOnly>
-
-export const TARGET_NAME = isInternal() ?
-<code>upstream//scripts/$USER/bsmr_lab/greeter_lib:library</code> :
-<code>root//bsmr_lab/greeter_lib:library</code>;
-
 You can also use `bsmr targets :` command in `greeter_lib` folder to get the
 full target name of the library.
 
-- { isInternal() ? <code>deps =
-  ["upstream//scripts/$USER/bsmr_lab/greeter_lib:library"]</code> :
-  <code>deps = ["root//bsmr_lab/greeter_lib:library"]</code> }: This is the
+- `deps = ["root//bsmr_lab/greeter_lib:library"]`: This is the
   crucial new part!
   - `deps` declares dependencies for this target. It accepts a list of targets.
 
 ## Step 5: Run the Binary
 
-Now, let's build and run our binary application, with dependencies {
-isInternal() ?
-<code>upstream//scripts/$USER/bsmr_lab/greeter_lib:library</code> :
-<code>root//bsmr_lab/greeter_lib:library</code> }.
+Now, let's build and run our binary application, with dependencies `root//bsmr_lab/greeter_lib:library`.
 
 1. Run the binary:
-
-<FbInternalOnly>
-
-```bash
-bsmr run upstream//scripts/$USER/bsmr_lab/greeter_bin:main
-```
-
-</FbInternalOnly>
-
-<OssOnly>
 
 ```bash
 bsmr run root//bsmr_lab/greeter_bin:main
 ```
-
-</OssOnly>
 
 2. Expected output:
 
@@ -273,11 +179,10 @@ Hello, bsmr!
 Imagine that as our application grows, we realize we want to log information
 about what's happening inside our functions. This is a common need for debugging
 or just understanding the flow. To help with this, let's say we've prepared a
-simple, shared logging library for you. <FbInternalOnly> The library is
-`root//docs/bsmr_lab/logging_lib:logging_lib`. </FbInternalOnly>
-<OssOnly> You can find it at
+simple, shared logging library for you.
+ You can find it at
 https://github.com/facebook/buck2/tree/main/docs/upstream_lab/logging_lib and copy
-the folder into `bsmr_lab` folder. </OssOnly>
+the folder into `bsmr_lab` folder. 
 
 Our first step is to make our existing greeter_lib use this new logging_lib.
 
@@ -285,26 +190,6 @@ Our first step is to make our existing greeter_lib use this new logging_lib.
 
 Now, modify `bsmr_lab/greeter_lib/BUILD.bsmr` to declare a dependency on
 `logging_lib`.
-
-<FbInternalOnly>
-
-```python
-load("@bsmr_build//rules:rust.bzl", "rust_library")
-
-rust_library(
-    name = "library",
-    srcs = ["src/lib.rs"],
-    visibility = ["PUBLIC"],
-    deps = [
-        # Add the dep to our logging_lib
-        "root//docs/bsmr_lab/logging_lib:logging_lib",
-    ],
-)
-```
-
-</FbInternalOnly>
-
-<OssOnly>
 
 ```python
 rust_library(
@@ -317,8 +202,6 @@ rust_library(
     ],
 )
 ```
-
-</OssOnly>
 
 2. Update `greeter_lib/src/lib.rs`:
 
@@ -364,21 +247,9 @@ Let's try to run `main`:
 
 1. Attempt to run the binary:
 
-<FbInternalOnly>
-
-```bash
-bsmr run upstream//scripts/$USER/bsmr_lab/greeter_bin:main
-```
-
-</FbInternalOnly>
-
-<OssOnly>
-
 ```bash
 bsmr run root//bsmr_lab/greeter_bin:main
 ```
-
-</OssOnly>
 
 2. Expected Outcome: Build Failure!
 
@@ -393,7 +264,6 @@ error[E0433]: failed to resolve: use of unresolved module or unlinked crate `log
   |
   = help: you might be missing a crate named `logging_lib`
 
-
 error[E0433]: failed to resolve: use of unresolved module or unlinked crate `logging_lib`
  --> fbcode/scripts/$USER/bsmr_lab/greeter_bin/src/main.rs:9:5
   |
@@ -401,7 +271,6 @@ error[E0433]: failed to resolve: use of unresolved module or unlinked crate `log
   |     ^^^^^^^^^^^ use of unresolved module or unlinked crate `logging_lib`
   |
   = help: you might be missing a crate named `logging_lib`
-
 
 error: aborting due to 2 previous errors
 ```
@@ -427,25 +296,6 @@ dependency on `logging_lib`.
 
 1. Update `greeter_bin/BUILD.bsmr`:
 
-<FbInternalOnly>
-
-```python
-load("@bsmr_build//rules:rust.bzl", "rust_binary")
-
-rust_binary(
-    name = "main",
-    srcs = ["src/main.rs"],
-    deps = [
-        "upstream//scripts/$USER/bsmr_lab/greeter_lib:library",
-        "root//docs/bsmr_lab/logging_lib:logging_lib",  # Add this line
-    ],
-)
-```
-
-</FbInternalOnly>
-
-<OssOnly>
-
 ```python
 rust_binary(
     name = "main",
@@ -457,25 +307,11 @@ rust_binary(
 )
 ```
 
-</OssOnly>
-
 2. Run the binary:
-
-<FbInternalOnly>
-
-```bash
-bsmr run upstream//scripts/$USER/bsmr_lab/greeter_bin:main
-```
-
-</FbInternalOnly>
-
-<OssOnly>
 
 ```bash
 bsmr run root//bsmr_lab/greeter_bin:main
 ```
-
-</OssOnly>
 
 You should see the output like this:
 

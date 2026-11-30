@@ -17,7 +17,7 @@ bsmr_kotlin_library(
         "**/*.kt",
         "**/*.java",
     ]),
-    labels = ["codegen_rule"],  # see: https://fburl.com/workplace/fhud6fe6
+    labels = ["codegen_rule"],  #
     visibility = [
         "prelude//toolchains/android/meta_only/src/com/dedalus/bsmr/jvm/kotlin/cd/logger/...",
         "prelude//toolchains/android/src/com/dedalus/bsmr/jvm/kotlin/cd/analytics/...",

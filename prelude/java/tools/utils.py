@@ -277,7 +277,7 @@ def _hyperlink(file: str, line: int, text: str) -> str:
 
         encoded_params = urlencode(params)
 
-        uri = f"https://www.internalfb.com/intern/nuclide/open/arc/?{encoded_params}"
+        uri = f""
 
     return f"{OSC}8;;{uri}{ST}{text}{OSC}8;;{ST}"
 

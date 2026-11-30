@@ -46,12 +46,6 @@ Use What Ran as follows:
   - If the executor was `re` or `cache`, you're provided a RE digest of the form
     `HASH:SIZE`.
 
-<FbInternalOnly>
-:::note
-  For `re` or `cache`, run `cas download-action HASH:SIZE` to retrieve the action, then follow the instructions to run it.
-:::
-</FbInternalOnly>
-
 ## Examples
 
 The following ran locally:
@@ -72,17 +66,7 @@ The following ran on RE:
 build  upstream//common/init:kill (cxx_compile Kill.cpp (pic))  re  97feca9d014155a80ec55fe27e6bb17f9d2f8574:94
 ```
 
-<FbInternalOnly>
-To repro, you'd run:
-
-```bash
-cas download-action 97feca9d014155a80ec55fe27e6bb17f9d2f8574:94
-```
-
-</FbInternalOnly>
-<OssOnly>
 Reproducing this command will depend on the particular RE implementation you use.
-</OssOnly>
 
 ## Expired Digests
 

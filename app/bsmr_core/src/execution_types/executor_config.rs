@@ -70,7 +70,7 @@ enum RemoteExecutorDependencyErrors {
     UnsupportedFields(String),
 }
 
-/// A Remote Action can specify a list of dependencies that are required before starting the execution `https://fburl.com/wiki/offzl3ox`
+/// A Remote Action can specify a list of dependencies that are required before starting the execution.
 #[derive(Debug, Eq, PartialEq, Clone, Hash, Pagable, Allocative)]
 pub struct RemoteExecutorDependency {
     /// The SMC tier that the Remote Executor will query to try to acquire the dependency

@@ -8,9 +8,6 @@ title: Transitive Sets
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly } from 'docusaurus-plugin-internaldocs-fb/internal';
-
 Transitive sets enable the propagation of data up dependency trees in a manner
 that is both efficient in Starlark code (low cost of creation, low memory usage)
 and efficient for execution by Bsmr (edges can be shared instead of having each
@@ -262,22 +259,6 @@ style df display:none
 | `topological` | `["A", "B", "D", "F", "C", "E"]` |
 | `bfs`         | `["A", "B", "C", "D", "E", "F"]` |
 | `dfs`         | `["A", "B", "D", "E", "F", "C"]` |
-
-<FbInternalOnly>
-
-This is verified by the test:
-
-```python src=fbcode/bsmr/app/bsmr_build_api_tests/src/interpreter/transitive_set/tests.rs title=fbcode/bsmr/app/bsmr_build_api_tests/src/interpreter/transitive_set/tests.rs
-# Test all orderings which show up in the table.
-assert_eq(["A", "B", "D", "F", "E", "C"], list(A.traverse()))
-assert_eq(["A", "B", "D", "F", "E", "C"], list(A.traverse(ordering = "preorder")))
-assert_eq(["E", "F", "D", "B", "C", "A"], list(A.traverse(ordering = "postorder")))
-assert_eq(["A", "B", "D", "F", "C", "E"], list(A.traverse(ordering = "topological")))
-assert_eq(["A", "B", "C", "D", "E", "F"], list(A.traverse(ordering = "bfs")))
-assert_eq(["A", "B", "D", "E", "F", "C"], list(A.traverse(ordering = "dfs")))
-```
-
-</FbInternalOnly>
 
 ## Implementation details
 

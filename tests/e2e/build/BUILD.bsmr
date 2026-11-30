@@ -60,7 +60,6 @@ bsmr_e2e_test(
     name = "test_action_digest",
     srcs = ["test_action_digest.py"],
     # This test is currently broken on Windows due to rustc_link non-determinism
-    # https://fb.workplace.com/groups/346627374465346/permalink/511477684646980/
     skip_for_os = [
         "windows",
     ],

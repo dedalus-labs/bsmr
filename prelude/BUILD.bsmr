@@ -22,7 +22,6 @@ globby = glob
 
 srcs = globby(
     ["**"],
-    # Context: https://fb.workplace.com/groups/bsmrusers/posts/3121903854732641/
     exclude = [
         "**/.pyre_configuration.local",
         # Unfortunately, using modifiers require loading bzl files in outside of prelude,

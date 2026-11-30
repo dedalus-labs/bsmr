@@ -278,7 +278,7 @@ public class ErrorInterceptor extends PrintStream {
       uri = "fb-ide-opener://open/?ide=intellij&filepath=/fbsource/" + file + "&line=" + line;
     } else {
       uri =
-          "https://www.internalfb.com/intern/nuclide/open/arc/?project=fbsource&paths[0]="
+          "]="
               + file
               + "&lines[0]="
               + line;

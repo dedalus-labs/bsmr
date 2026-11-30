@@ -71,7 +71,6 @@ def _main(bxl_ctx):
 
     References:
     https://oss.dedaluslabs.ai/bsmr/api/bxl/bxl.ConfiguredTargetNode/#bxlconfiguredtargetnoderesolved_attrs_eager
-    https://fb.workplace.com/groups/bsmrdev/permalink/3745100652444646/
     https://oss.dedaluslabs.ai/bsmr/developers/dynamic_output/#dynamic-output
     """
     actions = bxl_ctx.bxl_actions().actions

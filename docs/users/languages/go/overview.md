@@ -8,7 +8,6 @@ title: Overview
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
 # Overview
 
 This is an overview of using Bessemer to build Go projects. It assumes you have a
@@ -228,14 +227,7 @@ $ bsmr build -m config//os:linux -m config//arch:x86_64 root//foo/bar:bar
 
 To pass test options, use `--` to separate bsmr options from test options:
 
-<OssOnly>
 ```sh
 $ bsmr test root//foo/bar:bar -- -test.bench=.
 ```
-</OssOnly>
-<FbInternalOnly>
-> **Note:** You need to use `run` instead of `test` otherwise you'll be passing options to TPX
-```sh
-$ bsmr run root//foo/bar:bar -- -test.bench=.
-```
-</FbInternalOnly>
+

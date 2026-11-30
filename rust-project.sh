@@ -16,7 +16,7 @@
 # This script is used to generate rust-project.json when using internal rust-analyzer
 # on internal VSCode on devserver/OD.
 # If this is not working, make sure your VSCode's root workspace is open at fbsource.
-# Check out the full wiki guide at https://www.internalfb.com/intern/wiki/Rust-at-meta/rust-project/
+# Check out the full wiki guide at
 
 # Fail if we have any errors
 set -e
