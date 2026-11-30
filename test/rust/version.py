@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def built_version(binary: Path) -> str:
     """Build //:bsmr with the supplied engine and return the result's `--version` line."""
     build = subprocess.run(
-        [binary, "build", "//:bsmr", "--show-full-json-output"],
+        [binary, "build", "//:bsmr", "--show-output=json"],
         cwd=ROOT,
         stdout=subprocess.PIPE,
         text=True,
