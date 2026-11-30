@@ -17,7 +17,6 @@
 use std::str::FromStr;
 
 use allocative::Allocative;
-use allocative::Allocative;
 use bsmr_common::config::configs::BsmrConfig;
 use bsmr_common::config::key::BsmrconfigKeyRef;
 
