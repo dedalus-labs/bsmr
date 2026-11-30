@@ -43,7 +43,6 @@ pub(super) enum CodeExecution {
 pub(super) fn render(
     bytes: &[u8],
     root: &Path,
-    cell: &str,
     toolchain: &str,
     execution: CodeExecution,
 ) -> Result<String, RustGraphError> {
@@ -59,7 +58,10 @@ pub(super) fn render(
     }
     let isolate_actions = matches!(execution, CodeExecution::PerActionDeclaredInputs)
         && graph.units.iter().any(Unit::needs_isolation);
-    let sources = Sources::render(&graph, cell)?;
+    let checkout_root = toolchain
+        .rsplit_once(':')
+        .map_or(toolchain, |(package, _)| package);
+    let sources = Sources::render(&graph, &format!("{checkout_root}:__bsmr_checkout"))?;
     let renderer = Renderer {
         graph: &graph,
         sources: &sources.targets,
@@ -494,7 +496,6 @@ mod tests {
         let rules = render(
             GRAPH,
             Path::new("/workspace"),
-            "root",
             "root//:rust",
             CodeExecution::CompilerOnly,
         )
@@ -511,7 +512,6 @@ mod tests {
             render(
                 GRAPH,
                 Path::new("/other"),
-                "root",
                 "root//:rust",
                 CodeExecution::CompilerOnly
             )
@@ -527,7 +527,6 @@ mod tests {
                 render(
                     &serde_json::to_vec(&graph).unwrap(),
                     Path::new("/workspace"),
-                    "root",
                     "root//:rust",
                     CodeExecution::CompilerOnly,
                 )
@@ -548,7 +547,6 @@ mod tests {
             render(
                 &bytes,
                 Path::new("/workspace"),
-                "root",
                 "root//:rust",
                 execution,
             )
@@ -581,7 +579,6 @@ mod tests {
                 render(
                     &bytes,
                     Path::new("/workspace"),
-                    "root",
                     "root//:rust",
                     execution,
                 )

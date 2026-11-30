@@ -67,6 +67,22 @@ This procedure starts a local NativeLink server and runs a remote build with rem
 
    The summary reports remote executions (`remote: 3, local: 1`). Run `bsmr clean` and `bsmr build //tests:tests` again to observe remote action cache hits (`cached: 3, remote: 0, local: 1`). Run `bsmr log what-ran --format json` to inspect per-action executors (`"Re"`, `"Cache"`, and `"Local"`).
 
+### Remote caching with the default platform
+
+To execute actions locally while reading from and uploading to a remote REAPI cache, add `[bsmr_re_client]` to `.bsmr` without setting `[build] execution_platforms`:
+
+```ini
+[bsmr_re_client]
+cas_address = grpc://127.0.0.1:50051
+action_cache_address = grpc://127.0.0.1:50051
+tls = false
+instance_name = main
+```
+
+When `[bsmr_re_client]` configures an endpoint address, `prelude//platforms:default` enables remote cache reads and local cache uploads automatically. Cache-only builds do not require `engine_address`; Bessemer queries `Capabilities.GetCapabilities` on `cas_address` when `engine_address` is unset. `tls` defaults to `true`, so local plaintext servers require `tls = false`.
+
+You can also set `address` as a shorthand when the same endpoint serves CAS and ActionCache. To disable automatic per-action upload opt-in while keeping remote cache reads, set `[bsmr] default_allow_cache_upload = false`.
+
 ## Client configuration in `.bsmr`
 
 Configure the REAPI client under `[bsmr_re_client]` in the project root `.bsmr`. Bessemer reads `[bsmr_re_client]` when the daemon starts. After changing these keys, run `bsmr kill` so the next build reconnects with the updated settings.
@@ -74,10 +90,10 @@ Configure the REAPI client under `[bsmr_re_client]` in the project root `.bsmr`.
 ### Connection and authentication keys
 
 - `address`: default gRPC endpoint used for execution, action cache, and CAS when per-service addresses are unset. Omit the scheme or use `grpc://`, `dns://`, `ipv4:`, or `ipv6:`. Do not pass `http://` or `https://`; control encryption with `tls`. Supports `$VAR` environment variable substitution.
-- `engine_address`: overrides `address` for the REAPI Execution and Capabilities services.
+- `engine_address`: overrides `address` for the REAPI Execution service (and `Capabilities` when set). Optional for cache-only builds (`remote_enabled = False`), which query `Capabilities` on `cas_address`.
 - `action_cache_address`: overrides `address` for the REAPI ActionCache service.
 - `cas_address`: overrides `address` for the REAPI ContentAddressableStorage and ByteStream services.
-- `tls`: enables TLS (`true` by default). Set `false` for plaintext local servers.
+- `tls`: enables TLS (`true` by default). Set `tls = false` for plaintext local servers; omitting `tls` attempts a TLS handshake.
 - `tls_ca_certs`: path to a PEM-encoded CA certificate bundle. Uses system root certificates when unset. Supports `$VAR` substitution.
 - `tls_client_cert`: path to a PEM file containing the client certificate chain and private key for mTLS. Supports `$VAR` substitution.
 - `http_headers`: comma-separated `Header: Value` pairs attached as gRPC metadata on every request. Supports `$VAR` substitution.
@@ -112,7 +128,9 @@ digest_algorithms = SHA256
 
 ## Execution platform configuration
 
-Set `[build] execution_platforms` in `.bsmr` to a target that returns `ExecutionPlatformRegistrationInfo`. Inside `CommandExecutorConfig`, configure these fields:
+When `[build] execution_platforms` is unset or set to `prelude//platforms:default`, Bessemer automatically enables `remote_cache_enabled = True` and `allow_cache_uploads = True` whenever `[bsmr_re_client]` configures an endpoint address.
+
+For remote execution or custom cache settings, set `[build] execution_platforms` in `.bsmr` to a target that returns `ExecutionPlatformRegistrationInfo`. If `[bsmr_re_client]` configures an address and the selected platform leaves both `remote_enabled = False` and `remote_cache_enabled = False`, the build fails with an input error rather than ignoring `[bsmr_re_client]`. Inside `CommandExecutorConfig`, configure these fields:
 
 - `remote_enabled`: set `True` to allow remote execution.
 - `local_enabled`: set `True` to allow `local_only` actions or hybrid execution.
