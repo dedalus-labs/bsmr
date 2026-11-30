@@ -67,11 +67,8 @@ use bsmr_common::liveliness_observer::LivelinessObserver;
 use bsmr_common::local_resource_state::LocalResourceState;
 use bsmr_core::cells::cell_root_path::CellRootPathBuf;
 use bsmr_core::execution_types::executor_config::CommandExecutorConfig;
-use bsmr_core::execution_types::executor_config::CommandGenerationOptions;
 use bsmr_core::execution_types::executor_config::Executor;
-use bsmr_core::execution_types::executor_config::LocalExecutorOptions;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
-use bsmr_core::execution_types::executor_config::PathSeparatorKind;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::output_path::TestOutputPath;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
@@ -1556,15 +1553,7 @@ impl BsmrTestOrchestrator<'_> {
         dice: &mut DiceComputations<'_>,
         fs: &ArtifactFs,
     ) -> bsmr_error::Result<CommandExecutor> {
-        let executor_config = CommandExecutorConfig {
-            executor: Executor::Local(LocalExecutorOptions::default()),
-            options: CommandGenerationOptions {
-                path_separator: PathSeparatorKind::system_default(),
-                output_paths_behavior: Default::default(),
-                use_bazel_protocol_remote_persistent_workers: false,
-                network_access: None,
-            },
-        };
+        let executor_config = CommandExecutorConfig::local_default();
         let CommandExecutorResponse {
             executor,
             platform,

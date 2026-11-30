@@ -84,9 +84,15 @@ pub(super) fn entrypoints(bytes: &[u8]) -> Result<Vec<PathBuf>, RustGraphError> 
 }
 
 /// Render public aliases and source trees. Compilation planning remains demand-driven.
-pub(super) fn render(bytes: &[u8], root: &Path, cell: &str) -> Result<Catalog, RustGraphError> {
+pub(super) fn render(
+    bytes: &[u8],
+    workspace_root: &Path,
+    cell_root: &Path,
+    workspace_rel: &str,
+    cell: &str,
+) -> Result<Catalog, RustGraphError> {
     let metadata: Metadata = serde_json::from_slice(bytes)?;
-    if metadata.version != 1 || metadata.workspace_root != root {
+    if metadata.version != 1 || metadata.workspace_root != workspace_root {
         return Err(unsupported(
             "workspace",
             "metadata version or workspace root mismatch",
@@ -100,7 +106,7 @@ pub(super) fn render(bytes: &[u8], root: &Path, cell: &str) -> Result<Catalog, R
             .manifest_path
             .parent()
             .expect("manifest has a parent")
-            .strip_prefix(root)
+            .strip_prefix(cell_root)
             .map_err(|_| RustGraphError::Outside(package.manifest_path.clone()))?;
         let path = path.to_string_lossy().replace('\\', "/");
         rules.insert(path.clone(), package.render(&path, cell)?);
@@ -120,7 +126,7 @@ pub(super) fn render(bytes: &[u8], root: &Path, cell: &str) -> Result<Catalog, R
         }
         directories.insert(path, labels);
     }
-    directories.insert(String::new(), defaults);
+    directories.insert(workspace_rel.to_owned(), defaults);
     Ok(Catalog { rules, directories })
 }
 
@@ -377,6 +383,8 @@ mod tests {
         let rules = render(
             &serde_json::to_vec(&metadata).unwrap(),
             Path::new("/workspace"),
+            Path::new("/workspace"),
+            "",
             "root",
         )
         .unwrap();
@@ -394,6 +402,8 @@ mod tests {
         let rules = render(
             &serde_json::to_vec(&metadata).unwrap(),
             Path::new("/workspace"),
+            Path::new("/workspace"),
+            "",
             "root",
         )
         .unwrap();
