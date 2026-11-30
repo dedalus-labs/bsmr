@@ -196,7 +196,7 @@ impl CriticalPathProtoEnhancer {
         if let Some(overlap) = self.last_entry_end.checked_duration_since(entry_start)
             && overlap > Duration::ZERO
         {
-            let _ignored = soft_error!(
+            drop(soft_error!(
                 "critical_path_entry_overlap",
                 bsmr_error::bsmr_error!(
                     bsmr_error::ErrorTag::Tier0,
@@ -215,7 +215,7 @@ impl CriticalPathProtoEnhancer {
                 )
                 .into(),
                 quiet: true
-            );
+            ));
         }
 
         let missing_duration = entry_start.saturating_duration_since(self.last_entry_end);

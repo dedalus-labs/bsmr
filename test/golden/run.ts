@@ -360,7 +360,13 @@ async function stepDepsCreateLock(): Promise<void> {
 	try {
 		const shaA = "1".repeat(40);
 		const digest1 = `sha256:${"1".repeat(64)}`;
-		const digest2 = `sha256:${"2".repeat(64)}`;
+		const kernelManifestPayload = JSON.stringify({
+			schema: 1,
+			name: "kernel",
+			provides: { "example.kernel.uapi": 7 },
+			requires: {},
+		});
+		const kernelManifest = `sha256:${createHash("sha256").update(kernelManifestPayload).digest("hex")}`;
 		const catalog = `schema = 1
 
 [[candidates]]
@@ -369,7 +375,7 @@ release = 1
 repository = "https://example.com/kernel"
 revision = "${shaA}"
 tree = "${digest1}"
-manifest = "${digest2}"
+manifest = "${kernelManifest}"
 [candidates.provides]
 "example.kernel.uapi" = 7
 `;
@@ -444,12 +450,12 @@ async function stepE2eGoPin(): Promise<void> {
 }
 
 const steps: readonly Readonly<{ name: string; fn: () => Promise<void>; note?: string }>[] = [
-	{ name: "genrule (bsmr init)", fn: stepGenrule, note: "tracked: bsmr#527" },
+	{ name: "genrule (bsmr init)", fn: stepGenrule },
 	{ name: "rust (bsmr init)", fn: stepRust },
 	{ name: "go (bsmr init)", fn: stepGo },
 	{ name: "python (bsmr init)", fn: stepPython },
 	{ name: "typescript (bsmr init)", fn: stepTypeScript },
-	{ name: "deps create lock (bsmr init)", fn: stepDepsCreateLock, note: "tracked: bsmr#513" },
+	{ name: "deps create lock (bsmr init)", fn: stepDepsCreateLock },
 	{ name: "e2e test/deps/dependency_set.py", fn: stepE2eDeps },
 	{ name: "e2e test/rust/version.py", fn: stepE2eRustVersion },
 	{ name: "e2e test/go/pin.py", fn: stepE2eGoPin },

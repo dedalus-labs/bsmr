@@ -7,20 +7,22 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use serde::Serialize;
 
 use super::CandidateCatalog;
 use super::CandidateDecision;
 use super::CandidateEntry;
+use super::CandidateOutcome;
 use super::ContractRequirer;
 use super::DependencyLock;
 use super::DependencySet;
 use super::DependencySetError;
 use super::update::check_candidate_compatibility;
-use super::verify;
 use super::verify::collect_requirements;
 use super::verify::intersect_requirers;
+use super::verify_in_root;
 
 /// Diagnostic view of one contract used by `bsmr deps explain`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -63,12 +65,14 @@ pub struct ExplainReport {
     pub catalog_decisions: Vec<CandidateDecision>,
 }
 
-/// Produces a complete explanation of contracts, closures, conflicts, and optional catalog candidates.
+/// Produces a complete explanation of contracts, closures, conflicts, and optional
+/// catalog candidates, verifying bound native ecosystem lockfiles under `root`.
 pub fn explain(
     dependency_set: &DependencySet,
     lock: &DependencyLock,
     component_filter: Option<&str>,
     catalog: Option<&CandidateCatalog>,
+    root: &Path,
 ) -> Result<ExplainReport, DependencySetError> {
     let mut normalized_lock = lock.clone();
     normalized_lock.validate_and_canonicalize()?;
@@ -76,7 +80,7 @@ pub fn explain(
     let dependency_set_digest = dependency_set.sha256_digest()?;
     let dependency_lock_digest = normalized_lock.sha256_digest()?;
 
-    let verify_result = verify(dependency_set, &normalized_lock);
+    let verify_result = verify_in_root(dependency_set, &normalized_lock, Some(root));
     let (valid, error) = match &verify_result {
         Ok(_) => (true, None),
         Err(err) => (false, Some(err.to_string())),
@@ -198,6 +202,7 @@ pub fn explain(
                 .cmp(&b.component)
                 .then_with(|| b.release.cmp(&a.release))
         });
+        let mut selected_release_by_component: BTreeMap<&str, u64> = BTreeMap::new();
         for entry in entries {
             let mut trial_lock = normalized_lock.clone();
             let locked = entry.to_locked_component();
@@ -206,19 +211,40 @@ pub fn explain(
             } else {
                 trial_lock.components.push(locked);
             }
-            match check_candidate_compatibility(dependency_set, &trial_lock, &entry.component) {
-                Ok(()) => catalog_decisions.push(CandidateDecision {
-                    component: entry.component.clone(),
-                    release: entry.release,
-                    revision: entry.revision.clone(),
-                    selected: true,
-                    deciding_contract: None,
-                    reason: "compatible with all contract requirements".to_owned(),
-                }),
+            match check_candidate_compatibility(dependency_set, &trial_lock, root) {
+                Ok(()) => {
+                    let (outcome, selected, reason) = if let Some(&winner) =
+                        selected_release_by_component.get(entry.component.as_str())
+                    {
+                        (
+                            CandidateOutcome::CompatibleNotSelected,
+                            false,
+                            format!("compatible; newer compatible release {winner} selected"),
+                        )
+                    } else {
+                        selected_release_by_component
+                            .insert(entry.component.as_str(), entry.release);
+                        (
+                            CandidateOutcome::Selected,
+                            true,
+                            format!("selected newest compatible release {}", entry.release),
+                        )
+                    };
+                    catalog_decisions.push(CandidateDecision {
+                        component: entry.component.clone(),
+                        release: entry.release,
+                        revision: entry.revision.clone(),
+                        outcome,
+                        selected,
+                        deciding_contract: None,
+                        reason,
+                    });
+                }
                 Err((deciding_contract, reason)) => catalog_decisions.push(CandidateDecision {
                     component: entry.component.clone(),
                     release: entry.release,
                     revision: entry.revision.clone(),
+                    outcome: CandidateOutcome::Rejected,
                     selected: false,
                     deciding_contract,
                     reason,

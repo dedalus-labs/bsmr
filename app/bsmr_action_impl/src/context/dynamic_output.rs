@@ -162,7 +162,7 @@ pub(crate) fn analysis_actions_methods_dynamic_output(methods: &mut MethodsBuild
         >,
     ) -> starlark::Result<NoneType> {
         // TODO(nga): delete.
-        let _unused = inputs;
+        drop(inputs);
 
         // Parameter validation
         if outputs.items.is_empty() {

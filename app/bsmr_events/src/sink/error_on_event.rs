@@ -32,7 +32,7 @@ impl EventSink for ErrorOnEventSink {
         // Report via soft_error so the missing dispatcher is logged in
         // production and caught as a hard failure in tests with
         // soft_error enforcement.
-        let _ignored = soft_error!(
+        drop(soft_error!(
             "event_dispatched_without_dispatcher",
             bsmr_error!(
                 bsmr_error::ErrorTag::InternalError,
@@ -42,6 +42,6 @@ impl EventSink for ErrorOnEventSink {
                 event
             ),
             quiet: true
-        );
+        ));
     }
 }

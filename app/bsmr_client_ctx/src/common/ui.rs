@@ -181,7 +181,7 @@ pub fn get_console_with_root(
         Ok(pair) => pair,
         Err(e) => {
             eprintln!("Falling back to simple console, super console initialization failed: {e}");
-            let _unused = soft_error!("console_init_failed", e);
+            drop(soft_error!("console_init_failed", e));
             (
                 Box::new(
                     SimpleConsole::<NoopEventObserverExtra>::autodetect(

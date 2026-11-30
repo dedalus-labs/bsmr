@@ -14,8 +14,6 @@
  * above-listed licenses.
  */
 
-#![allow(dead_code)] // TODO(rajneeshl): Remove this when the health checks are moved to the server.
-
 use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use tokio::sync::mpsc::Receiver;
@@ -71,7 +69,7 @@ impl Drop for StreamingHealthCheckClient {
 
 struct HealthCheckClientInner {
     health_check_service: Box<dyn HealthCheckService>,
-    // Writer to send tags to be logged to scuba.
+    // Writer to send tags to event telemetry.
     tags_sender: Option<Sender<Vec<String>>>,
     // Writer to send health check reports to be displayed to the user.
     display_reports_sender: Option<Sender<Vec<DisplayReport>>>,
@@ -100,23 +98,11 @@ impl HealthCheckClientInner {
     }
 
     fn create_service(health_check_dir: AbsNormPathBuf) -> Box<dyn HealthCheckService> {
-        #[cfg(fbcode_build)]
-        {
-            Box::new(
-                crate::service::health_check_rpc_client::HealthCheckRpcClient::new(
-                    health_check_dir,
-                ),
-            )
-        }
-        #[cfg(not(fbcode_build))]
-        {
-            // There is no easy binary distribution mechanism for OSS, hence default to in-process execution.
-            Box::new(
-                crate::service::health_check_in_process_service::HealthCheckInProcessService::new(
-                    health_check_dir,
-                ),
-            )
-        }
+        Box::new(
+            crate::service::health_check_in_process_service::HealthCheckInProcessService::new(
+                health_check_dir,
+            ),
+        )
     }
 
     async fn run_event_loop(&mut self, mut event_receiver: Receiver<HealthCheckEvent>) {

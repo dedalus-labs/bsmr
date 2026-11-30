@@ -49,6 +49,8 @@ use bsmr_build_api::build::detailed_aggregated_metrics::events::DetailedAggregat
 use bsmr_build_api::context::SetBuildContextData;
 use bsmr_build_api::keep_going::HasKeepGoing;
 use bsmr_build_api::spawner::BsmrSpawner;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::dice::inject_config_for_test;
 use bsmr_common::dice::cells::SetCellResolver;
 use bsmr_common::dice::data::testing::SetTestingIoProvider;
 use bsmr_common::external_symlink::ExternalSymlink;
@@ -56,8 +58,6 @@ use bsmr_common::file_ops::metadata::FileMetadata;
 use bsmr_common::file_ops::metadata::TrackedFileDigest;
 use bsmr_common::file_ops::testing::TestFileOps;
 use bsmr_common::http::SetHttpClient;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::dice::inject_legacy_config_for_test;
 use bsmr_configured::nodes::ConfiguredTargetNodeKey;
 use bsmr_core::category::CategoryRef;
 use bsmr_core::cells::CellResolver;
@@ -255,10 +255,10 @@ async fn make_default_dice_state(
     extra.spawner = Arc::new(BsmrSpawner::current_runtime().unwrap());
 
     let mut computations = dice_builder.build(extra).unwrap();
-    inject_legacy_config_for_test(
+    inject_config_for_test(
         &mut computations,
         CellName::testing_new("root"),
-        LegacyBsmrConfig::empty(),
+        BsmrConfig::empty(),
     )?;
     computations.set_output_path(Some(output_path))?;
     computations.set_cell_resolver(cell_resolver)?;

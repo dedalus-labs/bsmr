@@ -59,10 +59,10 @@ use bsmr_build_api::interpreter::rule_defs::required_test_local_resource::Starla
 use bsmr_build_api::keep_going::KeepGoing;
 use bsmr_build_signals::env::NodeDuration;
 use bsmr_build_signals::env::WaitingData;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
 use bsmr_common::events::HasEvents;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::liveliness_observer::LivelinessObserver;
 use bsmr_common::local_resource_state::LocalResourceState;
 use bsmr_core::cells::cell_root_path::CellRootPathBuf;
@@ -72,7 +72,6 @@ use bsmr_core::execution_types::executor_config::Executor;
 use bsmr_core::execution_types::executor_config::LocalExecutorOptions;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
 use bsmr_core::execution_types::executor_config::PathSeparatorKind;
-use bsmr_core::execution_types::executor_config::RemoteExecutorCustomImage;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::output_path::TestOutputPath;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
@@ -482,9 +481,11 @@ impl<'a> BsmrTestOrchestrator<'a> {
                 (true, Some(CommandExecutionKind::Remote { .. }), Some(remote_object)) => {
                     let re_client = self.re_client.clone();
                     let future = async move {
-                        let _unused = re_client
-                            .apply_config(&artifact, &remote_storage_config)
-                            .await;
+                        drop(
+                            re_client
+                                .apply_config(&artifact, &remote_storage_config)
+                                .await,
+                        );
                         (output_name, remote_object)
                     };
                     remote_storage_config_update_futures.push(future);
@@ -641,7 +642,6 @@ impl<'a> BsmrTestOrchestrator<'a> {
             Some(executor_preference),
             required_resources,
             worker,
-            test_executor.re_dynamic_image(),
             test_executor.meta_internal_extra_params(),
             disable_local_network_isolation,
         )
@@ -726,7 +726,7 @@ impl Key for TestExecutionKey {
     ) -> Self::Value {
         let cell_resolver = ctx.get_cell_resolver().await.map_err(ExecuteError::Error)?;
         let config = InternalRunnerConfig::parse(
-            ctx.get_legacy_config_property(
+            ctx.get_config_property(
                 cell_resolver.root_cell(),
                 BsmrconfigKeyRef {
                     section: "test",
@@ -1071,7 +1071,6 @@ impl TestOrchestrator for BsmrTestOrchestrator<'_> {
             None,
             vec![],
             worker,
-            test_executor.re_dynamic_image(),
             test_executor.meta_internal_extra_params(),
             disable_local_network_isolation,
         )
@@ -1210,7 +1209,7 @@ impl BsmrTestOrchestrator<'_> {
             action_key_suffix: create_action_key_suffix(stage),
         };
 
-        let prepared_action = match executor.prepare_action(&request, digest_config, false) {
+        let prepared_action = match executor.prepare_action(&request, digest_config) {
             Ok(prepared_action) => prepared_action,
             Err(e) => return Err(ExecuteError::Error(e)),
         };
@@ -1779,7 +1778,6 @@ impl BsmrTestOrchestrator<'_> {
         executor_preference: Option<ExecutorPreference>,
         required_local_resources: Vec<LocalResourceState>,
         worker: Option<WorkerSpec>,
-        re_dynamic_image: Option<RemoteExecutorCustomImage>,
         meta_internal_extra_params: Arc<MetaInternalExtraParams>,
         disable_local_network_isolation: bool,
     ) -> bsmr_error::Result<CommandExecutionRequest> {
@@ -1820,7 +1818,6 @@ impl BsmrTestOrchestrator<'_> {
             .with_working_directory(cwd)
             .with_disable_miniperf(!has_resource_control)
             .with_worker(worker)
-            .with_remote_execution_custom_image(re_dynamic_image)
             .with_meta_internal_extra_params(meta_internal_extra_params)
             .with_required_local_resources(required_local_resources)?
             .with_disable_local_network_isolation(disable_local_network_isolation)
@@ -2001,8 +1998,7 @@ impl BsmrTestOrchestrator<'_> {
         let local_resource_target = LocalResourceTarget {
             target: &context.target,
         };
-        let prepared_action =
-            executor.prepare_action(&context.execution_request, digest_config, false)?;
+        let prepared_action = executor.prepare_action(&context.execution_request, digest_config)?;
         let prepared_command = PreparedCommand {
             target: &local_resource_target as _,
             request: &context.execution_request,
@@ -2083,11 +2079,12 @@ impl Drop for BsmrTestOrchestrator<'_> {
     fn drop(&mut self) {
         // If we didn't close the sender yet, then notify the receiver that our stream is
         // incomplete.
-        let _ignored = self
-            .results_channel
-            .unbounded_send(Err(bsmr_error::internal_error!(
-                "BsmrTestOrchestrator exited before end-of-tests was received",
-            )));
+        drop(
+            self.results_channel
+                .unbounded_send(Err(bsmr_error::internal_error!(
+                    "BsmrTestOrchestrator exited before end-of-tests was received",
+                ))),
+        );
     }
 }
 
@@ -2563,14 +2560,6 @@ impl TestExecutor {
 
     pub fn executor(&self) -> &CommandExecutor {
         &self.test_executor
-    }
-
-    pub fn re_dynamic_image(&self) -> Option<RemoteExecutorCustomImage> {
-        if let Executor::RemoteEnabled(options) = &self.executor_config.executor {
-            options.custom_image.clone().map(|image| *image)
-        } else {
-            None
-        }
     }
 
     pub fn meta_internal_extra_params(&self) -> Arc<MetaInternalExtraParams> {

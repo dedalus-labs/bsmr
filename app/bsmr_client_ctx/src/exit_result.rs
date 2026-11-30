@@ -366,7 +366,7 @@ impl ExitResultVariant {
                         // No logging for those.
                     }
                     _ => {
-                        let _ignored = writeln!(io::stderr().lock(), "Command failed: {e:?}");
+                        drop(writeln!(io::stderr().lock(), "Command failed: {e:?}"));
                     }
                 }
 

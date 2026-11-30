@@ -20,13 +20,13 @@ use std::sync::Arc;
 
 use allocative::Allocative;
 use async_trait::async_trait;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::dice::OpaqueBsmrConfigOnDice;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
 use bsmr_common::dice::cycles::CycleGuard;
 use bsmr_common::file_ops::dice::DiceFileComputations;
 use bsmr_common::file_ops::error::FileReadErrorContext;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::dice::OpaqueLegacyBsmrConfigOnDice;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::package_boundary::HasPackageBoundaryExceptions;
 use bsmr_common::package_listing::PackageBuildSource;
 use bsmr_common::package_listing::dice::DicePackageListingResolver;
@@ -244,11 +244,9 @@ fn excluded_from_checkout(path: &str) -> bool {
 }
 
 impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
-    async fn get_legacy_bsmr_config_for_starlark(
-        &mut self,
-    ) -> bsmr_error::Result<OpaqueLegacyBsmrConfigOnDice> {
+    async fn get_bsmr_config_for_starlark(&mut self) -> bsmr_error::Result<OpaqueBsmrConfigOnDice> {
         self.ctx
-            .get_legacy_config_on_dice(self.build_file_cell.name())
+            .get_config_on_dice(self.build_file_cell.name())
             .await
     }
 
@@ -318,13 +316,12 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         let (ast, deps) = match listing.build_source() {
             PackageBuildSource::Starlark => {
                 let path = build_file_path.path();
-                let mut source = DiceFileComputations::read_file(self.ctx, path.as_ref())
+                let source = DiceFileComputations::read_file(self.ctx, path.as_ref())
                     .await
                     .with_package_context_information(path.path().to_string())?;
-                source.push('\n');
-                source.push_str(
-                    &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
-                );
+                let source =
+                    bsmr_common::native_toolchains::apply(self.ctx, package, listing, source)
+                        .await?;
                 self.prepare_generated_build_file(&build_file_path, source)
                     .await?
             }
@@ -351,81 +348,95 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                     .await?
             }
             PackageBuildSource::Native => {
-                let mut source = String::new();
-                let files: Vec<_> = listing
-                    .files()
-                    .files()
-                    .filter(|file| !excluded_from_checkout(file.as_str()))
-                    .map(|file| file.as_str())
-                    .collect();
-                let directories: Vec<_> = listing
-                    .empty_directories()
-                    .filter(|path| !excluded_from_checkout(path.as_str()))
-                    .map(|path| path.as_str())
-                    .collect();
-                source.push_str(&format!(
-                    "load(\"@prelude//rust:checkout.bzl\", \"checkout_files\")\n\
-                     checkout_files(name = \"__bsmr_checkout_sources\", srcs = {}, directories = {}, visibility = [\"PUBLIC\"])\n",
-                    serde_json::to_string(&files)?,
-                    serde_json::to_string(&directories)?,
-                ));
-                if listing
-                    .get_file(PackageRelativePath::new("package.json")?)
-                    .is_some()
-                    && self.root_is_pnpm_workspace(package).await?
-                {
-                    let graph = self
-                        .ctx
-                        .get_pnpm_workspace_graph(package.cell_name())
-                        .await?;
-                    let extra_test_sources = self.typescript_test_inputs(package).await?;
-                    if let Some(typescript) = render_typescript_build_file_with_test_inputs(
-                        &graph,
-                        package.as_cell_path().path().to_owned(),
-                        listing,
-                        &extra_test_sources,
-                    )? {
-                        source.push_str(&typescript);
-                    }
-                }
                 if listing
                     .get_file(PackageRelativePath::new("Cargo.toml")?)
                     .is_some()
+                    && listing
+                        .get_file(PackageRelativePath::new("reindeer.toml")?)
+                        .is_some()
                 {
-                    source.push_str(
-                        &bsmr_common::rust_graph::dice::build_file(self.ctx, package).await?,
-                    );
-                    if package.cell_relative_path().is_empty() {
-                        source.push_str(
-                            &bsmr_common::rust_graph::checkout::render(self.ctx, package).await?,
-                        );
-                    }
-                }
-                if listing
-                    .get_file(PackageRelativePath::new("pyproject.toml")?)
-                    .is_some()
-                {
-                    let manifest = self.read_package_file(package, "pyproject.toml").await?;
-                    if let Some(python) = self
-                        .render_native_python(package, listing, &manifest)
+                    let source =
+                        bsmr_common::rust_third_party::build_file(self.ctx, package).await?;
+                    self.prepare_generated_build_file(&build_file_path, source)
                         .await?
+                } else {
+                    let mut source = String::new();
+                    let files: Vec<_> = listing
+                        .files()
+                        .files()
+                        .filter(|file| !excluded_from_checkout(file.as_str()))
+                        .map(|file| file.as_str())
+                        .collect();
+                    let directories: Vec<_> = listing
+                        .empty_directories()
+                        .filter(|path| !excluded_from_checkout(path.as_str()))
+                        .map(|path| path.as_str())
+                        .collect();
+                    source.push_str(&format!(
+                        "load(\"@prelude//rust:checkout.bzl\", \"checkout_files\")\n\
+                         checkout_files(name = \"__bsmr_checkout_sources\", srcs = {}, directories = {}, visibility = [\"PUBLIC\"])\n",
+                        serde_json::to_string(&files)?,
+                        serde_json::to_string(&directories)?,
+                    ));
+                    if listing
+                        .get_file(PackageRelativePath::new("package.json")?)
+                        .is_some()
+                        && self.root_is_pnpm_workspace(package).await?
                     {
-                        source.push_str(&python);
+                        let graph = self
+                            .ctx
+                            .get_pnpm_workspace_graph(package.cell_name())
+                            .await?;
+                        let extra_test_sources = self.typescript_test_inputs(package).await?;
+                        if let Some(typescript) = render_typescript_build_file_with_test_inputs(
+                            &graph,
+                            package.as_cell_path().path().to_owned(),
+                            listing,
+                            &extra_test_sources,
+                        )? {
+                            source.push_str(&typescript);
+                        }
                     }
+                    if listing
+                        .get_file(PackageRelativePath::new("Cargo.toml")?)
+                        .is_some()
+                    {
+                        source.push_str(
+                            &bsmr_common::rust_graph::dice::build_file(self.ctx, package).await?,
+                        );
+                        if package.cell_relative_path().is_empty() {
+                            source.push_str(
+                                &bsmr_common::rust_graph::checkout::render(self.ctx, package)
+                                    .await?,
+                            );
+                        }
+                    }
+                    if listing
+                        .get_file(PackageRelativePath::new("pyproject.toml")?)
+                        .is_some()
+                    {
+                        let manifest = self.read_package_file(package, "pyproject.toml").await?;
+                        if let Some(python) = self
+                            .render_native_python(package, listing, &manifest)
+                            .await?
+                        {
+                            source.push_str(&python);
+                        }
+                    }
+                    if let Some(go_manifest) = bsmr_common::go_manifests::get_go_manifests(self.ctx)
+                        .await?
+                        .get(&package)
+                    {
+                        source.push('\n');
+                        source.push_str(go_manifest);
+                        source.push('\n');
+                    }
+                    source.push_str(
+                        &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
+                    );
+                    self.prepare_generated_build_file(&build_file_path, source)
+                        .await?
                 }
-                if let Some(go_manifest) = bsmr_common::go_manifests::get_go_manifests(self.ctx)
-                    .await?
-                    .get(&package)
-                {
-                    source.push('\n');
-                    source.push_str(go_manifest);
-                    source.push('\n');
-                }
-                source.push_str(
-                    &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
-                );
-                self.prepare_generated_build_file(&build_file_path, source)
-                    .await?
             }
         };
         Ok((build_file_path, ast, deps))
@@ -621,7 +632,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
     ) -> bsmr_error::Result<BTreeMap<String, (String, Vec<String>)>> {
         let Some(raw) = self
             .ctx
-            .get_legacy_config_property(
+            .get_config_property(
                 package.cell_name(),
                 BsmrconfigKeyRef {
                     section: "typescript",
@@ -795,8 +806,8 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
     ) -> bsmr_error::Result<LoadedModule> {
         let (ast, deps) = self.prepare_eval(starlark_file.into()).await?;
         let loaded_modules = deps.get_loaded_modules();
-        let bsmrconfig = self.get_legacy_bsmr_config_for_starlark().await?;
-        let root_bsmrconfig = self.ctx.get_legacy_root_config_on_dice().await?;
+        let bsmrconfig = self.get_bsmr_config_for_starlark().await?;
+        let root_bsmrconfig = self.ctx.get_root_config_on_dice().await?;
 
         let configs = &self.configs;
         let ctx = &mut *self.ctx;
@@ -936,8 +947,8 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
             }
         };
 
-        let bsmrconfig = self.get_legacy_bsmr_config_for_starlark().await?;
-        let root_bsmrconfig = self.ctx.get_legacy_root_config_on_dice().await?;
+        let bsmrconfig = self.get_bsmr_config_for_starlark().await?;
+        let root_bsmrconfig = self.ctx.get_root_config_on_dice().await?;
 
         let configs = &self.configs;
         let ctx = &mut *self.ctx;
@@ -1071,8 +1082,8 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 .get_package_boundary_exception(package.as_cell_path())
                 .await?
                 .is_some();
-            let bsmrconfig = self.get_legacy_bsmr_config_for_starlark().await?;
-            let root_bsmrconfig = self.ctx.get_legacy_root_config_on_dice().await?;
+            let bsmrconfig = self.get_bsmr_config_for_starlark().await?;
+            let root_bsmrconfig = self.ctx.get_root_config_on_dice().await?;
             let module_id = build_file_path.to_string();
             let cell_str = build_file_path.cell().as_str().to_owned();
             let start_event = bsmr_data::LoadBuildFileStart {

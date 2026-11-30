@@ -36,15 +36,11 @@ const linuxPlatforms = [
 		architecture: "x64",
 		testRunner: "blacksmith-16vcpu-ubuntu-2404",
 		selfHostRunner: "blacksmith-8vcpu-ubuntu-2404",
-		dotSlashArchive: "dotslash-linux-musl.x86_64.v0.5.9.tar.gz",
-		dotSlashSha256: "4c75c6eb7890ae35993b962073f6d9bbe78b42b81a5691303ad70f63bfbf7196",
 	},
 	{
 		architecture: "arm64",
 		testRunner: "blacksmith-16vcpu-ubuntu-2404-arm",
 		selfHostRunner: "blacksmith-8vcpu-ubuntu-2404-arm",
-		dotSlashArchive: "dotslash-linux-musl.aarch64.tar.gz",
-		dotSlashSha256: "11323ef72fac5885d7c54bff70d666486bd800a8d908d0acd3bd838fd8a9b0db",
 	},
 ];
 const firecrackerVersion = "1.16.1";
@@ -64,6 +60,11 @@ const setupNode = {
 	name: "Set up Node",
 	uses: "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38",
 	with: { "node-version": "26.5.1" },
+} as const;
+const setupGo = {
+	name: "Set up Go",
+	uses: "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+	with: { "go-version": "1.26.7", cache: false },
 } as const;
 const rustToolchain = "nightly-2026-04-11";
 const installRust = {
@@ -133,13 +134,7 @@ const rustResultsAccepted = and(
 const runnerTemp = expr<string>("runner.temp");
 const osvScannerPath = format("{0}/osv-scanner", runnerTemp);
 const osvReportPath = format("{0}/osv.json", runnerTemp);
-const dotSlashArchivePath = format("{0}/dotslash.tar.gz", runnerTemp);
 const imgPath = format("{0}/oci-img", runnerTemp);
-const addPathProgram = String.raw`const fs = require("node:fs");
-const path = process.argv[1];
-const output = process.env.GITHUB_PATH;
-if (!path || !output) throw new Error("path and GITHUB_PATH are required");
-fs.appendFileSync(output, path + "\n");`;
 const installOsvScanner = [
 	{
 		name: "Download pinned OSV Scanner",
@@ -185,54 +180,6 @@ const installImg = [
 		run: command({ file: "chmod", args: ["500", imgPath] }),
 	},
 ] as const;
-/**
- * Install the pinned DotSlash archive for a target Linux platform.
- *
- * @param url - Download URL (literal string or Hollywood expression).
- * @param sha256 - Expected SHA-256 digest of the archive.
- * @returns Workflow steps that download, verify, extract, and add DotSlash to PATH.
- */
-const installDotSlashSteps = (
-	url: string | ReturnType<typeof format>,
-	sha256: string | ReturnType<typeof expr<string>>,
-) =>
-	[
-		{
-			name: "Download pinned DotSlash",
-			run: command({
-				file: "curl",
-				args: [
-					"--proto",
-					"=https",
-					"--tlsv1.2",
-					"--fail",
-					"--location",
-					"--silent",
-					"--show-error",
-					url,
-					"--output",
-					dotSlashArchivePath,
-				],
-			}),
-		},
-		uses(verifySha256Action, {
-			name: "Verify DotSlash",
-			with: { path: dotSlashArchivePath, expected: sha256 },
-		}),
-		{
-			name: "Extract DotSlash",
-			run: command({ file: "tar", args: ["-xzf", dotSlashArchivePath, "-C", runnerTemp] }),
-		},
-		{
-			name: "Add DotSlash to PATH",
-			run: command({ file: "node", args: ["-e", addPathProgram, runnerTemp] }),
-		},
-	] as const;
-const installDotSlash = installDotSlashSteps(
-	format("https://github.com/facebook/dotslash/releases/download/v0.5.9/{0}", expr<string>("matrix.dotSlashArchive")),
-	expr<string>("matrix.dotSlashSha256"),
-);
-const x64Linux = linuxPlatforms[0]!;
 
 /**
  * Build the BSMR engine with Cargo and install its Cargo planner beside it.
@@ -274,10 +221,6 @@ const buildEngine = (save: boolean | typeof saveRustCache) =>
 			run: command({ file: "cp", args: ["tools/cargo/target/debug/bsmr-cargo", "target/debug/bsmr-cargo"] }),
 		},
 	] as const;
-const generateRustBuildDependencies = {
-	name: "Generate Rust build dependencies",
-	run: command({ file: "node", args: ["ci/rust-build-dependencies.mjs"] }),
-} as const;
 
 export const ci = workflow({
 	name: "CI",
@@ -483,6 +426,11 @@ export const ci = workflow({
 					env: { BSMR_BINARY: "target/debug/bsmr" },
 					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_clean_checkout.py"] }),
 				},
+				setupGo,
+				{
+					name: "Verify first-run init builds",
+					run: command({ file: "python3", args: ["test/init/first_run.py", "target/debug/bsmr"] }),
+				},
 				setupNode,
 				{
 					name: "Verify native architecture",
@@ -549,6 +497,10 @@ export const ci = workflow({
 					run: command({ file: "python3", args: ["test/watcher/overflow.py", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify DependencySet lockfiles",
+					run: command({ file: "python3", args: ["test/deps/dependency_set.py", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify output root queries",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
 					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_root.py"] }),
@@ -576,8 +528,6 @@ export const ci = workflow({
 					if: eq(expr<string>("matrix.architecture"), "x64"),
 					with: { binary: "target/debug/bsmr", img: imgPath, platform: "linux/amd64" },
 				}),
-				...installDotSlash,
-				generateRustBuildDependencies,
 				{
 					name: "Check Starlark",
 					run: command({
@@ -617,8 +567,6 @@ export const ci = workflow({
 			steps: [
 				...buildEngine(false),
 				setupNode,
-				...installDotSlash,
-				generateRustBuildDependencies,
 				{
 					name: "Build BSMR with BSMR",
 					run: command({
@@ -749,18 +697,13 @@ export const ci = workflow({
 		golden_path: job({
 			name: "Golden path",
 			if: trustedCiRun,
-			"runs-on": x64Linux.selfHostRunner,
+			"runs-on": linuxPlatforms[0]!.selfHostRunner,
 			"timeout-minutes": 20,
 			permissions: rustPermissions,
 			env: rustEnvironment,
 			steps: [
 				...buildEngine(false),
 				setupNode,
-				...installDotSlashSteps(
-					`https://github.com/facebook/dotslash/releases/download/v0.5.9/${x64Linux.dotSlashArchive}`,
-					x64Linux.dotSlashSha256,
-				),
-				generateRustBuildDependencies,
 				{
 					name: "Run golden path verification",
 					run: command({ file: "node", args: ["test/golden/run.ts", "target/debug/bsmr"] }),

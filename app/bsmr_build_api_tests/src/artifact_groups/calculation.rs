@@ -31,13 +31,13 @@ use bsmr_build_api::context::SetBuildContextData;
 use bsmr_build_api::interpreter::rule_defs::transitive_set::FrozenTransitiveSet;
 use bsmr_build_api::interpreter::rule_defs::transitive_set::TransitiveSetOrdering;
 use bsmr_build_api::keep_going::HasKeepGoing;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::dice::inject_config_for_test;
 use bsmr_common::dice::cells::SetCellResolver;
 use bsmr_common::dice::data::testing::SetTestingIoProvider;
 use bsmr_common::file_ops::metadata::FileMetadata;
 use bsmr_common::file_ops::metadata::TrackedFileDigest;
 use bsmr_common::file_ops::testing::TestFileOps;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::dice::inject_legacy_config_for_test;
 use bsmr_core::cells::CellResolver;
 use bsmr_core::cells::cell_path::CellPath;
 use bsmr_core::cells::cell_root_path::CellRootPathBuf;
@@ -212,7 +212,7 @@ async fn test_ensure_artifact_group() -> bsmr_error::Result<()> {
     let mut dice = dice_builder.build(extra).unwrap();
     dice.set_cell_resolver(cell_resolver)?;
     dice.set_output_path(None)?;
-    inject_legacy_config_for_test(&mut dice, cell_parent, LegacyBsmrConfig::empty())?;
+    inject_config_for_test(&mut dice, cell_parent, BsmrConfig::empty())?;
     let mut dice = dice.commit().await;
 
     let result = dice

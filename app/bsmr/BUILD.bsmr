@@ -26,14 +26,6 @@ rust_library(
     # rely on fbcode.default_allocator instead.
     autocargo = {
         "cargo_toml_config": {
-            "dependencies_override": {
-                "dependencies": {
-                    "fbinit": {
-                        "path": None,
-                        "version": "0.2",
-                    },
-                },
-            },
             "extra_bsmr_dependencies": {
                 "target": {
                     '\'cfg(any(target_os = "linux", target_os = "macos"))\'': {
@@ -74,7 +66,6 @@ rust_library(
         "root//app/bsmr_wrapper_common:bsmr_wrapper_common",
         "root//packages/rust/gazebo/dupe:dupe",
         "root//packages/rust/superconsole:superconsole",
-        "bsmr_build//third-party/rust:fbinit",
     ]
     + select({
         ":bsmr_client_only_build": [],
