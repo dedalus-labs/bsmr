@@ -91,6 +91,7 @@ function brief(path: string): string {
 		["ci/release-please.ts", "Prepares release pull requests after immutable publication."],
 		["ci/release-version.ts", "Synchronizes the product version across release and Cargo metadata."],
 		["ci/verify-sha256.test.ts", "Verifies downloaded artifact checksum enforcement."],
+		["ci/uv.ts", "Installs the pinned uv that every Python check and `bsmr init` use."],
 		["ci/verify-sha256.ts", "Verifies one downloaded artifact against its pinned SHA-256 digest."],
 		["docs/getting_started/what_is_bsmr.md", "Introduces Bessemer and its core capabilities."],
 		["prelude/toolchains/pnpm/runner.mjs", "Runs the generated hermetic pnpm install adapter."],
