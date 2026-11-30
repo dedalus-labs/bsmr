@@ -22,7 +22,6 @@ rust_library(
     srcs = glob(["src/**/*.rs"]),
     # Cargo-only deps used in `bin/bsmr.rs` under `#[cfg(not(bsmr_build))]`.
     # On linux/macos cargo uses jemalloc as the global allocator; bsmr builds
-    # rely on fbcode.default_allocator instead.
     autocargo = {
         "cargo_toml_config": {
             "extra_bsmr_dependencies": {

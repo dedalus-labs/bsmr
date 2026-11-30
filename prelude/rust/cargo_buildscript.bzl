@@ -142,7 +142,7 @@ def _make_cc_shim(ctx: AnalysisContext, name: str, cmd: cmd_args) -> cmd_args:
 
         python3 \
         fbcode/bsmr/prelude/rust/tools/from_any_dir.py \
-        --cwd=/re_cwd/bsmr-out/default/art/fbsource/eef091ffd45259ca/third-party/rust/vendor/gmp-mpfr-sys/__1-build-script-run__/cwd \
+        --cwd=/re_cwd/bsmr-out/default/art/root/eef091ffd45259ca/third-party/rust/vendor/gmp-mpfr-sys/__1-build-script-run__/cwd \
         ${..}/bsmr-out/default/art/fbcode/tools/build/bsmr/wrappers/__fbcc__/0cdd64957fa390c4/fbcc \
         -resource-dir \
         ${..}/fbcode/third-party-bsmr/platform010/build/llvm-fb/21/lib/clang/stable \

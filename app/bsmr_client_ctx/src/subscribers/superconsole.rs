@@ -1293,7 +1293,7 @@ mod tests {
         }
         .draw_unchecked(
             Dimensions {
-                // Enough to print everything on one line (we need 109 in fbcode and 110 in OSS)
+                // Enough to print everything on one line (we need 110)
                 width: 110,
                 height: 1,
             },

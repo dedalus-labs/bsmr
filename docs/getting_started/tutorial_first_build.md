@@ -151,9 +151,9 @@ root//bsmr_lab/greeter_bin:main /.../bsmr_lab/bsmr-out/default/gen/root/200212f7
 - Think of the `:main` we used in the step 2 as a relative path to the target
   from within its package (`greeter_bin`).
 - The full name `root//bsmr_lab/greeter_bin:main` is like an absolute path, uniquely identifying the
-  target within your entire project (fbsource).
+  target within your entire project.
 - `bsmr-out/.../__main__/main` is the path of our binary output. It is the
-  relative path to fbsource. Use `--show-output` to print the real output path, or `--show-output=simple` / `--show-output=json` for machine-readable formats; previously
+  relative path to the project root. Use `--show-output` to print the real output path, or `--show-output=simple` / `--show-output=json` for machine-readable formats; previously
   `--show-output` to get the absolute path.
 
 ## Step 5: Running Your Application with Bessemer

@@ -682,7 +682,7 @@ mod tokio_unstable_smoke {
     //! Self-test that the tokio APIs `add_tokio_runtime_stats` depends on
     //! are available at build time. Every method called below is gated
     //! behind tokio's `cfg(tokio_unstable)` macro — if the
-    //! `tokio_unstable` rustflag in `fbcode/bsmr/.cargo/config.toml` is
+    //! `tokio_unstable` rustflag in `.cargo/config.toml` is
     //! ever removed, THIS TEST is the loud, localized failure (instead of
     //! a generic "no method named X found" deep inside snapshot
     //! collection). Also exercises `enable_metrics_poll_time_histogram`

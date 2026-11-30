@@ -284,7 +284,7 @@ def main(argv: List[str]) -> int:
     #   3. the "--cc" arg pointing to the compiler we use
     #   4. (optional) fbcc-consumed args like "--log-fbcc"
     #   5. (optional) pass-through args like "--target=" (from bsmrified toolchains)
-    # EXAMPLE: ['--', 'bsmr-out/default/gen/fbcode/8e3db19fe005003a/tools/build/bsmr/wrappers/__fbcc__/fbcc', '--cc=fbcode/third-party-bsmr/platform010/build/llvm-fb/<ver>/bin/clang++', '--log-fbcc=False', '--target=x86_64-redhat-linux-gnu', ...]
+    # EXAMPLE: ['--', 'bsmr-out/default/gen/root/8e3db19fe005003a/tools/build/bsmr/wrappers/__fbcc__/fbcc', '--cc=fbcode/third-party-bsmr/platform010/build/llvm-fb/<ver>/bin/clang++', '--log-fbcc=False', '--target=x86_64-redhat-linux-gnu', ...]
     clang_cc1_flags = _cleanup_flags(args.opt_args[2:] + clang_opt_flags)
     if clang_cc1_flags is None:
         return EXIT_FAILURE

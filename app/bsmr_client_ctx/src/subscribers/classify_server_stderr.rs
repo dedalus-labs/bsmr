@@ -83,7 +83,7 @@ pub(crate) fn classify_server_stderr(error: bsmr_error::Error, stderr: &str) -> 
 //    0: rust_begin_unwind
 //       at ./xplat/rust/toolchain/sysroot/1.80.1/library/std/src/panicking.rs:652:5
 //    1: <bsmr_server::daemon::server::BsmrdServer as bsmr_cli_proto::daemon_api_server::DaemonApi>::unstable_crash::{closure#0}
-//       at ./fbcode/bsmr/app/bsmr_server/src/daemon/crash.rs:18:13
+//       at ./app/bsmr_server/src/daemon/crash.rs:18:13
 static RUST_STACK_FRAME: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^\s*\d*:\s*(.*)$").unwrap());
 static RUST_CONTEXT: LazyLock<regex::Regex> =
@@ -242,7 +242,7 @@ stack backtrace:
    1: core::panicking::panic_fmt
              at ./xplat/rust/toolchain/sysroot/1.80.1/library/core/src/panicking.rs:72:14
    2: <bsmr_server::daemon::server::BsmrdServer as bsmr_cli_proto::daemon_api_server::DaemonApi>::unstable_crash::{closure#0}
-             at ./fbcode/bsmr/app/bsmr_server/src/daemon/crash.rs:18:13
+             at ./app/bsmr_server/src/daemon/crash.rs:18:13
    3: <<bsmr_cli_proto::daemon_api_server::DaemonApiServer<_> as tower_service::Service<http::request::Request<_>>>::call::Unstable_CrashSvc<bsmr_server::daemon::server::BsmrdServer> as tonic::server::service::UnaryService<bsmr_cli_proto::UnstableCrashRequest>>::call::{closure#0}
              at ./xplat/rust/toolchain/sysroot/1.80.1/library/core/src/future/future.rs:123:9
    4: <bsmr_cli_proto::daemon_api_server::DaemonApiServer<bsmr_server::daemon::server::BsmrdServer> as tower_service::Service<http::request::Request<hyper::body::body::Body>>>::call::{closure#20}
@@ -279,7 +279,7 @@ stack backtrace:
 *** Aborted at 1724968759 (Unix time, try 'date -d @1724968759') ***
 *** Signal 6 (SIGABRT) (0x261c500150b2c) received by PID 1379116 (pthread TID 0x7f211b600640) (linux TID 1379195) (maybe from PID 1379116, UID 156101) (code: -6), stack trace: ***
     @ 00000000081eca3f folly::symbolizer::(anonymous namespace)::signalHandler(int, siginfo_t*, void*)
-                       ./fbcode/folly/debugging/symbolizer/SignalHandler.cpp:453
+                       ./folly/debugging/symbolizer/SignalHandler.cpp:453
     @ 000000000004455f (unknown)
                        /home/engshare/third-party2/glibc/2.34/src/glibc-2.34/signal/../sysdeps/unix/sysv/linux/libc_sigaction.c:8
                        -> /home/engshare/third-party2/glibc/2.34/src/glibc-2.34/signal/../sysdeps/unix/sysv/linux/x86_64/libc_sigaction.c
@@ -294,7 +294,7 @@ stack backtrace:
     @ 0000000007edad48 std::process::abort
                        xplat/rust/toolchain/sysroot/1.80.1/library/std/src/process.rs:2369
     @ 000000001875604b <bsmr_server::daemon::server::BsmrdServer as bsmr_cli_proto::daemon_api_server::DaemonApi>::unstable_crash::{closure#0}
-                       fbcode/bsmr/app/bsmr_server/src/daemon/crash.rs:27
+                       app/bsmr_server/src/daemon/crash.rs:27
     @ 0000000018e12834 <<bsmr_cli_proto::daemon_api_server::DaemonApiServer<_> as tower_service::Service<http::request::Request<_>>>::call::Unstable_CrashSvc<bsmr_server::daemon::server::BsmrdServer> as tonic::server::service::UnaryService<bsmr_cli_proto::UnstableCrashRequest>>::call::{closure#0}
                        xplat/rust/toolchain/sysroot/1.80.1/library/core/src/future/future.rs:123
     @ 0000000018dff24b <bsmr_cli_proto::daemon_api_server::DaemonApiServer<bsmr_server::daemon::server::BsmrdServer> as tower_service::Service<http::request::Request<hyper::body::body::Body>>>::call::{closure#20}

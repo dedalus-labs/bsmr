@@ -230,8 +230,8 @@ impl std::fmt::Display for GatherPackageListingError {
                   ^--------------------^
              dir `upstream//foo/target/x` is ignored (config project.ignore contains `foo/target/ **`)
 
-         package `upstream//fbcode/target/x/y/lmnop:` does not exist
-                  ^--------------^
+         package `upstream//other/target/x/y/lmnop:` does not exist
+                  ^-------------^
              this package is using the wrong cell, use `upstream//target/x/y/lmnop:` instead
 
 

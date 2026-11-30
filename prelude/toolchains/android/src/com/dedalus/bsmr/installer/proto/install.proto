@@ -14,7 +14,7 @@
  * above-listed licenses.
  */
 
-// Copied from fbcode/bsmr/install_proto/install.proto
+// Copied from install_proto/install.proto
 
 //----------------------------------------------
 //  Generate command

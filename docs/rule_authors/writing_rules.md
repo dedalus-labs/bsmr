@@ -42,7 +42,7 @@ To add a rule for a language, say `pascal`:
        return [DefaultInfo()]
    ```
 
-3. Create a directory in `fbcode/bsmr/tests/targets/rules/pascal` with
+3. Create a directory in `tests/targets/rules/pascal` with
    `TARGETS` and whatever source files and test targets you need to test your
    project. Note, Apple tests are currently located at
    `xplat/bsmr/tests/apple/...`.
@@ -272,7 +272,7 @@ by Bessemer and won't cause errors with Legacy.
 ## New rules
 
 If your rule is **not** already in Legacy, then you can define it wherever you
-like, with a preference for it not being in `fbcode/bsmr/prelude`.
+like, with a preference for it not being in `prelude`.
 
 The only advantage of the `prelude` is that rules can be used without a
 corresponding `load`, which is generally considered a misfeature. The attributes

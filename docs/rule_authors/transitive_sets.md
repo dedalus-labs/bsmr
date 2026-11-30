@@ -214,7 +214,7 @@ A few different traversal orders are supported with the `ordering` attribute:
 
 For example:
 
-```python src=fbcode/bsmr/app/bsmr_build_api_tests/src/interpreter/transitive_set/tests.rs
+```python src=app/bsmr_build_api_tests/src/interpreter/transitive_set/tests.rs
 F = ctx.actions.tset(MySet, value = "F")
 E = ctx.actions.tset(MySet, value = "E")
 D = ctx.actions.tset(MySet, value = "D", children = [E, F])
