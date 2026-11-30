@@ -185,38 +185,54 @@ const installImg = [
 		run: command({ file: "chmod", args: ["500", imgPath] }),
 	},
 ] as const;
-const installDotSlash = [
-	{
-		name: "Download pinned DotSlash",
-		run: command({
-			file: "curl",
-			args: [
-				"--proto",
-				"=https",
-				"--tlsv1.2",
-				"--fail",
-				"--location",
-				"--silent",
-				"--show-error",
-				format("https://github.com/facebook/dotslash/releases/download/v0.5.9/{0}", expr<string>("matrix.dotSlashArchive")),
-				"--output",
-				dotSlashArchivePath,
-			],
+/**
+ * Install the pinned DotSlash archive for a target Linux platform.
+ *
+ * @param url - Download URL (literal string or Hollywood expression).
+ * @param sha256 - Expected SHA-256 digest of the archive.
+ * @returns Workflow steps that download, verify, extract, and add DotSlash to PATH.
+ */
+const installDotSlashSteps = (
+	url: string | ReturnType<typeof format>,
+	sha256: string | ReturnType<typeof expr<string>>,
+) =>
+	[
+		{
+			name: "Download pinned DotSlash",
+			run: command({
+				file: "curl",
+				args: [
+					"--proto",
+					"=https",
+					"--tlsv1.2",
+					"--fail",
+					"--location",
+					"--silent",
+					"--show-error",
+					url,
+					"--output",
+					dotSlashArchivePath,
+				],
+			}),
+		},
+		uses(verifySha256Action, {
+			name: "Verify DotSlash",
+			with: { path: dotSlashArchivePath, expected: sha256 },
 		}),
-	},
-	uses(verifySha256Action, {
-		name: "Verify DotSlash",
-		with: { path: dotSlashArchivePath, expected: expr<string>("matrix.dotSlashSha256") },
-	}),
-	{
-		name: "Extract DotSlash",
-		run: command({ file: "tar", args: ["-xzf", dotSlashArchivePath, "-C", runnerTemp] }),
-	},
-	{
-		name: "Add DotSlash to PATH",
-		run: command({ file: "node", args: ["-e", addPathProgram, runnerTemp] }),
-	},
-] as const;
+		{
+			name: "Extract DotSlash",
+			run: command({ file: "tar", args: ["-xzf", dotSlashArchivePath, "-C", runnerTemp] }),
+		},
+		{
+			name: "Add DotSlash to PATH",
+			run: command({ file: "node", args: ["-e", addPathProgram, runnerTemp] }),
+		},
+	] as const;
+const installDotSlash = installDotSlashSteps(
+	format("https://github.com/facebook/dotslash/releases/download/v0.5.9/{0}", expr<string>("matrix.dotSlashArchive")),
+	expr<string>("matrix.dotSlashSha256"),
+);
+const x64Linux = linuxPlatforms[0]!;
 
 /**
  * Build the BSMR engine with Cargo and install its Cargo planner beside it.
@@ -727,6 +743,27 @@ export const ci = workflow({
 					name: "Remove host sentinel",
 					if: and(always(), eq(stepOutput("host_sentinel", "created"), "true")),
 					run: command({ file: "sudo", args: ["unlink", "/bsmr-host-sentinel"] }),
+				},
+			],
+		}),
+		golden_path: job({
+			name: "Golden path",
+			if: trustedCiRun,
+			"runs-on": x64Linux.selfHostRunner,
+			"timeout-minutes": 20,
+			permissions: rustPermissions,
+			env: rustEnvironment,
+			steps: [
+				...buildEngine(false),
+				setupNode,
+				...installDotSlashSteps(
+					`https://github.com/facebook/dotslash/releases/download/v0.5.9/${x64Linux.dotSlashArchive}`,
+					x64Linux.dotSlashSha256,
+				),
+				generateRustBuildDependencies,
+				{
+					name: "Run golden path verification",
+					run: command({ file: "node", args: ["test/golden/run.ts", "target/debug/bsmr"] }),
 				},
 			],
 		}),
