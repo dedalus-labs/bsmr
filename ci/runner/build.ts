@@ -5,7 +5,7 @@
 
 // Routes administrator-approved Mac builds through office and hosted capacity.
 
-import { always, and, command, eq, expr, github, input, job, ne, stepOutput, uses, workflow } from "@dedalus-labs/hollywood";
+import { always, and, command, eq, expr, type GitHubExpression, github, input, job, ne, stepOutput, uses, workflow } from "@dedalus-labs/hollywood";
 import { runnerAction } from "./action.ts";
 import { providers } from "./api.ts";
 import { installRust } from "./rust.ts";
@@ -18,6 +18,39 @@ const names = { machines: "Dedalus Machines", blacksmith: "Blacksmith", github: 
 const placement = { machines: { group: "Dedalus Machines", labels: ["self-hosted", "macOS", "ARM64", "dedalus-machines"] }, blacksmith: "blacksmith-12vcpu-macos-15", github: "macos-15" };
 /** Engine compilation settings that must not reach consumer qualification. */
 export const buildEnvironment = { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_INCREMENTAL: "0" };
+/** Mac setup that runs from the trusted workflow definition, before any source checkout. */
+export const macRustPrelude = [
+		{ uses: "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38", with: { "node-version": "26.5.1" } },
+		{ name: "Verify native Mac architecture", run: command({ file: "node", args: ["-e", "const a = require('node:assert/strict'); a.equal(process.platform, 'darwin'); a.equal(process.arch, 'arm64');"] }) },
+		uses(installRust, { with: {} }),] as const;
+
+/** Builds BSMR on macOS and runs the native Rust end-to-end checks against it. */
+export const macRustSteps = (saveCache: GitHubExpression<boolean>) => [
+		{ name: "Install pinned Rust compiler", run: command({ file: "rustup", args: ["toolchain", "install", "nightly-2026-04-11", "--profile", "minimal", "--no-self-update"] }) },
+		{
+			name: "Restore engine cache",
+			uses: "Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32",
+			env: buildEnvironment,
+			with: { "prefix-key": "bsmr-v2", "shared-key": "rust", "cache-bin": false, "save-if": saveCache },
+		},
+		{ name: "Build BSMR", env: buildEnvironment, run: command({ file: "cargo", args: ["build", "--locked", "--bin", "bsmr", "-j", "2"] }) },
+		{ name: "Install planner compiler", run: command({ file: "rustup", args: ["toolchain", "install", "1.98.0", "--profile", "minimal", "--no-self-update"] }) },
+		{
+			name: "Restore planner cache",
+			uses: "Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32",
+			env: { ...buildEnvironment, RUSTUP_TOOLCHAIN: "1.98.0" },
+			with: { "prefix-key": "bsmr-v1", "shared-key": "planner", "cache-bin": false, workspaces: "tools/cargo -> target", "save-if": saveCache },
+		},
+		{ name: "Build Cargo planner", env: buildEnvironment, run: command({ file: "rustup", args: ["run", "1.98.0", "cargo", "build", "--locked", "--manifest-path", "tools/cargo/Cargo.toml", "--target-dir", "tools/cargo/target", "-j", "2"] }) },
+		{ name: "Install Cargo planner", run: command({ file: "cp", args: ["tools/cargo/target/debug/bsmr-cargo", "target/debug/bsmr-cargo"] }) },
+		{ name: "Install qualification compiler", run: command({ file: "rustup", args: ["toolchain", "install", "1.97.1", "--profile", "minimal", "--no-self-update"] }) },
+		{ name: "Verify compiler archive metadata", run: command({ file: "python3", args: ["test/rust/catalog.py", "target/debug/bsmr"] }) },
+		{ name: "Verify native Rust builds", run: command({ file: "node", args: ["test/native-rust-build.ts", "target/debug/bsmr"] }) },
+		{ name: "Verify configured Cargo builds", run: command({ file: "node", args: ["test/rust/configured.ts", "target/debug/bsmr"] }) },
+		{ name: "Verify joint Cargo selections", run: command({ file: "python3", args: ["test/rust/roots.py", "target/debug/bsmr"] }) },
+		{ name: "Verify Rust library formats", run: command({ file: "node", args: ["test/rust/libraries.ts", "target/debug/bsmr"] }) },
+		{ name: "Verify Cargo integration tests", run: command({ file: "python3", args: ["test/rust/tests.py", "target/debug/bsmr"] }) },];
+
 const trustedDefinition = expr<boolean>("github.repository == 'dedalus-labs/bsmr' && github.ref == 'refs/heads/main'");
 const authorize = uses(runnerAction, {
 	name: "Verify build ownership",
@@ -76,34 +109,9 @@ export const runnerBuild = workflow({
 			steps: [
 				{ uses: checkout, with: { ref: github.sha, "persist-credentials": false } },
 				authorize,
-				{ uses: "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38", with: { "node-version": "26.5.1" } },
-				{ name: "Verify native Mac architecture", run: command({ file: "node", args: ["-e", "const a = require('node:assert/strict'); a.equal(process.platform, 'darwin'); a.equal(process.arch, 'arm64');"] }) },
-				uses(installRust, { with: {} }),
+				...macRustPrelude,
 				{ uses: checkout, with: { ref: source, "persist-credentials": false } },
-				{ name: "Install pinned Rust compiler", run: command({ file: "rustup", args: ["toolchain", "install", "nightly-2026-04-11", "--profile", "minimal", "--no-self-update"] }) },
-				{
-					name: "Restore engine cache",
-					uses: "Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32",
-					env: buildEnvironment,
-					with: { "prefix-key": "bsmr-v2", "shared-key": "rust", "cache-bin": false, "save-if": eq(source, github.sha) },
-				},
-				{ name: "Build BSMR", env: buildEnvironment, run: command({ file: "cargo", args: ["build", "--locked", "--bin", "bsmr", "-j", "2"] }) },
-				{ name: "Install planner compiler", run: command({ file: "rustup", args: ["toolchain", "install", "1.98.0", "--profile", "minimal", "--no-self-update"] }) },
-				{
-					name: "Restore planner cache",
-					uses: "Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32",
-					env: { ...buildEnvironment, RUSTUP_TOOLCHAIN: "1.98.0" },
-					with: { "prefix-key": "bsmr-v1", "shared-key": "planner", "cache-bin": false, workspaces: "tools/cargo -> target", "save-if": eq(source, github.sha) },
-				},
-				{ name: "Build Cargo planner", env: buildEnvironment, run: command({ file: "rustup", args: ["run", "1.98.0", "cargo", "build", "--locked", "--manifest-path", "tools/cargo/Cargo.toml", "--target-dir", "tools/cargo/target", "-j", "2"] }) },
-				{ name: "Install Cargo planner", run: command({ file: "cp", args: ["tools/cargo/target/debug/bsmr-cargo", "target/debug/bsmr-cargo"] }) },
-				{ name: "Install qualification compiler", run: command({ file: "rustup", args: ["toolchain", "install", "1.97.1", "--profile", "minimal", "--no-self-update"] }) },
-				{ name: "Verify compiler archive metadata", run: command({ file: "python3", args: ["test/rust/catalog.py", "target/debug/bsmr"] }) },
-				{ name: "Verify native Rust builds", run: command({ file: "node", args: ["test/native-rust-build.ts", "target/debug/bsmr"] }) },
-				{ name: "Verify configured Cargo builds", run: command({ file: "node", args: ["test/rust/configured.ts", "target/debug/bsmr"] }) },
-				{ name: "Verify joint Cargo selections", run: command({ file: "python3", args: ["test/rust/roots.py", "target/debug/bsmr"] }) },
-				{ name: "Verify Rust library formats", run: command({ file: "node", args: ["test/rust/libraries.ts", "target/debug/bsmr"] }) },
-				{ name: "Verify Cargo integration tests", run: command({ file: "python3", args: ["test/rust/tests.py", "target/debug/bsmr"] }) },
+				...macRustSteps(eq(source, github.sha)),
 			],
 		}),
 	},

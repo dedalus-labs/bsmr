@@ -97,6 +97,7 @@ const rustLanes = [
 	"rust_tests",
 	"rust_self_host",
 	"rust_sandbox",
+	"rust_macos",
 ] as const;
 const trustedCiRun =
 	"github.repository == 'dedalus-labs/bsmr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)";
