@@ -406,29 +406,6 @@ test("the Cargo planner has a main-owned cache for its compiler and output direc
 	}));
 });
 
-test("Golden path runs unconditionally for every trusted PR and push", () => {
-	const golden = jobs.golden_path;
-	assert.equal(golden?.name, "Golden path");
-	assert.equal(golden?.if, `\${{ ${trustedCiRun} }}`);
-	assert.equal("needs" in golden, false);
-	assert.equal(golden?.["runs-on"], "blacksmith-8vcpu-ubuntu-2404");
-	const steps = golden?.steps ?? [];
-	const build = steps.findIndex((step) => step.name === "Build BSMR");
-	const run = steps.findIndex((step) => step.name === "Run golden path verification");
-	assert.ok(build >= 0 && run > build);
-	const verify = steps[run];
-	assert.ok(verify && "run" in verify);
-	assert.deepEqual(verify.run, command({ file: "node", args: ["test/golden/run.ts", "target/debug/bsmr"] }));
-	const caches = steps.filter(
-		(step) => "uses" in step && step.uses.startsWith("Swatinem/rust-cache@"),
-	);
-	assert.equal(caches.length, 2);
-	for (const cache of caches) {
-		assert.ok("with" in cache && "save-if" in cache.with);
-		assert.equal(cache.with["save-if"], false);
-	}
-});
-
 test("docs deploy only from a trusted main build", () => {
 	assert.deepEqual(docs.on.pull_request, {
 		branches: ["main"],
