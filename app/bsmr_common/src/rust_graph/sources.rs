@@ -36,7 +36,7 @@ pub(super) struct Source {
 
 impl<'a> Sources<'a> {
     /// Share source acquisition across differently configured units of the same package.
-    pub fn render(graph: &'a Graph, cell: &str) -> Result<Self, RustGraphError> {
+    pub fn render(graph: &'a Graph, checkout: &str) -> Result<Self, RustGraphError> {
         let boundaries = graph
             .workspace_packages
             .iter()
@@ -66,7 +66,7 @@ impl<'a> Sources<'a> {
                         "load(\"@prelude//rust:checkout.bzl\", \"cargo_source\")\n\
                          cargo_source(name = {}, checkout = {}, package = {}, boundaries = {})\n",
                         json(&name)?,
-                        json(&format!("{cell}//:__bsmr_checkout"))?,
+                        json(checkout)?,
                         json(&package.to_string_lossy().replace('\\', "/"))?,
                         json(&boundaries)?,
                     ));

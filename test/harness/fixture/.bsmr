@@ -1,0 +1,23 @@
+# ===----------------------------------------------------------------------===
+# Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
+# Configures the multi-language fault-injection fixture project against NativeLink.
+
+[bsmr]
+default_allow_cache_upload = true
+digest_algorithms = SHA256
+
+[bsmr_re_client]
+address = grpc://nativelink:50051
+tls = false
+instance_name = main
+# Force both BatchRead/UpdateBlobs (<64 KiB) and ByteStream streaming (>=64 KiB).
+max_total_batch_size = 65536
+max_decoding_message_size = 131072
+grpc_keepalive_time_secs = 10
+grpc_keepalive_timeout_secs = 5
+
+[build]
+execution_platforms = root//platforms:platforms

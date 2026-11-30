@@ -1,0 +1,13 @@
+# ===----------------------------------------------------------------------===
+# Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
+# Keeps build outputs and local run artifacts out of Docker build contexts.
+
+target/
+**/target/
+.local-runs/
+*.jsonl
+*.profraw
+*.profdata
