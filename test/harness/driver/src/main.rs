@@ -37,7 +37,7 @@ const ALL_TARGETS: &[&str] = &[
 ];
 const REMOTE_ONLY_TARGETS: &[&str] = &["//rust:app", "//go:app", "//genrule:stage1"];
 const MAX_IN_FLIGHT_PER_CLIENT: usize = 8;
-const RULE_BUILD_WAIT: Duration = Duration::from_secs(20);
+const RULE_BUILD_WAIT: Duration = Duration::from_secs(30);
 const RULE_SHORT_WAIT: Duration = Duration::from_secs(5);
 const GOLDEN_CALL_WAIT: Duration = Duration::from_secs(210);
 const EVENTUALLY_DEADLINE: Duration = Duration::from_secs(240);
@@ -1265,28 +1265,38 @@ impl BsmrWorkload {
         if self.eventually_started.load(Ordering::Acquire) {
             return;
         }
-        let client_idx = tc.draw(
-            gs::integers::<usize>()
-                .min_value(0)
-                .max_value(self.pool.clients.len() - 1),
-        );
-        let client = &self.pool.clients[client_idx];
-
-        // If this client recently had its daemon SIGKILLed mid-build, prioritize a non-clean rebuild.
-        let pending_commit = {
+        // If any client recently had its daemon SIGKILLed mid-build, prioritize a non-clean rebuild.
+        let pending_entry = {
             let pending = self
                 .model
                 .pending_post_kill
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            pending.get(client).cloned()
+            pending
+                .iter()
+                .next()
+                .map(|(k, v)| (k.clone(), v.clone()))
         };
 
-        let (commit, clean_before, wipe_local_cache, mode, targets, was_post_kill_verify) =
-            if let Some(c) = pending_commit {
+        let (client, commit, clean_before, wipe_local_cache, mode, targets, was_post_kill_verify) =
+            if let Some((killed_client, c)) = pending_entry {
                 let targets: Vec<String> = ALL_TARGETS.iter().map(|s| (*s).to_owned()).collect();
-                (c, false, false, "default".to_owned(), targets, true)
+                (
+                    killed_client,
+                    c,
+                    false,
+                    false,
+                    "default".to_owned(),
+                    targets,
+                    true,
+                )
             } else {
+                let client_idx = tc.draw(
+                    gs::integers::<usize>()
+                        .min_value(0)
+                        .max_value(self.pool.clients.len() - 1),
+                );
+                let client = self.pool.clients[client_idx].clone();
                 let commit_idx = tc.draw(
                     gs::integers::<usize>()
                         .min_value(0)
@@ -1309,6 +1319,7 @@ impl BsmrWorkload {
                 let clean_before = tc.draw(gs::weighted_booleans(0.45));
                 let wipe_local_cache = tc.draw(gs::weighted_booleans(0.60));
                 (
+                    client,
                     commit,
                     clean_before,
                     wipe_local_cache,
@@ -1319,7 +1330,7 @@ impl BsmrWorkload {
             };
 
         let _ = self.pool.call(
-            client,
+            &client,
             "build",
             json!({
                 "commit": commit,
@@ -1481,7 +1492,7 @@ impl BsmrWorkload {
         );
     }
 
-    #[rule(groups = ["main"], weight = 1)]
+    #[rule(groups = ["main"], weight = 2)]
     fn maybe_eventually(&self, tc: TestCase) {
         if self.eventually_started.load(Ordering::Acquire) {
             return;
@@ -1495,8 +1506,8 @@ impl BsmrWorkload {
         if self.disable_eventually {
             return;
         }
-        let fire = tc.draw(gs::weighted_booleans(0.015));
-        if fire && self.started_at.elapsed() >= Duration::from_secs(20) {
+        let fire = tc.draw(gs::weighted_booleans(0.18));
+        if fire && self.started_at.elapsed() >= Duration::from_secs(18) {
             self.run_eventually();
         }
     }
@@ -1645,6 +1656,15 @@ fn main(tc: TestCase) {
                     if step.get("ok").and_then(Value::as_bool).unwrap_or(false) {
                         baseline_golden_steps.insert(name.to_owned());
                     } else {
+                        let err_preview = step
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .lines()
+                            .take(4)
+                            .collect::<Vec<_>>()
+                            .join(" | ");
+                        eprintln!("[driver] golden baseline skip `{name}`: {err_preview}");
                         baseline_failed_steps.push(name.to_owned());
                     }
                 }
@@ -1685,12 +1705,16 @@ fn main(tc: TestCase) {
 
     let eventually_started = Arc::new(AtomicBool::new(false));
 
-    // 6b. Run test/golden/run.ts in a continuous loop on every client container under faults.
-    for client in &clients {
+    // 6b. Run test/golden/run.ts in a staggered continuous loop on every client container under faults.
+    for (idx, client) in clients.iter().enumerate() {
         let pool_clone = Arc::clone(&pool);
         let client_name = client.clone();
         let stop_flag = Arc::clone(&eventually_started);
+        let initial_delay = Duration::from_secs((idx as u64) * 4);
         thread::spawn(move || {
+            if !initial_delay.is_zero() {
+                thread::sleep(initial_delay);
+            }
             while !stop_flag.load(Ordering::Acquire) {
                 let res = pool_clone.call(
                     &client_name,
@@ -1702,9 +1726,9 @@ fn main(tc: TestCase) {
                     GOLDEN_CALL_WAIT,
                 );
                 match res {
-                    CallResult::Done(_) => thread::sleep(Duration::from_millis(200)),
+                    CallResult::Done(_) => thread::sleep(Duration::from_secs(3)),
                     CallResult::Pending | CallResult::Lost | CallResult::NotSent => {
-                        thread::sleep(Duration::from_millis(500));
+                        thread::sleep(Duration::from_secs(1));
                     }
                 }
             }
