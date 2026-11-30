@@ -319,9 +319,18 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 let source = DiceFileComputations::read_file(self.ctx, path.as_ref())
                     .await
                     .with_package_context_information(path.path().to_string())?;
-                let source =
+                let mut source =
                     bsmr_common::native_toolchains::apply(self.ctx, package, listing, source)
                         .await?;
+                if package.cell_relative_path().is_empty()
+                    && listing
+                        .get_file(PackageRelativePath::new("pylock.toml")?)
+                        .is_some()
+                    && let Some(python) = self.render_native_python(package, listing, None).await?
+                {
+                    source.push('\n');
+                    source.push_str(&python);
+                }
                 self.prepare_generated_build_file(&build_file_path, source)
                     .await?
             }
@@ -419,11 +428,19 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                     {
                         let manifest = self.read_package_file(package, "pyproject.toml").await?;
                         if let Some(python) = self
-                            .render_native_python(package, listing, &manifest)
+                            .render_native_python(package, listing, Some(&manifest))
                             .await?
                         {
                             source.push_str(&python);
                         }
+                    } else if package.cell_relative_path().is_empty()
+                        && listing
+                            .get_file(PackageRelativePath::new("pylock.toml")?)
+                            .is_some()
+                        && let Some(python) =
+                            self.render_native_python(package, listing, None).await?
+                    {
+                        source.push_str(&python);
                     }
                     if let Some(go_manifest) = bsmr_common::go_manifests::get_go_manifests(self.ctx)
                         .await?
@@ -465,7 +482,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         &mut self,
         package: PackageLabel,
         listing: &mut PackageListing,
-        manifest: &str,
+        manifest: Option<&str>,
     ) -> bsmr_error::Result<Option<String>> {
         let root_path = CellRelativePathBuf::unchecked_new(String::new());
         let root = PackageLabel::new(package.cell_name(), &root_path)?;
@@ -484,11 +501,15 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         if !is_native_python_workspace(&workspace_listing) {
             return Ok(None);
         }
-        let is_project = python_project_name(manifest)?.is_some();
+        let manifest_text = manifest.unwrap_or("");
+        let is_project = python_project_name(manifest_text)?.is_some();
         let (members, workspace_uses_vcs) = self
             .python_workspace_members(root, &workspace_listing)
             .await?;
-        if !is_project && (!package.cell_relative_path().is_empty() || members.is_empty()) {
+        if manifest.is_some()
+            && !is_project
+            && (!package.cell_relative_path().is_empty() || members.is_empty())
+        {
             return Ok(None);
         }
         let lock = self.read_package_file(root, "pylock.toml").await?;
@@ -503,7 +524,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         let build_lock = self.read_package_file(root, "pylock.build.toml").await?;
         let build_lock = PylockToml::parse(&build_lock)?;
         let build_packages = build_lock.installation_fragments()?;
-        let uses_vcs = workspace_uses_vcs || python_project_uses_vcs(manifest)?;
+        let uses_vcs = workspace_uses_vcs || python_project_uses_vcs(manifest_text)?;
         let vcs = if uses_vcs {
             Some(
                 self.python_vcs_files(root)
@@ -523,11 +544,11 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
             let lock = self.read_package_file(root, &test_lock.file).await?;
             test_lock.packages = PylockToml::parse(&lock)?.installation_fragments()?;
         }
-        let members = python_workspace_closure(manifest, &members)?;
-        validate_python_build_requirements(manifest, &members, &lock, &build_lock)?;
+        let members = python_workspace_closure(manifest_text, &members)?;
+        validate_python_build_requirements(manifest_text, &members, &lock, &build_lock)?;
         Ok(Some(render_python_build_file(
             package.cell_relative_path().to_owned(),
-            manifest,
+            manifest_text,
             listing,
             &PythonRootFiles {
                 config_files: python_root_config_files(&workspace_listing),
@@ -548,6 +569,12 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
     ) -> bsmr_error::Result<(Vec<PythonWorkspaceMember>, bool)> {
         let mut members = Vec::new();
         let mut uses_vcs = false;
+        if listing
+            .get_file(PackageRelativePath::new("pyproject.toml")?)
+            .is_none()
+        {
+            return Ok((members, uses_vcs));
+        }
         let root_manifest = self.read_package_file(root, "pyproject.toml").await?;
         for file in python_workspace_manifest_paths(&root_manifest, listing)? {
             let manifest = self.read_package_file(root, file).await?;

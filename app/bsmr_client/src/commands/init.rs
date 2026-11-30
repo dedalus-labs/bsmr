@@ -26,12 +26,13 @@ use bsmr_client_ctx::path_arg::PathArg;
 use bsmr_common::argv::Argv;
 use bsmr_common::argv::SanitizedArgv;
 use bsmr_error::BsmrErrorContext;
-use bsmr_error::ErrorTag;
 use bsmr_error::bsmr_error;
 use bsmr_fs::error::IoResultExt;
 use bsmr_fs::fs_util;
 use bsmr_fs::paths::abs_path::AbsPath;
 use bsmr_util::process::background_command;
+
+use crate::commands::init_pins;
 
 /// Initializes a bsmr project at the provided path.
 #[derive(Debug, clap::Parser)]
@@ -65,13 +66,9 @@ impl InitCommand {
     pub fn exec(self, _matches: BsmrArgMatches<'_>, ctx: ClientCommandContext<'_>) -> ExitResult {
         let console = self.console_opts.final_console();
 
-        match exec_impl(self, ctx, &console) {
+        match ctx.with_runtime(|ctx| async move { exec_impl(self, ctx, &console).await }) {
             Ok(_) => ExitResult::success(),
-            Err(e) => {
-                // include the backtrace with the error output
-                // (same behaviour as returning the Error from main)
-                bsmr_error!(ErrorTag::Tier0, "{:?}", e).into()
-            }
+            Err(e) => e.into(),
         }
     }
 
@@ -80,7 +77,7 @@ impl InitCommand {
     }
 }
 
-fn exec_impl(
+async fn exec_impl(
     cmd: InitCommand,
     ctx: ClientCommandContext<'_>,
     console: &FinalConsole,
@@ -128,7 +125,19 @@ fn exec_impl(
         }
     }
 
-    set_up_project(&absolute, git, !cmd.no_prelude)
+    let mut written = Vec::new();
+    let created_marker = set_up_project_marker(&absolute, git, !cmd.no_prelude)?;
+    if created_marker {
+        written.push(".bsmr".to_owned());
+    }
+    init_pins::pin_project(absolute.as_path(), &mut written).await?;
+    for path in &written {
+        bsmr_client_ctx::println!("wrote {}", path)?;
+    }
+    if !created_marker && written.is_empty() {
+        bsmr_client_ctx::println!(".bsmr already exists, not overwriting")?;
+    }
+    Ok(())
 }
 
 fn initialize_bsmrconfig(repo_root: &AbsPath, prelude: bool, git: bool) -> bsmr_error::Result<()> {
@@ -149,11 +158,13 @@ fn initialize_bsmrconfig(repo_root: &AbsPath, prelude: bool, git: bool) -> bsmr_
 }
 
 /// Creates the project marker, and optionally a Git repository, at `repo_root`.
-pub(crate) fn set_up_project(
+///
+/// Returns `true` when `.bsmr` was created and `false` when an existing `.bsmr` was preserved.
+fn set_up_project_marker(
     repo_root: &AbsPath,
     git: bool,
     prelude: bool,
-) -> bsmr_error::Result<()> {
+) -> bsmr_error::Result<bool> {
     if git {
         if !background_command("git")
             .arg("init")
@@ -170,11 +181,22 @@ pub(crate) fn set_up_project(
 
     // If the project already contains a .bsmr, leave it alone.
     if repo_root.join(".bsmr").exists() {
-        bsmr_client_ctx::println!(".bsmr already exists, not overwriting")?;
-        return Ok(());
+        return Ok(false);
     }
 
-    initialize_bsmrconfig(repo_root, prelude, git)
+    initialize_bsmrconfig(repo_root, prelude, git)?;
+    Ok(true)
+}
+
+/// Creates the project marker, and optionally a Git repository, at `repo_root`.
+#[cfg(test)]
+pub(crate) fn set_up_project(
+    repo_root: &AbsPath,
+    git: bool,
+    prelude: bool,
+) -> bsmr_error::Result<()> {
+    let _ = set_up_project_marker(repo_root, git, prelude)?;
+    Ok(())
 }
 
 #[cfg(test)]
