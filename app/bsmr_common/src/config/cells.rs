@@ -305,14 +305,16 @@ impl BsmrConfigBasedCells {
             .or_else(|| root_config.get_section("repositories"));
         if let Some(repositories) = repositories {
             for (alias, alias_path) in repositories.iter() {
+                // Every cell lives in the project, which is what makes paths project-relative.
                 let alias_path = CellRootPathBuf::new(
                     root_path.as_project_relative_path()
                         .join_normalized(RelativePath::unchecked_new(alias_path.as_str()))
                         .with_bsmr_error_context(|| {
                             format!(
-                                "expected alias path to be a relative path, but found `{}` for `{}`",
-                                alias_path.as_str(),
+                                "cell `{}` points at `{}`, which is outside the project root; \
+                                 cells must be directories inside the project",
                                 alias,
+                                alias_path.as_str(),
                             )
                         })?
                 );

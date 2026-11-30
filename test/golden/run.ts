@@ -391,6 +391,24 @@ async function stepDepsCreateLock(): Promise<void> {
 	}
 }
 
+/** A cell outside the project root is rejected with a message that names the cell and the rule. */
+async function stepCellOutsideProject(): Promise<void> {
+	const dir = await initProject("cells-outside");
+	try {
+		writeFiles(dir, { ".bsmr": "[cells]\nroot = .\nplatform = ../platform\n" });
+		await assert.rejects(
+			() => bsmr(dir, "build", "//..."),
+			(error: unknown) => {
+				const stderr = error instanceof Error && "stderr" in error ? String(error.stderr) : String(error);
+				assert.match(stderr, /cell `platform` points at `\.\.\/platform`, which is outside the project root/);
+				return true;
+			},
+		);
+	} finally {
+		await killQuietly(dir);
+	}
+}
+
 /** Run the dependency end-to-end qualification script. */
 async function stepE2eDeps(): Promise<void> {
 	await run("python3", [join(repoRoot, "test/deps/dependency_set.py"), binary], repoRoot);
@@ -433,6 +451,7 @@ const steps: readonly Readonly<{ name: string; fn: () => Promise<void>; note?: s
 	{ name: "python (bsmr init)", fn: stepPython },
 	{ name: "typescript (bsmr init)", fn: stepTypeScript },
 	{ name: "deps create lock (bsmr init)", fn: stepDepsCreateLock },
+	{ name: "cell outside project (bsmr init)", fn: stepCellOutsideProject },
 	{ name: "e2e test/deps/dependency_set.py", fn: stepE2eDeps },
 	{ name: "e2e test/rust/version.py", fn: stepE2eRustVersion },
 	{ name: "e2e test/go/pin.py", fn: stepE2eGoPin },
