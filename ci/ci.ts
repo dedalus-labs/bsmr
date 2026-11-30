@@ -65,6 +65,11 @@ const setupNode = {
 	uses: "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38",
 	with: { "node-version": "26.5.1" },
 } as const;
+const setupGo = {
+	name: "Set up Go",
+	uses: "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+	with: { "go-version": "1.26.7", cache: false },
+} as const;
 const rustToolchain = "nightly-2026-04-11";
 const installRust = {
 	name: "Install pinned Rust toolchain",
@@ -467,6 +472,7 @@ export const ci = workflow({
 					env: { BSMR_BINARY: "target/debug/bsmr" },
 					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_clean_checkout.py"] }),
 				},
+				setupGo,
 				{
 					name: "Verify first-run init builds",
 					run: command({ file: "python3", args: ["test/init/first_run.py", "target/debug/bsmr"] }),
