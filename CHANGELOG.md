@@ -9,6 +9,15 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.14](https://github.com/dedalus-labs/bsmr/compare/v0.0.13...v0.0.14) (2026-11-30)
+
+
+### Bug Fixes
+
+* **deps:** isolate git from the caller's repository and harden the cache ([#545](https://github.com/dedalus-labs/bsmr/issues/545)) ([85ae00b](https://github.com/dedalus-labs/bsmr/commit/85ae00ba81daa5db19b6d1149696891993fa3687))
+* **rust:** pass SDKROOT and DEVELOPER_DIR to rustc ([#547](https://github.com/dedalus-labs/bsmr/issues/547)) ([6cc7ae3](https://github.com/dedalus-labs/bsmr/commit/6cc7ae3513dcc9529c395f2f8ab022edf2bbce13))
+* **sandbox:** run resolved developer tools inside macOS Seatbelt ([#541](https://github.com/dedalus-labs/bsmr/issues/541)) ([04f3cd4](https://github.com/dedalus-labs/bsmr/commit/04f3cd48039e55bb72240c7690c91346d389244c))
+
 ## [0.0.13](https://github.com/dedalus-labs/bsmr/compare/v0.0.12...v0.0.13) (2026-11-30)
 
 
