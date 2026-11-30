@@ -561,10 +561,28 @@ impl ExecutionStrategyExt for ExecutionStrategy {
     }
 }
 
-/// This is used when execution platforms are not configured.
-pub fn get_default_executor_config(host_platform: HostPlatformOverride) -> CommandExecutorConfig {
+/// Returns the fallback executor configuration used when `build.execution_platforms` is unset.
+pub fn get_default_executor_config(
+    host_platform: HostPlatformOverride,
+    remote_cache_enabled: bool,
+) -> CommandExecutorConfig {
     let executor = if bsmr_core::is_open_source() {
-        Executor::Local(LocalExecutorOptions::default())
+        if remote_cache_enabled {
+            Executor::RemoteEnabled(RemoteEnabledExecutorOptions {
+                executor: RemoteEnabledExecutor::Local(LocalExecutorOptions::default()),
+                re_properties: RePlatformFields::default(),
+                re_use_case: RemoteExecutorUseCase::bsmr_default(),
+                re_action_key: None,
+                cache_upload_behavior: CacheUploadBehavior::Enabled { max_bytes: None },
+                remote_cache_enabled: true,
+                remote_dep_file_cache_enabled: false,
+                dependencies: vec![],
+                meta_internal_extra_params: MetaInternalExtraParams::default_arc(),
+                priority: None,
+            })
+        } else {
+            Executor::Local(LocalExecutorOptions::default())
+        }
     } else {
         Executor::RemoteEnabled(RemoteEnabledExecutorOptions {
             executor: RemoteEnabledExecutor::Hybrid {

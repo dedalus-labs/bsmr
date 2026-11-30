@@ -27,6 +27,7 @@ rust_library(
         "root//app/bsmr_core:bsmr_core",
         "root//app/bsmr_error:bsmr_error",
         "root//app/bsmr_node:bsmr_node",
+        "root//app/bsmr_re_configuration:bsmr_re_configuration",
         "root//app/bsmr_util:bsmr_util",
         "root//packages/rust/dice/dice:dice",
         "root//packages/rust/dice/dice_futures:dice_futures",
