@@ -20,13 +20,13 @@ use std::sync::Arc;
 
 use allocative::Allocative;
 use async_trait::async_trait;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::dice::OpaqueBsmrConfigOnDice;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
 use bsmr_common::dice::cycles::CycleGuard;
 use bsmr_common::file_ops::dice::DiceFileComputations;
 use bsmr_common::file_ops::error::FileReadErrorContext;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::dice::OpaqueLegacyBsmrConfigOnDice;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::package_boundary::HasPackageBoundaryExceptions;
 use bsmr_common::package_listing::PackageBuildSource;
 use bsmr_common::package_listing::dice::DicePackageListingResolver;
@@ -244,11 +244,9 @@ fn excluded_from_checkout(path: &str) -> bool {
 }
 
 impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
-    async fn get_legacy_bsmr_config_for_starlark(
-        &mut self,
-    ) -> bsmr_error::Result<OpaqueLegacyBsmrConfigOnDice> {
+    async fn get_bsmr_config_for_starlark(&mut self) -> bsmr_error::Result<OpaqueBsmrConfigOnDice> {
         self.ctx
-            .get_legacy_config_on_dice(self.build_file_cell.name())
+            .get_config_on_dice(self.build_file_cell.name())
             .await
     }
 
@@ -635,7 +633,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
     ) -> bsmr_error::Result<BTreeMap<String, (String, Vec<String>)>> {
         let Some(raw) = self
             .ctx
-            .get_legacy_config_property(
+            .get_config_property(
                 package.cell_name(),
                 BsmrconfigKeyRef {
                     section: "typescript",
@@ -809,8 +807,8 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
     ) -> bsmr_error::Result<LoadedModule> {
         let (ast, deps) = self.prepare_eval(starlark_file.into()).await?;
         let loaded_modules = deps.get_loaded_modules();
-        let bsmrconfig = self.get_legacy_bsmr_config_for_starlark().await?;
-        let root_bsmrconfig = self.ctx.get_legacy_root_config_on_dice().await?;
+        let bsmrconfig = self.get_bsmr_config_for_starlark().await?;
+        let root_bsmrconfig = self.ctx.get_root_config_on_dice().await?;
 
         let configs = &self.configs;
         let ctx = &mut *self.ctx;
@@ -950,8 +948,8 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
             }
         };
 
-        let bsmrconfig = self.get_legacy_bsmr_config_for_starlark().await?;
-        let root_bsmrconfig = self.ctx.get_legacy_root_config_on_dice().await?;
+        let bsmrconfig = self.get_bsmr_config_for_starlark().await?;
+        let root_bsmrconfig = self.ctx.get_root_config_on_dice().await?;
 
         let configs = &self.configs;
         let ctx = &mut *self.ctx;
@@ -1085,8 +1083,8 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 .get_package_boundary_exception(package.as_cell_path())
                 .await?
                 .is_some();
-            let bsmrconfig = self.get_legacy_bsmr_config_for_starlark().await?;
-            let root_bsmrconfig = self.ctx.get_legacy_root_config_on_dice().await?;
+            let bsmrconfig = self.get_bsmr_config_for_starlark().await?;
+            let root_bsmrconfig = self.ctx.get_root_config_on_dice().await?;
             let module_id = build_file_path.to_string();
             let cell_str = build_file_path.cell().as_str().to_owned();
             let start_event = bsmr_data::LoadBuildFileStart {

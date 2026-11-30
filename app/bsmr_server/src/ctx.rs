@@ -53,6 +53,11 @@ use bsmr_cli_proto::client_context::HostPlatformOverride;
 use bsmr_cli_proto::client_context::PreemptibleWhen;
 use bsmr_cli_proto::common_build_options::ExecutionStrategy;
 use bsmr_cli_proto::config_override::ConfigType;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::dice::HasInjectedConfigs;
+use bsmr_common::config::file_ops::ConfigPath;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cycles::CycleDetectorAdapter;
 use bsmr_common::dice::cycles::PairDiceCycleDetector;
 use bsmr_common::execution::DeclaredInputsPlatformKey;
@@ -61,11 +66,6 @@ use bsmr_common::file_ops::io::initialize_read_dir_cache;
 use bsmr_common::http::SetHttpClient;
 use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_common::io::trace::TracingIoProvider;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::dice::HasInjectedLegacyConfigs;
-use bsmr_common::legacy_configs::file_ops::ConfigPath;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_configured::cycle::ConfiguredGraphCycleDescriptor;
 use bsmr_core::execution_types::executor_config::CommandExecutorConfig;
 use bsmr_core::execution_types::executor_config::RemoteExecutorUseCase;
@@ -741,7 +741,7 @@ impl DiceCommandUpdater<'_, '_> {
     /// Register isolation before DICE can reuse completed actions.
     async fn make_user_computation_data(
         &self,
-        root_config: &LegacyBsmrConfig,
+        root_config: &BsmrConfig,
         ctx: &mut DiceTransactionUpdater,
     ) -> bsmr_error::Result<UserComputationData> {
         let config_threads = root_config
@@ -1136,13 +1136,13 @@ impl DiceCommandUpdater<'_, '_> {
 
 struct ConfigMetadataHolder(StdBsmrHashMap<String, String>);
 
-fn collect_config_metadata_into(config: &LegacyBsmrConfig, data: &mut UserComputationData) {
+fn collect_config_metadata_into(config: &BsmrConfig, data: &mut UserComputationData) {
     // Facebook only: metadata collection for Scribe writes
     facebook_only();
 
     fn add_config(
         map: &mut StdBsmrHashMap<String, String>,
-        cfg: &LegacyBsmrConfig,
+        cfg: &BsmrConfig,
         key: BsmrconfigKeyRef<'static>,
         field_name: &'static str,
     ) {
@@ -1152,7 +1152,7 @@ fn collect_config_metadata_into(config: &LegacyBsmrConfig, data: &mut UserComput
     }
 
     fn extract_scuba_defaults(
-        config: &LegacyBsmrConfig,
+        config: &BsmrConfig,
     ) -> Option<serde_json::Map<String, serde_json::Value>> {
         let config = config.get(BsmrconfigKeyRef {
             section: "scuba",

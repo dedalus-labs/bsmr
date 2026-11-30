@@ -9,8 +9,8 @@ use bsmr_core::cells::name::CellName;
 use dice::DiceComputations;
 
 use super::entry::Mode;
-use crate::legacy_configs::dice::HasLegacyConfigs;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
+use crate::config::dice::HasConfigs;
+use crate::config::key::BsmrconfigKeyRef;
 
 /// Immutable request inputs. Cargo owns profile inheritance and feature-name validation.
 pub(super) struct Selection {
@@ -35,15 +35,13 @@ impl Selection {
             section: "rust",
             property,
         };
-        let profile = ctx.get_legacy_config_property(cell, key("profile")).await?;
-        let features = ctx
-            .get_legacy_config_property(cell, key("features"))
-            .await?;
+        let profile = ctx.get_config_property(cell, key("profile")).await?;
+        let features = ctx.get_config_property(cell, key("features")).await?;
         let default_features = ctx
-            .parse_legacy_config_property::<bool>(cell, key("default_features"))
+            .parse_config_property::<bool>(cell, key("default_features"))
             .await?;
         let all_features = ctx
-            .parse_legacy_config_property::<bool>(cell, key("all_features"))
+            .parse_config_property::<bool>(cell, key("all_features"))
             .await?;
         Ok(Self {
             profile: profile

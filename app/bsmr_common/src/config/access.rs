@@ -22,16 +22,16 @@ use bsmr_hash::StdBsmrHashMap;
 use bsmr_util::env_vars::substitute_env_vars;
 use gazebo::eq_chain;
 
-use crate::legacy_configs::configs::ConfigValue;
-use crate::legacy_configs::configs::LegacyBsmrConfig;
-use crate::legacy_configs::configs::LegacyBsmrConfigSection;
-use crate::legacy_configs::configs::LegacyBsmrConfigValue;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
-use crate::legacy_configs::view::LegacyBsmrConfigView;
+use crate::config::configs::BsmrConfig;
+use crate::config::configs::BsmrConfigSection;
+use crate::config::configs::BsmrConfigValue;
+use crate::config::configs::ConfigValue;
+use crate::config::key::BsmrconfigKeyRef;
+use crate::config::view::BsmrConfigView;
 
-/// Read the `[bsmr_metadata]` section from a `LegacyBsmrConfig` and resolve any `$VAR`
+/// Read the `[bsmr_metadata]` section from a `BsmrConfig` and resolve any `$VAR`
 /// references. Entries whose env vars are not set are skipped with a warning.
-pub fn parse_bsmrconfig_metadata(config: &LegacyBsmrConfig) -> StdBsmrHashMap<String, String> {
+pub fn parse_bsmrconfig_metadata(config: &BsmrConfig) -> StdBsmrHashMap<String, String> {
     let mut map = StdBsmrHashMap::default();
     let Some(section) = config.get_section("bsmr_metadata") else {
         return map;
@@ -49,13 +49,13 @@ pub fn parse_bsmrconfig_metadata(config: &LegacyBsmrConfig) -> StdBsmrHashMap<St
     map
 }
 
-impl LegacyBsmrConfigView for &LegacyBsmrConfig {
+impl BsmrConfigView for &BsmrConfig {
     fn get(&mut self, key: BsmrconfigKeyRef) -> bsmr_error::Result<Option<Arc<str>>> {
-        Ok(LegacyBsmrConfig::get(self, key).map(|v| v.to_owned().into()))
+        Ok(BsmrConfig::get(self, key).map(|v| v.to_owned().into()))
     }
 }
 
-impl LegacyBsmrConfigSection {
+impl BsmrConfigSection {
     /// configs are equal if the data they resolve in is equal, regardless of the origin of the config
     pub(crate) fn compare(&self, other: &Self) -> bool {
         eq_chain!(
@@ -67,24 +67,24 @@ impl LegacyBsmrConfigSection {
         )
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&str, LegacyBsmrConfigValue<'_>)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&str, BsmrConfigValue<'_>)> {
         self.values
             .iter()
-            .map(move |(key, value)| (key.as_str(), LegacyBsmrConfigValue { value }))
+            .map(move |(key, value)| (key.as_str(), BsmrConfigValue { value }))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &String> {
         self.values.keys()
     }
 
-    pub fn get(&self, key: &str) -> Option<LegacyBsmrConfigValue<'_>> {
+    pub fn get(&self, key: &str) -> Option<BsmrConfigValue<'_>> {
         self.values
             .get(key)
-            .map(move |value| LegacyBsmrConfigValue { value })
+            .map(move |value| BsmrConfigValue { value })
     }
 }
 
-impl LegacyBsmrConfig {
+impl BsmrConfig {
     fn get_config_value(&self, key: BsmrconfigKeyRef) -> Option<&ConfigValue> {
         let BsmrconfigKeyRef { section, property } = key;
         self.0
@@ -136,7 +136,7 @@ impl LegacyBsmrConfig {
         self.get_config_value(key)
             .map(|s| {
                 Self::parse_impl(key, s.as_str()).with_bsmr_error_context(|| {
-                    format!("Defined {}", s.source.as_legacy_bsmr_config_location())
+                    format!("Defined {}", s.source.as_bsmr_config_location())
                 })
             })
             .transpose()
@@ -192,11 +192,11 @@ impl LegacyBsmrConfig {
         self.0.values.keys()
     }
 
-    pub fn all_sections(&self) -> impl Iterator<Item = (&String, &LegacyBsmrConfigSection)> + '_ {
+    pub fn all_sections(&self) -> impl Iterator<Item = (&String, &BsmrConfigSection)> + '_ {
         self.0.values.iter()
     }
 
-    pub fn get_section(&self, section: &str) -> Option<&LegacyBsmrConfigSection> {
+    pub fn get_section(&self, section: &str) -> Option<&BsmrConfigSection> {
         self.0.values.get(section)
     }
 

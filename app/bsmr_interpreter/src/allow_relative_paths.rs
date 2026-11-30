@@ -18,13 +18,13 @@ use std::sync::Arc;
 
 use allocative::Allocative;
 use async_trait::async_trait;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
+use bsmr_common::config::view::BsmrConfigView;
 use bsmr_common::dice::cells::HasCellResolver;
 use bsmr_common::file_ops::dice::DiceFileComputations;
 use bsmr_common::file_ops::error::FileReadErrorContext;
 use bsmr_common::file_ops::metadata::RawPathMetadata;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
-use bsmr_common::legacy_configs::view::LegacyBsmrConfigView;
 use bsmr_core::cells::CellAliasResolver;
 use bsmr_core::cells::cell_path::CellPath;
 use bsmr_core::cells::cell_path_with_allowed_relative_dir::CellPathWithAllowedRelativeDir;
@@ -89,7 +89,7 @@ impl HasAllowRelativePaths for DiceComputations<'_> {
                 ctx: &mut DiceComputations,
                 _cancellation: &CancellationContext,
             ) -> Self::Value {
-                let config = ctx.get_legacy_root_config_on_dice().await?;
+                let config = ctx.get_root_config_on_dice().await?;
                 let cell_resolver = ctx.get_cell_resolver().await?;
                 let cell_alias_resolver = cell_resolver.root_cell_cell_alias_resolver();
 

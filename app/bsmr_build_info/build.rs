@@ -21,14 +21,16 @@ fn git(repo_root: &Path, args: &[&str]) -> Result<String, String> {
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
-    let stdout = String::from_utf8(output.stdout)
-        .unwrap_or_else(|error| panic!("`git {}` printed non-UTF-8 output: {error}", args.join(" ")));
+    let stdout = String::from_utf8(output.stdout).unwrap_or_else(|error| {
+        panic!("`git {}` printed non-UTF-8 output: {error}", args.join(" "))
+    });
     Ok(stdout.trim().to_owned())
 }
 
 /// Runs git where any failure means the checkout is unusable for versioning.
 fn git_required(repo_root: &Path, args: &[&str]) -> String {
-    git(repo_root, args).unwrap_or_else(|stderr| panic!("`git {}` failed: {stderr}", args.join(" ")))
+    git(repo_root, args)
+        .unwrap_or_else(|stderr| panic!("`git {}` failed: {stderr}", args.join(" ")))
 }
 
 /// Reruns the build script when a path that exists changes.
@@ -44,7 +46,12 @@ fn watch(path: &Path) {
 fn watch_git_state(repo_root: &Path) {
     let dirs = git_required(
         repo_root,
-        &["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+        ],
     );
     let mut dirs = dirs.lines().map(PathBuf::from);
     let (Some(git_dir), Some(common_dir)) = (dirs.next(), dirs.next()) else {

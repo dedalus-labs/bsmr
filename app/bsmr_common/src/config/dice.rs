@@ -42,28 +42,28 @@ use dupe::Dupe;
 use pagable::Pagable;
 use pagable::pagable_typetag;
 
+use crate::config::cells::BsmrConfigBasedCells;
+use crate::config::cells::ExternalBsmrconfigData;
+use crate::config::configs::BsmrConfig;
+use crate::config::key::BsmrconfigKeyRef;
+use crate::config::view::BsmrConfigView;
 use crate::dice::cells::HasCellResolver;
-use crate::legacy_configs::cells::BsmrConfigBasedCells;
-use crate::legacy_configs::cells::ExternalBsmrconfigData;
-use crate::legacy_configs::configs::LegacyBsmrConfig;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
-use crate::legacy_configs::view::LegacyBsmrConfigView;
 
 /// Bsmrconfig view which queries bsmrconfig entry from DICE.
 #[derive(Clone, Dupe)]
-pub struct OpaqueLegacyBsmrConfigOnDice {
-    config: Arc<OpaqueValue<LegacyBsmrConfigForCellKey>>,
+pub struct OpaqueBsmrConfigOnDice {
+    config: Arc<OpaqueValue<BsmrConfigForCellKey>>,
 }
 
-impl std::fmt::Debug for OpaqueLegacyBsmrConfigOnDice {
+impl std::fmt::Debug for OpaqueBsmrConfigOnDice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LegacyBsmrConfigOnDice")
+        f.debug_struct("BsmrConfigOnDice")
             .field("config", &self.config)
             .finish()
     }
 }
 
-impl OpaqueLegacyBsmrConfigOnDice {
+impl OpaqueBsmrConfigOnDice {
     pub fn lookup(
         &self,
         ctx: &mut DiceComputations,
@@ -72,50 +72,47 @@ impl OpaqueLegacyBsmrConfigOnDice {
         let BsmrconfigKeyRef { section, property } = key;
         Ok(ctx.projection(
             &*self.config,
-            &LegacyBsmrConfigPropertyProjectionKey {
+            &BsmrConfigPropertyProjectionKey {
                 section: section.to_owned(),
                 property: property.to_owned(),
             },
         )?)
     }
 
-    pub fn view<'a, 'd>(
-        &'a self,
-        ctx: &'a mut DiceComputations<'d>,
-    ) -> LegacyBsmrConfigOnDice<'a, 'd> {
-        LegacyBsmrConfigOnDice { ctx, config: self }
+    pub fn view<'a, 'd>(&'a self, ctx: &'a mut DiceComputations<'d>) -> BsmrConfigOnDice<'a, 'd> {
+        BsmrConfigOnDice { ctx, config: self }
     }
 }
 
-pub struct LegacyBsmrConfigOnDice<'a, 'd> {
+pub struct BsmrConfigOnDice<'a, 'd> {
     ctx: &'a mut DiceComputations<'d>,
-    config: &'a OpaqueLegacyBsmrConfigOnDice,
+    config: &'a OpaqueBsmrConfigOnDice,
 }
 
-impl LegacyBsmrConfigOnDice<'_, '_> {
+impl BsmrConfigOnDice<'_, '_> {
     pub fn parse<T: FromStr>(&mut self, key: BsmrconfigKeyRef) -> bsmr_error::Result<Option<T>>
     where
         bsmr_error::Error: From<<T as FromStr>::Err>,
     {
-        LegacyBsmrConfig::parse_value(key, self.get(key)?.as_deref())
+        BsmrConfig::parse_value(key, self.get(key)?.as_deref())
     }
 }
 
-impl std::fmt::Debug for LegacyBsmrConfigOnDice<'_, '_> {
+impl std::fmt::Debug for BsmrConfigOnDice<'_, '_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LegacyBsmrConfigOnDice")
+        f.debug_struct("BsmrConfigOnDice")
             .field("config", &self.config)
             .finish()
     }
 }
 
-impl LegacyBsmrConfigView for LegacyBsmrConfigOnDice<'_, '_> {
+impl BsmrConfigView for BsmrConfigOnDice<'_, '_> {
     fn get(&mut self, key: BsmrconfigKeyRef) -> bsmr_error::Result<Option<Arc<str>>> {
         self.config.lookup(self.ctx, key)
     }
 }
 
-pub trait HasInjectedLegacyConfigs {
+pub trait HasInjectedConfigs {
     fn get_injected_external_bsmrconfig_data(
         &mut self,
     ) -> impl Future<Output = bsmr_error::Result<Arc<ExternalBsmrconfigData>>>;
@@ -126,36 +123,31 @@ pub trait HasInjectedLegacyConfigs {
 }
 
 #[async_trait]
-pub trait HasLegacyConfigs {
+pub trait HasConfigs {
     /// Get bsmrconfigs.
     ///
     /// This operation does not record bsmrconfig as a dependency of current computation.
     /// Accessing specific bsmrconfig property, records that key as dependency.
-    async fn get_legacy_config_on_dice(
+    async fn get_config_on_dice(
         &mut self,
         cell_name: CellName,
-    ) -> bsmr_error::Result<OpaqueLegacyBsmrConfigOnDice>;
+    ) -> bsmr_error::Result<OpaqueBsmrConfigOnDice>;
 
-    async fn get_legacy_root_config_on_dice(
-        &mut self,
-    ) -> bsmr_error::Result<OpaqueLegacyBsmrConfigOnDice>;
+    async fn get_root_config_on_dice(&mut self) -> bsmr_error::Result<OpaqueBsmrConfigOnDice>;
 
     /// Use this function carefully: a computation which fetches this key will be recomputed
     /// if any bsmrconfig property changes.
     ///
-    /// Consider using `get_legacy_config_property` instead.
-    async fn get_legacy_config_for_cell(
-        &mut self,
-        cell_name: CellName,
-    ) -> bsmr_error::Result<LegacyBsmrConfig>;
+    /// Consider using `get_config_property` instead.
+    async fn get_config_for_cell(&mut self, cell_name: CellName) -> bsmr_error::Result<BsmrConfig>;
 
-    async fn get_legacy_config_property(
+    async fn get_config_property(
         &mut self,
         cell_name: CellName,
         key: BsmrconfigKeyRef<'_>,
     ) -> bsmr_error::Result<Option<Arc<str>>>;
 
-    async fn parse_legacy_config_property<T: FromStr>(
+    async fn parse_config_property<T: FromStr>(
         &mut self,
         cell_name: CellName,
         key: BsmrconfigKeyRef<'_>,
@@ -164,7 +156,7 @@ pub trait HasLegacyConfigs {
         bsmr_error::Error: From<<T as FromStr>::Err>,
         T: Send + Sync + 'static;
 
-    async fn parse_legacy_config_list_property<T: FromStr>(
+    async fn parse_config_list_property<T: FromStr>(
         &mut self,
         cell_name: CellName,
         key: BsmrconfigKeyRef<'_>,
@@ -174,21 +166,21 @@ pub trait HasLegacyConfigs {
         T: Send + Sync + 'static;
 }
 
-pub trait SetLegacyConfigs {
-    fn set_legacy_config_external_data(
+pub trait SetConfigs {
+    fn set_config_external_data(
         &mut self,
         overrides: ExternalBsmrconfigData,
     ) -> bsmr_error::Result<()>;
 
-    fn set_none_legacy_config_external_data(&mut self) -> bsmr_error::Result<()>;
+    fn set_none_config_external_data(&mut self) -> bsmr_error::Result<()>;
 }
 
 #[derive(Clone, Dupe, Display, Debug, Eq, Hash, PartialEq, Allocative, Pagable)]
 #[display("{:?}", self)]
 #[pagable_typetag(dice::DiceKeyDyn)]
-struct LegacyExternalBsmrConfigDataKey;
+struct ExternalBsmrConfigDataKey;
 
-impl InjectedKey for LegacyExternalBsmrConfigDataKey {
+impl InjectedKey for ExternalBsmrConfigDataKey {
     type Value = Option<Arc<ExternalBsmrconfigData>>;
 
     fn equality(x: &Self::Value, y: &Self::Value) -> bool {
@@ -201,21 +193,21 @@ impl InjectedKey for LegacyExternalBsmrConfigDataKey {
 }
 
 #[derive(Clone, Display, Debug, Hash, Eq, PartialEq, Allocative, Pagable)]
-#[display("LegacyBsmrConfigForCellKey({})", self.cell_name)]
+#[display("BsmrConfigForCellKey({})", self.cell_name)]
 #[pagable_typetag(dice::DiceKeyDyn)]
-struct LegacyBsmrConfigForCellKey {
+struct BsmrConfigForCellKey {
     cell_name: CellName,
 }
 
 #[async_trait]
-impl Key for LegacyBsmrConfigForCellKey {
-    type Value = bsmr_error::Result<LegacyBsmrConfig>;
+impl Key for BsmrConfigForCellKey {
+    type Value = bsmr_error::Result<BsmrConfig>;
 
     async fn compute(
         &self,
         ctx: &mut DiceComputations,
         _cancellations: &CancellationContext,
-    ) -> bsmr_error::Result<LegacyBsmrConfig> {
+    ) -> bsmr_error::Result<BsmrConfig> {
         let cells = ctx.get_cell_resolver().await?;
         let this_cell = cells.get(self.cell_name)?;
         let config = BsmrConfigBasedCells::parse_single_cell_with_dice(ctx, this_cell.path())
@@ -245,24 +237,24 @@ impl Key for LegacyBsmrConfigForCellKey {
     }
 }
 
-/// The computation `LegacyBsmrConfigForCellKey` computation might encounter an error.
+/// The computation `BsmrConfigForCellKey` computation might encounter an error.
 ///
 /// We can't return that error immediately, because we only compute the opaque value. We could
 /// return the error when doing the projection to the bsmrconfig values, but that would result in us
 /// increasing the size of the value returned from that computation. Instead, we'll use a different
 /// projection key to extract just the error from the cell computation, and compute that when
-/// constructing the `OpaqueLegacyBsmrConfigOnDice`.
+/// constructing the `OpaqueBsmrConfigOnDice`.
 #[derive(Debug, Display, Hash, Eq, PartialEq, Clone, Allocative, Pagable)]
 #[pagable_typetag(dice::DiceProjectionDyn)]
-struct LegacyBsmrConfigErrorKey();
+struct BsmrConfigErrorKey();
 
-impl ProjectionKey for LegacyBsmrConfigErrorKey {
-    type DeriveFromKey = LegacyBsmrConfigForCellKey;
+impl ProjectionKey for BsmrConfigErrorKey {
+    type DeriveFromKey = BsmrConfigForCellKey;
     type Value = Option<bsmr_error::Error>;
 
     fn compute(
         &self,
-        config: &bsmr_error::Result<LegacyBsmrConfig>,
+        config: &bsmr_error::Result<BsmrConfig>,
         _ctx: &DiceProjectionComputations,
     ) -> Option<bsmr_error::Error> {
         config.as_ref().err().cloned()
@@ -275,7 +267,7 @@ impl ProjectionKey for LegacyBsmrConfigErrorKey {
     fn value_serialize() -> impl ValueSerialize<Value = Self::Value> {
         struct T;
         impl ValueSerialize for T {
-            type Value = <LegacyBsmrConfigErrorKey as ProjectionKey>::Value;
+            type Value = <BsmrConfigErrorKey as ProjectionKey>::Value;
 
             fn pagable_serialize_value(
                 &self,
@@ -302,21 +294,21 @@ impl ProjectionKey for LegacyBsmrConfigErrorKey {
 #[derive(Debug, Display, Hash, Eq, PartialEq, Clone, Allocative, Pagable)]
 #[display("{}.{}", section, property)]
 #[pagable_typetag(dice::DiceProjectionDyn)]
-struct LegacyBsmrConfigPropertyProjectionKey {
+struct BsmrConfigPropertyProjectionKey {
     section: String,
     property: String,
 }
 
-impl ProjectionKey for LegacyBsmrConfigPropertyProjectionKey {
-    type DeriveFromKey = LegacyBsmrConfigForCellKey;
+impl ProjectionKey for BsmrConfigPropertyProjectionKey {
+    type DeriveFromKey = BsmrConfigForCellKey;
     type Value = Option<Arc<str>>;
 
     fn compute(
         &self,
-        config: &bsmr_error::Result<LegacyBsmrConfig>,
+        config: &bsmr_error::Result<BsmrConfig>,
         _ctx: &DiceProjectionComputations,
     ) -> Option<Arc<str>> {
-        // See the comment in `LegacyBsmrConfigErrorKey` for why this is safe
+        // See the comment in `BsmrConfigErrorKey` for why this is safe
         let config = config.as_ref().unwrap();
         config
             .get(BsmrconfigKeyRef {
@@ -335,77 +327,65 @@ impl ProjectionKey for LegacyBsmrConfigPropertyProjectionKey {
     }
 }
 
-impl HasInjectedLegacyConfigs for DiceComputations<'_> {
+impl HasInjectedConfigs for DiceComputations<'_> {
     async fn get_injected_external_bsmrconfig_data(
         &mut self,
     ) -> bsmr_error::Result<Arc<ExternalBsmrconfigData>> {
-        self.compute(&LegacyExternalBsmrConfigDataKey).await?.ok_or_else(|| internal_error!(
-            "Tried to retrieve LegacyExternalBsmrConfigDataKey from the graph, but key has None value"
+        self.compute(&ExternalBsmrConfigDataKey).await?.ok_or_else(|| internal_error!(
+            "Tried to retrieve ExternalBsmrConfigDataKey from the graph, but key has None value"
         ))
     }
 
     async fn is_injected_external_bsmrconfig_data_key_set(&mut self) -> bsmr_error::Result<bool> {
-        Ok(self
-            .compute(&LegacyExternalBsmrConfigDataKey)
-            .await?
-            .is_some())
+        Ok(self.compute(&ExternalBsmrConfigDataKey).await?.is_some())
     }
 }
 
-pub fn inject_legacy_config_for_test(
+pub fn inject_config_for_test(
     dice: &mut DiceTransactionUpdater,
     cell_name: CellName,
-    configs: LegacyBsmrConfig,
+    configs: BsmrConfig,
 ) -> bsmr_error::Result<()> {
-    dice.changed_to([(LegacyBsmrConfigForCellKey { cell_name }, Ok(configs))])?;
-    dice.changed_to([(LegacyExternalBsmrConfigDataKey, None)])?;
+    dice.changed_to([(BsmrConfigForCellKey { cell_name }, Ok(configs))])?;
+    dice.changed_to([(ExternalBsmrConfigDataKey, None)])?;
     Ok(())
 }
 
 #[async_trait]
-impl HasLegacyConfigs for DiceComputations<'_> {
-    async fn get_legacy_config_on_dice(
+impl HasConfigs for DiceComputations<'_> {
+    async fn get_config_on_dice(
         &mut self,
         cell_name: CellName,
-    ) -> bsmr_error::Result<OpaqueLegacyBsmrConfigOnDice> {
+    ) -> bsmr_error::Result<OpaqueBsmrConfigOnDice> {
         let config = self
-            .compute_opaque(&LegacyBsmrConfigForCellKey { cell_name })
+            .compute_opaque(&BsmrConfigForCellKey { cell_name })
             .await?;
-        if let Some(error) = self.projection(&config, &LegacyBsmrConfigErrorKey())? {
+        if let Some(error) = self.projection(&config, &BsmrConfigErrorKey())? {
             return Err(error);
         }
-        Ok(OpaqueLegacyBsmrConfigOnDice {
+        Ok(OpaqueBsmrConfigOnDice {
             config: Arc::new(config),
         })
     }
 
-    async fn get_legacy_root_config_on_dice(
-        &mut self,
-    ) -> bsmr_error::Result<OpaqueLegacyBsmrConfigOnDice> {
+    async fn get_root_config_on_dice(&mut self) -> bsmr_error::Result<OpaqueBsmrConfigOnDice> {
         let cell_resolver = self.get_cell_resolver().await?;
-        self.get_legacy_config_on_dice(cell_resolver.root_cell())
-            .await
+        self.get_config_on_dice(cell_resolver.root_cell()).await
     }
 
-    async fn get_legacy_config_for_cell(
-        &mut self,
-        cell_name: CellName,
-    ) -> bsmr_error::Result<LegacyBsmrConfig> {
-        self.compute(&LegacyBsmrConfigForCellKey { cell_name })
-            .await?
+    async fn get_config_for_cell(&mut self, cell_name: CellName) -> bsmr_error::Result<BsmrConfig> {
+        self.compute(&BsmrConfigForCellKey { cell_name }).await?
     }
 
-    async fn get_legacy_config_property(
+    async fn get_config_property(
         &mut self,
         cell_name: CellName,
         key: BsmrconfigKeyRef<'_>,
     ) -> bsmr_error::Result<Option<Arc<str>>> {
-        self.get_legacy_config_on_dice(cell_name)
-            .await?
-            .lookup(self, key)
+        self.get_config_on_dice(cell_name).await?.lookup(self, key)
     }
 
-    async fn parse_legacy_config_property<T: FromStr>(
+    async fn parse_config_property<T: FromStr>(
         &mut self,
         cell_name: CellName,
         key: BsmrconfigKeyRef<'_>,
@@ -414,15 +394,13 @@ impl HasLegacyConfigs for DiceComputations<'_> {
         bsmr_error::Error: From<<T as FromStr>::Err>,
         T: Send + Sync + 'static,
     {
-        LegacyBsmrConfig::parse_value(
+        BsmrConfig::parse_value(
             key,
-            self.get_legacy_config_property(cell_name, key)
-                .await?
-                .as_deref(),
+            self.get_config_property(cell_name, key).await?.as_deref(),
         )
     }
 
-    async fn parse_legacy_config_list_property<T: FromStr>(
+    async fn parse_config_list_property<T: FromStr>(
         &mut self,
         cell_name: CellName,
         key: BsmrconfigKeyRef<'_>,
@@ -431,29 +409,21 @@ impl HasLegacyConfigs for DiceComputations<'_> {
         bsmr_error::Error: From<<T as FromStr>::Err>,
         T: Send + Sync + 'static,
     {
-        LegacyBsmrConfig::parse_list_value(
+        BsmrConfig::parse_list_value(
             key,
-            self.get_legacy_config_property(cell_name, key)
-                .await?
-                .as_deref(),
+            self.get_config_property(cell_name, key).await?.as_deref(),
         )
     }
 }
 
-impl SetLegacyConfigs for DiceTransactionUpdater {
-    fn set_legacy_config_external_data(
-        &mut self,
-        data: ExternalBsmrconfigData,
-    ) -> bsmr_error::Result<()> {
+impl SetConfigs for DiceTransactionUpdater {
+    fn set_config_external_data(&mut self, data: ExternalBsmrconfigData) -> bsmr_error::Result<()> {
         let data = data.filter_values(is_config_invisible_to_dice);
-        Ok(self.changed_to(vec![(
-            LegacyExternalBsmrConfigDataKey,
-            Some(Arc::new(data)),
-        )])?)
+        Ok(self.changed_to(vec![(ExternalBsmrConfigDataKey, Some(Arc::new(data)))])?)
     }
 
-    fn set_none_legacy_config_external_data(&mut self) -> bsmr_error::Result<()> {
-        Ok(self.changed_to(vec![(LegacyExternalBsmrConfigDataKey, None)])?)
+    fn set_none_config_external_data(&mut self) -> bsmr_error::Result<()> {
+        Ok(self.changed_to(vec![(ExternalBsmrConfigDataKey, None)])?)
     }
 }
 
@@ -479,7 +449,7 @@ const CONFIGS_INVISIBLE_TO_DICE: &[BsmrconfigKeyRef<'static>] = &[
 mod tests {
     use bsmr_cli_proto::ConfigOverride;
 
-    use crate::legacy_configs::configs::testing::parse_with_config_args;
+    use crate::config::configs::testing::parse_with_config_args;
 
     #[test]
     fn config_equals() -> bsmr_error::Result<()> {

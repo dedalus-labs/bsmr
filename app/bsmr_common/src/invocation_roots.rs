@@ -34,12 +34,12 @@ use bsmr_fs::working_dir::AbsWorkingDir;
 use sha2::Digest;
 use sha2::Sha256;
 
+use crate::config::configs::BsmrConfig;
+use crate::config::file_ops::ConfigPath;
+use crate::config::file_ops::DefaultConfigParserFileOps;
+use crate::config::parser::ConfigParser;
 use crate::invocation_paths::InvocationPaths;
 use crate::invocation_paths_result::InvocationPathsResult;
-use crate::legacy_configs::configs::LegacyBsmrConfig;
-use crate::legacy_configs::file_ops::ConfigPath;
-use crate::legacy_configs::file_ops::DefaultConfigParserFileOps;
-use crate::legacy_configs::parser::LegacyConfigParser;
 
 #[derive(Debug, bsmr_error::Error)]
 enum BsmrCliError {
@@ -131,11 +131,8 @@ fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>
 }
 
 /// Parses one `.bsmr` with the project's own config parser, without following includes.
-fn read_project_file(
-    file: &AbsNormPath,
-    dir: &AbsNormPath,
-) -> bsmr_error::Result<LegacyBsmrConfig> {
-    let mut parser = LegacyConfigParser::new();
+fn read_project_file(file: &AbsNormPath, dir: &AbsNormPath) -> bsmr_error::Result<BsmrConfig> {
+    let mut parser = ConfigParser::new();
     let mut file_ops = DefaultConfigParserFileOps {
         project_fs: ProjectRoot::new_unchecked(dir.to_owned()),
     };
@@ -149,7 +146,7 @@ fn read_project_file(
 }
 
 /// Returns whether a `.bsmr` declares a cell at `relative_path`.
-fn declares_cell_path(config: &LegacyBsmrConfig, relative_path: &str) -> bool {
+fn declares_cell_path(config: &BsmrConfig, relative_path: &str) -> bool {
     let Some(cells) = config
         .get_section("cells")
         .or_else(|| config.get_section("repositories"))
@@ -166,7 +163,7 @@ fn declares_cell_path(config: &LegacyBsmrConfig, relative_path: &str) -> bool {
 }
 
 /// Recognizes the explicit `[project] root = .` marker.
-fn has_project_marker(config: &LegacyBsmrConfig) -> bool {
+fn has_project_marker(config: &BsmrConfig) -> bool {
     config
         .get_section("project")
         .and_then(|section| section.get("root"))

@@ -32,19 +32,19 @@ use regex::Regex;
 use starlark_map::sorted_map::SortedMap;
 
 use super::cells::ExternalPathBsmrconfigData;
-use crate::legacy_configs::args::ResolvedConfigFlag;
-use crate::legacy_configs::configs::ConfigArgumentParseError;
-use crate::legacy_configs::configs::ConfigData;
-use crate::legacy_configs::configs::ConfigFileLocation;
-use crate::legacy_configs::configs::ConfigFileLocationWithLine;
-use crate::legacy_configs::configs::ConfigValue;
-use crate::legacy_configs::configs::LegacyBsmrConfig;
-use crate::legacy_configs::configs::LegacyBsmrConfigSection;
-use crate::legacy_configs::configs::Location;
-use crate::legacy_configs::file_ops::ConfigParserFileOps;
-use crate::legacy_configs::file_ops::ConfigPath;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
-use crate::legacy_configs::parser::resolver::ConfigResolver;
+use crate::config::args::ResolvedConfigFlag;
+use crate::config::configs::BsmrConfig;
+use crate::config::configs::BsmrConfigSection;
+use crate::config::configs::ConfigArgumentParseError;
+use crate::config::configs::ConfigData;
+use crate::config::configs::ConfigFileLocation;
+use crate::config::configs::ConfigFileLocationWithLine;
+use crate::config::configs::ConfigValue;
+use crate::config::configs::Location;
+use crate::config::file_ops::ConfigParserFileOps;
+use crate::config::file_ops::ConfigPath;
+use crate::config::key::BsmrconfigKeyRef;
+use crate::config::parser::resolver::ConfigResolver;
 
 mod resolver;
 
@@ -80,8 +80,8 @@ struct SectionBuilder {
 }
 
 impl SectionBuilder {
-    fn finish(self) -> LegacyBsmrConfigSection {
-        LegacyBsmrConfigSection {
+    fn finish(self) -> BsmrConfigSection {
+        BsmrConfigSection {
             values: SortedMap::from_iter(self.values),
         }
     }
@@ -91,16 +91,16 @@ impl SectionBuilder {
 ///
 /// A bsmrconfig will generally be parsed by combining multiple command args and files
 #[derive(Debug, Clone, PartialEq, Eq, Allocative, Pagable)]
-pub(crate) struct LegacyConfigParser {
+pub(crate) struct ConfigParser {
     values: BTreeMap<String, SectionBuilder>,
 }
 
 /// Represents the state associated with parsing a single file into a bsmrconfig.
-struct LegacyConfigFileParser<'p> {
+struct ConfigFileParser<'p> {
     include_stack: Vec<ConfigFileLocationWithLine>,
     current_file: Option<Arc<ConfigFileLocation>>,
     current_section: (String, BTreeMap<String, ConfigValue>),
-    values: &'p mut LegacyConfigParser,
+    values: &'p mut ConfigParser,
 }
 
 /// Matches file include directives. `optional` indicates whether it's an
@@ -112,9 +112,9 @@ struct LegacyConfigFileParser<'p> {
 static FILE_INCLUDE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("<(?P<optional>\\?)?file:(?P<include>..*)>").unwrap());
 
-impl LegacyConfigParser {
+impl ConfigParser {
     pub(crate) fn new() -> Self {
-        LegacyConfigParser {
+        ConfigParser {
             values: BTreeMap::new(),
         }
     }
@@ -126,7 +126,7 @@ impl LegacyConfigParser {
         follow_includes: bool,
         file_ops: &mut dyn ConfigParserFileOps,
     ) -> bsmr_error::Result<()> {
-        let mut file_parser = LegacyConfigFileParser::new(self);
+        let mut file_parser = ConfigFileParser::new(self);
         file_parser.start_file(path, source)?;
         file_parser
             .parse_file_on_stack(path, follow_includes, file_ops)
@@ -165,15 +165,15 @@ impl LegacyConfigParser {
         Ok(())
     }
 
-    pub(crate) fn finish(self) -> bsmr_error::Result<LegacyBsmrConfig> {
-        let LegacyConfigParser { values } = self;
+    pub(crate) fn finish(self) -> bsmr_error::Result<BsmrConfig> {
+        let ConfigParser { values } = self;
 
         let values = ConfigResolver::resolve(values)?;
 
-        Ok(LegacyBsmrConfig(Arc::new(ConfigData { values })))
+        Ok(BsmrConfig(Arc::new(ConfigData { values })))
     }
 
-    pub(crate) fn join(&mut self, other: &LegacyConfigParser) {
+    pub(crate) fn join(&mut self, other: &ConfigParser) {
         for (section, section_builder) in other.values.iter() {
             for (key, value) in section_builder.values.iter() {
                 self.values
@@ -190,7 +190,12 @@ impl LegacyConfigParser {
             .iter()
             .filter_map(|section| self.values.get(*section))
             .flat_map(|section| section.values.values())
-            .any(|path| RelativePath::unchecked_new(path.raw_value()).normalize().as_str().is_empty())
+            .any(|path| {
+                RelativePath::unchecked_new(path.raw_value())
+                    .normalize()
+                    .as_str()
+                    .is_empty()
+            })
     }
 
     /// Applies built-in single-project defaults beneath the root config's own settings.
@@ -271,7 +276,7 @@ impl LegacyConfigParser {
             .collect()
     }
     pub(crate) fn combine(external_path_configs: Vec<ExternalPathBsmrconfigData>) -> Self {
-        let mut parser = LegacyConfigParser::new();
+        let mut parser = ConfigParser::new();
         external_path_configs
             .into_iter()
             .for_each(|o| parser.join(&o.parse_state));
@@ -279,9 +284,9 @@ impl LegacyConfigParser {
     }
 }
 
-impl<'p> LegacyConfigFileParser<'p> {
-    fn new(values: &'p mut LegacyConfigParser) -> Self {
-        LegacyConfigFileParser {
+impl<'p> ConfigFileParser<'p> {
+    fn new(values: &'p mut ConfigParser) -> Self {
+        ConfigFileParser {
             include_stack: Vec::new(),
             current_file: None,
             current_section: Self::unspecified_section(),

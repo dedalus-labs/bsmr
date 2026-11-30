@@ -18,9 +18,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::file_ops::metadata::FileType;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::liveliness_observer::LivelinessGuard;
 use bsmr_common::liveliness_observer::LivelinessObserverSync;
 use bsmr_core::fs::project::ProjectRoot;
@@ -828,7 +828,7 @@ pub enum LowDiskCleanMode {
 }
 
 impl CleanStaleConfig {
-    pub fn from_bsmr_config(root_config: &LegacyBsmrConfig) -> bsmr_error::Result<Option<Self>> {
+    pub fn from_bsmr_config(root_config: &BsmrConfig) -> bsmr_error::Result<Option<Self>> {
         let clean_stale_enabled = root_config
             .parse(BsmrconfigKeyRef {
                 section: "bsmr",

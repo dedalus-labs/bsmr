@@ -27,15 +27,15 @@ use dice::ValueSerialize;
 use pagable::Pagable;
 use pagable::pagable_typetag;
 
-use crate::legacy_configs::dice::HasLegacyConfigs;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
-use crate::legacy_configs::view::LegacyBsmrConfigView;
+use crate::config::dice::HasConfigs;
+use crate::config::key::BsmrconfigKeyRef;
+use crate::config::view::BsmrConfigView;
 
 const DEFAULT_BUILDFILE: &str = "BUILD.bsmr";
 
 /// Resolve the cell's single package build-file name.
 pub fn parse_buildfile_name(
-    mut config: impl LegacyBsmrConfigView,
+    mut config: impl BsmrConfigView,
 ) -> bsmr_error::Result<Vec<FileNameBuf>> {
     if config
         .parse::<String>(BsmrconfigKeyRef {
@@ -90,7 +90,7 @@ impl Key for BuildfilesKey {
         ctx: &mut DiceComputations,
         _cancellations: &CancellationContext,
     ) -> Self::Value {
-        let config = ctx.get_legacy_config_on_dice(self.0).await?;
+        let config = ctx.get_config_on_dice(self.0).await?;
         Ok(parse_buildfile_name(config.view(ctx))?.into())
     }
 
@@ -119,8 +119,8 @@ mod tests {
     use indoc::indoc;
 
     use crate::buildfiles::parse_buildfile_name;
-    use crate::legacy_configs::cells::BsmrConfigBasedCells;
-    use crate::legacy_configs::configs::testing::TestConfigParserFileOps;
+    use crate::config::cells::BsmrConfigBasedCells;
+    use crate::config::configs::testing::TestConfigParserFileOps;
 
     #[tokio::test]
     async fn test_buildfiles() -> bsmr_error::Result<()> {
