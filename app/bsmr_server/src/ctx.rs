@@ -52,7 +52,10 @@ use bsmr_cli_proto::client_context::HostArchOverride;
 use bsmr_cli_proto::client_context::HostPlatformOverride;
 use bsmr_cli_proto::client_context::PreemptibleWhen;
 use bsmr_cli_proto::common_build_options::ExecutionStrategy;
-use bsmr_cli_proto::config_override::ConfigType;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::file_ops::ConfigPath;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cycles::CycleDetectorAdapter;
 use bsmr_common::dice::cycles::PairDiceCycleDetector;
 use bsmr_common::execution::DeclaredInputsPlatformKey;
@@ -61,11 +64,6 @@ use bsmr_common::file_ops::io::initialize_read_dir_cache;
 use bsmr_common::http::SetHttpClient;
 use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_common::io::trace::TracingIoProvider;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::dice::HasInjectedLegacyConfigs;
-use bsmr_common::legacy_configs::file_ops::ConfigPath;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_configured::cycle::ConfiguredGraphCycleDescriptor;
 use bsmr_core::execution_types::executor_config::CommandExecutorConfig;
 use bsmr_core::execution_types::executor_config::RemoteExecutorUseCase;
@@ -127,7 +125,6 @@ use bsmr_server_starlark_debug::BsmrStarlarkDebuggerHandle;
 use bsmr_server_starlark_debug::create_debugger_handle;
 use bsmr_test::local_resource_registry::InitLocalResourceRegistry;
 use bsmr_util::arc_str::ArcS;
-use bsmr_util::truncate::truncate_container;
 use bsmr_validation::enabled_optional_validations_key::SetEnabledOptionalValidations;
 use dice::DiceComputations;
 use dice::DiceData;
@@ -139,7 +136,6 @@ use dupe::Dupe;
 use gazebo::prelude::SliceExt;
 use host_sharing::HostSharingBroker;
 use host_sharing::HostSharingStrategy;
-use tracing::warn;
 
 use crate::active_commands::ActiveCommandDropGuard;
 use crate::agent_context_validation::AgentContextSchema;
@@ -173,8 +169,6 @@ fn parse_concurrency(requested: u32) -> Option<usize> {
 /// BaseCommandContext provides access to the global daemon state and information specific to a command (like the
 /// EventDispatcher). Most commands use a ServerCommandContext which has more command/client-specific information.
 pub struct BaseServerCommandContext {
-    /// An fbinit token for using things that require fbinit. fbinit is initialized on daemon startup.
-    pub _fb: fbinit::FacebookInit,
     /// Absolute path to the project root.
     pub project_root: ProjectRoot,
     /// The event dispatcher for this command context.
@@ -209,7 +203,6 @@ pub struct ServerCommandContext<'a> {
     host_arch_override: HostArchOverride,
     host_xcode_version_override: Option<String>,
 
-    reuse_current_config: bool,
     config_overrides: Vec<ConfigOverride>,
 
     // This ensures that there's only one RE connection during the lifetime of this context. It's possible
@@ -359,7 +352,6 @@ impl<'a> ServerCommandContext<'a> {
             host_platform_override: client_context.host_platform(),
             host_arch_override: client_context.host_arch(),
             host_xcode_version_override: client_context.host_xcode_version.clone(),
-            reuse_current_config: client_context.reuse_current_config,
             config_overrides: client_context.config_overrides.clone(),
             oncall,
             client_id_from_client_metadata,
@@ -507,10 +499,7 @@ impl<'a> ServerCommandContext<'a> {
 }
 
 impl ServerCommandContext<'_> {
-    async fn load_new_configs(
-        &self,
-        dice_ctx: &mut DiceComputations<'_>,
-    ) -> bsmr_error::Result<BsmrConfigBasedCells> {
+    async fn load_new_configs(&self) -> bsmr_error::Result<BsmrConfigBasedCells> {
         let new_configs = BsmrConfigBasedCells::parse_with_config_args(
             &self.base_context.project_root,
             &self.config_overrides,
@@ -518,47 +507,7 @@ impl ServerCommandContext<'_> {
         .await?;
 
         self.report_traced_config_paths(&new_configs.config_paths)?;
-        if self.reuse_current_config {
-            if dice_ctx
-                .is_injected_external_bsmrconfig_data_key_set()
-                .await?
-            {
-                if !self.config_overrides.is_empty() {
-                    let config_type_str = |c| match ConfigType::try_from(c) {
-                        Ok(ConfigType::Value) => "--config",
-                        Ok(ConfigType::File) => "--config-file",
-                        Err(_) => "",
-                    };
-                    warn!(
-                        "Found config overrides while using --reuse-current-config flag. Ignoring overrides [{}] and using current config instead",
-                        truncate_container(
-                            self.config_overrides.iter().map(|o| {
-                                format!("{} {}", config_type_str(o.config_type), o.config_override)
-                            }),
-                            200
-                        ),
-                    );
-                }
-                // If `--reuse-current-config` is set, use the external config data from the
-                // previous command.
-                Ok(BsmrConfigBasedCells {
-                    cell_resolver: new_configs.cell_resolver,
-                    root_config: new_configs.root_config,
-                    config_paths: StdBsmrHashSet::default(),
-                    external_data: (*dice_ctx.get_injected_external_bsmrconfig_data().await?)
-                        .clone(),
-                })
-            } else {
-                // If there is no previous command but the flag was set, then the flag is ignored,
-                // the command behaves as if there isn't the reuse config flag.
-                warn!(
-                    "--reuse-current-config flag was set, but there was no previous invocation detected. Ignoring --reuse-current-config flag"
-                );
-                Ok(new_configs)
-            }
-        } else {
-            Ok(new_configs)
-        }
+        Ok(new_configs)
     }
 
     fn report_traced_config_paths(
@@ -620,7 +569,7 @@ impl DiceUpdater for DiceCommandUpdater<'_, '_> {
         early_timings: &mut EarlyCommandTimingBuilder,
     ) -> bsmr_error::Result<(DiceTransactionUpdater, UserComputationData)> {
         let existing_state = &mut ctx.existing_state().await.clone();
-        let cells_and_configs = self.cmd_ctx.load_new_configs(existing_state).await?;
+        let cells_and_configs = self.cmd_ctx.load_new_configs().await?;
 
         // Validate agent context against bsmrconfig schema if entries were provided.
         if !self.cmd_ctx.agent_context.is_empty() {
@@ -741,7 +690,7 @@ impl DiceCommandUpdater<'_, '_> {
     /// Register isolation before DICE can reuse completed actions.
     async fn make_user_computation_data(
         &self,
-        root_config: &LegacyBsmrConfig,
+        root_config: &BsmrConfig,
         ctx: &mut DiceTransactionUpdater,
     ) -> bsmr_error::Result<UserComputationData> {
         let config_threads = root_config
@@ -1136,13 +1085,13 @@ impl DiceCommandUpdater<'_, '_> {
 
 struct ConfigMetadataHolder(StdBsmrHashMap<String, String>);
 
-fn collect_config_metadata_into(config: &LegacyBsmrConfig, data: &mut UserComputationData) {
+fn collect_config_metadata_into(config: &BsmrConfig, data: &mut UserComputationData) {
     // Facebook only: metadata collection for Scribe writes
     facebook_only();
 
     fn add_config(
         map: &mut StdBsmrHashMap<String, String>,
-        cfg: &LegacyBsmrConfig,
+        cfg: &BsmrConfig,
         key: BsmrconfigKeyRef<'static>,
         field_name: &'static str,
     ) {
@@ -1152,7 +1101,7 @@ fn collect_config_metadata_into(config: &LegacyBsmrConfig, data: &mut UserComput
     }
 
     fn extract_scuba_defaults(
-        config: &LegacyBsmrConfig,
+        config: &BsmrConfig,
     ) -> Option<serde_json::Map<String, serde_json::Value>> {
         let config = config.get(BsmrconfigKeyRef {
             section: "scuba",
@@ -1373,15 +1322,6 @@ impl ServerCommandContextTrait for ServerCommandContext<'_> {
         if let Some(client_id_from_client_metadata) = &self.client_id_from_client_metadata {
             metadata.insert("client".to_owned(), client_id_from_client_metadata.clone());
         }
-
-        metadata.insert(
-            "vpnless".to_owned(),
-            self.base_context
-                .daemon
-                .http_client
-                .supports_vpnless()
-                .to_string(),
-        );
 
         metadata.insert(
             "http_versions".to_owned(),

@@ -35,8 +35,8 @@ use bsmr_artifact::artifact::artifact_dump::ExternalSymlinkInfo;
 use bsmr_artifact::artifact::artifact_dump::FileInfo;
 use bsmr_artifact::artifact::artifact_dump::SymlinkInfo;
 use bsmr_cli_proto::CommonBuildOptions;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_core::cells::CellResolver;
 use bsmr_core::configuration::compatibility::MaybeCompatible;
 use bsmr_core::configuration::data::ConfigurationData;
@@ -1171,7 +1171,7 @@ pub async fn build_report_opts<'a>(
     let esto = &build_opts.unstable_build_report_filename;
     let build_report_opts = BuildReportOpts {
         print_unconfigured_section: ctx
-            .parse_legacy_config_property(
+            .parse_config_property(
                 cell_resolver.root_cell(),
                 BsmrconfigKeyRef {
                     section: "build_report",

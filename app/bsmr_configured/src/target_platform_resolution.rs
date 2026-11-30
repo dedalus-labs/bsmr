@@ -18,9 +18,9 @@ use std::sync::Arc;
 
 use allocative::Allocative;
 use async_trait::async_trait;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_core::configuration::data::ConfigurationData;
 use bsmr_core::global_cfg_options::GlobalCfgOptions;
 use bsmr_core::target::configured_target_label::ConfiguredTargetLabel;
@@ -74,7 +74,7 @@ async fn get_target_platform_detector(
 
             Ok(Arc::new(
                 match ctx
-                    .get_legacy_config_property(
+                    .get_config_property(
                         root_cell,
                         BsmrconfigKeyRef {
                             section: "parser",

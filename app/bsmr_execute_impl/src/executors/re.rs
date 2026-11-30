@@ -71,7 +71,6 @@ use crate::re::download::DownloadResult;
 use crate::re::download::download_action_results;
 use crate::re::paranoid_download::ParanoidDownloader;
 use crate::sqlite::incremental_state_db::IncrementalDbState;
-use crate::storage_resource_exhausted::is_storage_resource_exhausted;
 
 #[derive(Debug, bsmr_error::Error)]
 pub enum RemoteExecutorError {
@@ -143,21 +142,10 @@ impl ReExecutor {
         match upload_response {
             Ok(()) => {}
             Err(e) => {
-                let e: bsmr_error::Error = e;
-                let is_storage_resource_exhausted = e
-                    .find_typed_context::<RemoteExecutionError>()
-                    .is_some_and(|re_client_error| {
-                        is_storage_resource_exhausted(re_client_error.as_ref())
-                    });
-                let error_type = if is_storage_resource_exhausted {
-                    CommandExecutionErrorType::StorageResourceExhausted
-                } else {
-                    CommandExecutionErrorType::Other
-                };
                 return ControlFlow::Break(manager.error_classified(
                     "remote_upload_error",
                     e,
-                    error_type,
+                    CommandExecutionErrorType::Other,
                 ));
             }
         };
@@ -171,7 +159,6 @@ impl ReExecutor {
         identity: &ReActionIdentity<'_>,
         request: &CommandExecutionRequest,
         action_digest: &ActionDigest,
-        digest_config: DigestConfig,
         platform: &RE::Platform,
         dependencies: impl IntoIterator<Item = &'a RemoteExecutorDependency>,
         re_gang_workers: &[bsmr_core::execution_types::executor_config::ReGangWorker],
@@ -184,8 +171,6 @@ impl ReExecutor {
             request.all_args_str(),
             action_digest,
         );
-
-        let now = TimeSpan::start_now();
 
         let execute_response_fut = self.re_client.execute(
             action_digest.dupe(),
@@ -305,33 +290,14 @@ impl ReExecutor {
                     CommandExecutionMetadata::empty(TimeSpan::empty_now()),
                     additional_message,
                 )
-            } else if is_timeout_error(&response.execute_response.status)
-                && request.timeout().is_some()
-            {
-                manager.timeout(
-                    execution_kind,
-                    BsmrIndexMap::default(),
-                    // Checked above: we fallthrough to the error path if we didn't set a timeout
-                    // and yet received one.
-                    request.timeout().unwrap(),
-                    CommandStdStreams::Remote(response.std_streams(&self.re_client, digest_config)),
-                    CommandExecutionMetadata::from_re_timing(response.timing(), now.end_now()),
-                    additional_message,
-                )
             } else {
-                let error_type = if is_storage_resource_exhausted(&response.execute_response.status)
-                {
-                    CommandExecutionErrorType::StorageResourceExhausted
-                } else {
-                    CommandExecutionErrorType::Other
-                };
                 manager.error_classified(
                     "remote_exec_error",
                     ReErrorWrapper {
                         action_digest: action_digest.dupe(),
                         inner: response.execute_response.status,
                     },
-                    error_type,
+                    CommandExecutionErrorType::Other,
                 )
             };
 
@@ -452,7 +418,6 @@ impl PreparedCommandExecutor for ReExecutor {
                 &identity,
                 request,
                 &action_and_blobs.action,
-                *digest_config,
                 platform,
                 self.dependencies
                     .iter()
@@ -544,12 +509,6 @@ fn as_missing_outputs_error(err: &remote_execution::TStatus) -> Option<&str> {
     } else {
         None
     }
-}
-
-fn is_timeout_error(err: &remote_execution::TStatus) -> bool {
-    // Not obvious what this looks like in the GRPC API.
-    let _ignored = err;
-    false
 }
 
 fn is_re_queue_full(e: &bsmr_error::Error) -> bool {

@@ -24,7 +24,7 @@ use super::VerifiedResolution;
 use super::sha256_prefixed;
 use super::validate_component_name;
 use super::validate_sha256_digest;
-use super::verify;
+use super::verify_in_root;
 
 /// One candidate entry in an immutable or authenticated TOML update catalog.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -149,6 +149,18 @@ impl CandidateEntry {
     }
 }
 
+/// Typed selection verdict for one evaluated catalog candidate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateOutcome {
+    /// Candidate is the newest compatible release and is selected.
+    Selected,
+    /// Candidate satisfies every constraint, but a newer compatible release is selected.
+    CompatibleNotSelected,
+    /// Candidate failed verification against a contract, policy, or lockfile constraint.
+    Rejected,
+}
+
 /// Explanation of why one catalog candidate was selected or rejected.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct CandidateDecision {
@@ -158,6 +170,8 @@ pub struct CandidateDecision {
     pub release: u64,
     /// Candidate commit SHA.
     pub revision: String,
+    /// Typed verdict for this candidate.
+    pub outcome: CandidateOutcome,
     /// Whether this candidate was chosen.
     pub selected: bool,
     /// Deciding contract name when rejected by a contract constraint.
@@ -194,16 +208,19 @@ pub struct UpdateOutcome {
     pub reports: Vec<ComponentUpdateReport>,
 }
 
-/// Explicitly updates the selected components in `lock` using an ordered candidate catalog.
+/// Explicitly updates the selected components in `lock` using an ordered candidate catalog
+/// and verifies bound native ecosystem lockfiles under `root` before returning.
 ///
 /// Candidates are ordered strictly by their declared `release` version
-/// descending. The newest candidate satisfying every consumer requirement and
-/// manifest policy is chosen; rejected candidates record the deciding contract.
+/// descending. The newest candidate satisfying every consumer requirement,
+/// manifest policy, and bound native lockfile digest is chosen; rejected
+/// candidates record the deciding contract.
 pub fn update(
     dependency_set: &DependencySet,
     lock: &DependencyLock,
     selected_components: &[String],
     catalog: &CandidateCatalog,
+    root: &Path,
 ) -> Result<UpdateOutcome, DependencySetError> {
     let mut updated_lock = lock.clone();
     updated_lock.validate_and_canonicalize()?;
@@ -261,35 +278,43 @@ pub fn update(
                 trial_lock.components.push(locked);
             }
 
-            if chosen.is_some() {
-                decisions.push(CandidateDecision {
-                    component: component_name.clone(),
-                    release: candidate.release,
-                    revision: candidate.revision.clone(),
-                    selected: false,
-                    deciding_contract: None,
-                    reason: "skipped: newer compatible release already selected".to_owned(),
-                });
-                continue;
-            }
-
-            match check_candidate_compatibility(dependency_set, &trial_lock, &component_name) {
+            match check_candidate_compatibility(dependency_set, &trial_lock, root) {
                 Ok(()) => {
-                    decisions.push(CandidateDecision {
-                        component: component_name.clone(),
-                        release: candidate.release,
-                        revision: candidate.revision.clone(),
-                        selected: true,
-                        deciding_contract: None,
-                        reason: format!("selected newest compatible release {}", candidate.release),
-                    });
-                    chosen = Some((candidate, trial_lock));
+                    if let Some((winner, _)) = &chosen {
+                        decisions.push(CandidateDecision {
+                            component: component_name.clone(),
+                            release: candidate.release,
+                            revision: candidate.revision.clone(),
+                            outcome: CandidateOutcome::CompatibleNotSelected,
+                            selected: false,
+                            deciding_contract: None,
+                            reason: format!(
+                                "compatible; newer compatible release {} selected",
+                                winner.release
+                            ),
+                        });
+                    } else {
+                        decisions.push(CandidateDecision {
+                            component: component_name.clone(),
+                            release: candidate.release,
+                            revision: candidate.revision.clone(),
+                            outcome: CandidateOutcome::Selected,
+                            selected: true,
+                            deciding_contract: None,
+                            reason: format!(
+                                "selected newest compatible release {}",
+                                candidate.release
+                            ),
+                        });
+                        chosen = Some((candidate, trial_lock));
+                    }
                 }
                 Err((deciding_contract, reason)) => {
                     decisions.push(CandidateDecision {
                         component: component_name.clone(),
                         release: candidate.release,
                         revision: candidate.revision.clone(),
+                        outcome: CandidateOutcome::Rejected,
                         selected: false,
                         deciding_contract,
                         reason,
@@ -334,7 +359,7 @@ pub fn update(
         });
     }
 
-    let verification = verify(dependency_set, &updated_lock)?;
+    let verification = verify_in_root(dependency_set, &updated_lock, Some(root))?;
     Ok(UpdateOutcome {
         lock: updated_lock,
         verification,
@@ -346,9 +371,9 @@ pub fn update(
 pub(super) fn check_candidate_compatibility(
     dependency_set: &DependencySet,
     trial_lock: &DependencyLock,
-    candidate_component: &str,
+    root: &Path,
 ) -> Result<(), (Option<String>, String)> {
-    let err = match verify(dependency_set, trial_lock) {
+    let err = match verify_in_root(dependency_set, trial_lock, Some(root)) {
         Ok(_) => return Ok(()),
         Err(err) => err,
     };
@@ -359,12 +384,6 @@ pub(super) fn check_candidate_compatibility(
         | DependencySetError::DuplicateProvider { contract, .. }
         | DependencySetError::EmptyRangeIntersection { contract, .. }
         | DependencySetError::InvalidContractRange { contract, .. } => Some(contract.clone()),
-        DependencySetError::StaleManifest { component, .. }
-        | DependencySetError::PolicyViolation { component, .. }
-            if component == candidate_component =>
-        {
-            None
-        }
         _ => None,
     };
 

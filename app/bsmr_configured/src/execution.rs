@@ -23,7 +23,7 @@ use bsmr_build_api::analysis::calculation::RuleAnalysisCalculation;
 use bsmr_build_api::interpreter::rule_defs::provider::builtin::constraint_value_info::FrozenConstraintValueInfo;
 use bsmr_build_api::interpreter::rule_defs::provider::builtin::execution_platform_registration_info::FrozenExecutionPlatformRegistrationInfo;
 use bsmr_common::dice::cells::HasCellResolver;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
+use bsmr_common::config::dice::HasConfigs;
 use bsmr_core::configuration::compatibility::MaybeCompatible;
 use bsmr_core::configuration::compatibility::ResultMaybeCompatible;
 use bsmr_core::configuration::data::ConfigurationData;
@@ -407,7 +407,7 @@ async fn compute_execution_platforms(
     let cell_alias_resolver = ctx.get_cell_alias_resolver(cells.root_cell()).await?;
 
     let execution_platforms_target = ctx
-        .get_legacy_config_property(cells.root_cell(), EXECUTION_PLATFORMS_BSMRCONFIG)
+        .get_config_property(cells.root_cell(), EXECUTION_PLATFORMS_BSMRCONFIG)
         .await?;
 
     let execution_platforms_target = match execution_platforms_target {

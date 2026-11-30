@@ -24,11 +24,11 @@ use bsmr_client_ctx::client_ctx::ClientCommandContext;
 use bsmr_client_ctx::common::BsmrArgMatches;
 use bsmr_common::argv::Argv;
 use bsmr_common::argv::SanitizedArgv;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::go_manifests::go_manifests_directory;
 use bsmr_common::go_manifests::module_index_path;
 use bsmr_common::go_manifests::resolve_pattern_dir;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::native_toolchains::go_sdk_metadata_directory;
 use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
@@ -37,6 +37,7 @@ use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_manifest::SyncMode;
 use crate::commands::go_manifest::SyncReport;
+use crate::commands::go_manifest::refuse_in_tree_manifests;
 use crate::commands::go_manifest::sync_manifests;
 use crate::commands::go_toolchain;
 
@@ -233,7 +234,7 @@ fn sync_module(
     buildfile_override: Option<&str>,
     ctx: &ClientCommandContext<'_>,
 ) -> bsmr_error::Result<(usize, SyncReport)> {
-    let _buildfile = resolve_buildfile(buildfile_override, tags, ctx)?;
+    let buildfile = resolve_buildfile(buildfile_override, tags, ctx)?;
     let root = std::fs::canonicalize(module_dir).map_err(|error| GoCommandError::Io {
         operation: "canonicalize synchronization root",
         path: module_dir.to_owned(),
@@ -266,6 +267,7 @@ fn sync_module(
     };
     let (cell_name, cell_root, module_rel) = module_cell_context(&root, project_root)?;
     let graph = GoGraph::from_go_list(&output, &cell_root, "")?;
+    refuse_in_tree_manifests(&cell_root, &buildfile, &graph)?;
     let state_dir = go_manifests_directory(project_root.root())?;
     let report = sync_manifests(
         state_dir.as_path(),
@@ -442,7 +444,6 @@ fn module_cell_context(
         })?;
     Ok((cell.as_str().to_owned(), cell_root, module_rel))
 }
-
 
 /// Resolves the generator destination from the active cell configuration.
 fn resolve_buildfile(

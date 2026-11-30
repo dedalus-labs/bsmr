@@ -26,6 +26,7 @@ mod tests;
 
 use sha2::Digest;
 use sha2::Sha256;
+use url::Url;
 
 pub use self::explain::ContractExplanation;
 pub use self::explain::ExplainReport;
@@ -49,12 +50,14 @@ pub use self::receipt::ReleaseReceipt;
 pub use self::update::CandidateCatalog;
 pub use self::update::CandidateDecision;
 pub use self::update::CandidateEntry;
+pub use self::update::CandidateOutcome;
 pub use self::update::ComponentUpdateReport;
 pub use self::update::UpdateOutcome;
 pub use self::update::update;
 pub use self::verify::ContractRequirer;
 pub use self::verify::ContractResolution;
 pub use self::verify::VerifiedResolution;
+pub use self::verify::load_dependency_set;
 pub use self::verify::load_project_state;
 pub use self::verify::refresh_lockfiles;
 pub use self::verify::verify;
@@ -65,6 +68,9 @@ use crate::cas_digest::CasDigestConfig;
 use crate::cas_digest::CasDigestKind;
 use crate::cas_digest::RawDigest;
 use crate::cas_digest::TrackedCasDigest;
+
+/// Supported schema version for DependencySet manifests, locks, catalogs, and receipts.
+pub const DEPENDENCY_SET_SCHEMA_VERSION: u32 = 1;
 
 /// Domain prefix for canonical `DependencySet` rule-graph objects in CAS.
 pub const DEPENDENCY_SET_FORMAT: &[u8] = b"bsmr.dependency-set.v1\0";
@@ -171,10 +177,9 @@ pub enum DependencySetError {
         reason: String,
     },
 
-    /// A target platform identifier failed `<os>/<arch>` validation.
-    #[error("invalid target platform `{target}`: {reason}")]
-    InvalidTargetPlatform { target: String, reason: String },
-
+    /// A repository URL or provenance allow-list entry failed URL validation.
+    #[error("invalid repository URL `{url}`: {reason}")]
+    InvalidRepositoryUrl { url: String, reason: String },
     /// A bound native lockfile path escaped the repository root or used invalid separators.
     #[error("invalid lockfile path `{path}`: {reason}")]
     InvalidLockfilePath { path: String, reason: String },
@@ -370,33 +375,59 @@ pub fn validate_sha256_digest(field: &'static str, value: &str) -> Result<(), De
     Ok(())
 }
 
-/// Validates a target platform identifier of the form `<os>/<arch>`.
-pub fn validate_target_platform(target: &str) -> Result<(), DependencySetError> {
-    let Some((os, arch)) = target.split_once('/') else {
-        return Err(DependencySetError::InvalidTargetPlatform {
-            target: target.to_owned(),
-            reason: "must have the form `<os>/<arch>`".to_owned(),
-        });
-    };
-    if os.is_empty() || arch.is_empty() || arch.contains('/') {
-        return Err(DependencySetError::InvalidTargetPlatform {
-            target: target.to_owned(),
-            reason: "must have the form `<os>/<arch>`".to_owned(),
+/// Validates a repository URL or allow-list entry and returns its parsed [`Url`].
+pub fn validate_repository_url(raw: &str) -> Result<Url, DependencySetError> {
+    if raw.is_empty() {
+        return Err(DependencySetError::InvalidRepositoryUrl {
+            url: raw.to_owned(),
+            reason: "must not be empty".to_owned(),
         });
     }
-    if !os
-        .bytes()
-        .chain(arch.bytes())
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-    {
-        return Err(DependencySetError::InvalidTargetPlatform {
-            target: target.to_owned(),
-            reason: "contains invalid characters".to_owned(),
+    let parsed = Url::parse(raw).map_err(|err| DependencySetError::InvalidRepositoryUrl {
+        url: raw.to_owned(),
+        reason: err.to_string(),
+    })?;
+    if parsed.host().is_none() {
+        return Err(DependencySetError::InvalidRepositoryUrl {
+            url: raw.to_owned(),
+            reason: "must include a host".to_owned(),
         });
     }
-    Ok(())
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(DependencySetError::InvalidRepositoryUrl {
+            url: raw.to_owned(),
+            reason: "must not include a query string or fragment".to_owned(),
+        });
+    }
+    if normalized_url_path_segments(&parsed).is_none() {
+        return Err(DependencySetError::InvalidRepositoryUrl {
+            url: raw.to_owned(),
+            reason: "contains invalid path segments".to_owned(),
+        });
+    }
+    Ok(parsed)
 }
 
+/// Extracts URL path segments without trailing empty segments, rejecting encoded dot or separator segments.
+pub(super) fn normalized_url_path_segments(url: &Url) -> Option<Vec<&str>> {
+    let mut segments: Vec<&str> = url.path_segments()?.collect();
+    while segments.last() == Some(&"") {
+        segments.pop();
+    }
+    for segment in &segments {
+        let lower = segment.to_ascii_lowercase();
+        if lower.contains("%2f")
+            || lower.contains("%5c")
+            || matches!(
+                lower.as_str(),
+                "." | ".." | "%2e" | "%2e%2e" | ".%2e" | "%2e."
+            )
+        {
+            return None;
+        }
+    }
+    Some(segments)
+}
 /// Computes `sha256:<64 lowercase hex>` over `bytes`.
 #[must_use]
 pub fn sha256_prefixed(bytes: &[u8]) -> String {

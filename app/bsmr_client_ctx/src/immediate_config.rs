@@ -19,10 +19,10 @@ use std::time::SystemTime;
 
 use bsmr_common::argv::ArgFileKind;
 use bsmr_common::argv::ArgFilePath;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
 use bsmr_common::init::DaemonStartupConfig;
 use bsmr_common::invocation_roots::InvocationRoots;
 use bsmr_common::invocation_roots::find_invocation_roots;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
 use bsmr_core::bsmr_env;
 use bsmr_core::cells::CellAliasResolver;
 use bsmr_core::cells::CellResolver;

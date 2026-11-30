@@ -16,9 +16,9 @@
 
 use std::sync::Arc;
 
+use bsmr_common::config::cells::ExternalBsmrconfigData;
+use bsmr_common::config::dice::SetConfigs;
 use bsmr_common::dice::cells::SetCellResolver;
-use bsmr_common::legacy_configs::cells::ExternalBsmrconfigData;
-use bsmr_common::legacy_configs::dice::SetLegacyConfigs;
 use bsmr_core::cells::CellResolver;
 use bsmr_interpreter::dice::starlark_types::SetStarlarkTypes;
 use bsmr_interpreter::starlark_profiler::config::SetStarlarkProfilerInstrumentation;
@@ -33,14 +33,14 @@ pub fn setup_interpreter(
     updater: &mut DiceTransactionUpdater,
     cell_resolver: CellResolver,
     configuror: Arc<BuildInterpreterConfiguror>,
-    legacy_config_overrides: ExternalBsmrconfigData,
+    bsmr_config_overrides: ExternalBsmrconfigData,
     starlark_profiler_instrumentation_override: StarlarkProfilerConfiguration,
     disable_starlark_types: bool,
     unstable_typecheck: bool,
 ) -> bsmr_error::Result<()> {
     updater.set_cell_resolver(cell_resolver)?;
     updater.set_interpreter_context(configuror)?;
-    updater.set_legacy_config_external_data(legacy_config_overrides)?;
+    updater.set_config_external_data(bsmr_config_overrides)?;
     updater.set_starlark_profiler_configuration(starlark_profiler_instrumentation_override)?;
     updater.set_starlark_types(disable_starlark_types, unstable_typecheck)?;
 

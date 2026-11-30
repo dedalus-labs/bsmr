@@ -1120,7 +1120,6 @@ impl RemoteExecutionClientImpl {
     ) -> bsmr_error::Result<ExecuteResponseOrCancelled> {
         let _exec_permit = self.exec_semaphore.acquire().await;
 
-        let _unused = worker_tool_action_digest;
         let _unused = re_gang_workers;
 
         if bsmr_env!("BSMR_TEST_FAIL_RE_EXECUTE", bool, applicability = testing)? {

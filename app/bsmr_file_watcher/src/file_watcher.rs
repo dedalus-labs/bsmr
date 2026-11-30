@@ -18,9 +18,9 @@ use std::sync::Arc;
 
 use allocative::Allocative;
 use async_trait::async_trait;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::ignores::ignore_set::IgnoreSet;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_core::bsmr_env;
 use bsmr_core::cells::CellResolver;
 use bsmr_core::cells::name::CellName;
@@ -46,9 +46,7 @@ pub trait FileWatcher: Allocative + Send + Sync + 'static {
 
 /// Parse the `dice_clear_on_mergebase_change` config, honoring both the bsmrconfig
 /// and the `BSMR_TEST_SKIP_DICE_CLEAR_ON_MERGEBASE_CHANGE` env var override.
-pub(crate) fn dice_clear_on_mergebase_change(
-    root_config: &LegacyBsmrConfig,
-) -> bsmr_error::Result<bool> {
+pub(crate) fn dice_clear_on_mergebase_change(root_config: &BsmrConfig) -> bsmr_error::Result<bool> {
     let config_value = root_config
         .parse::<bool>(BsmrconfigKeyRef {
             section: "bsmr",
@@ -69,9 +67,8 @@ impl dyn FileWatcher {
     /// Create a new FileWatcher. Note that this is not async, since it's called during daemon
     /// startup and shouldn't be doing any work that could warrant suspending.
     pub fn new(
-        fb: fbinit::FacebookInit,
         project_root: &ProjectRoot,
-        root_config: &LegacyBsmrConfig,
+        root_config: &BsmrConfig,
         cells: CellResolver,
         ignore_specs: StdBsmrHashMap<CellName, IgnoreSet>,
     ) -> bsmr_error::Result<Arc<dyn FileWatcher>> {
@@ -85,8 +82,6 @@ impl dyn FileWatcher {
         }
 
         let default = "notify";
-
-        let _allow_unused = fb;
 
         let watcher_conf = root_config
             .get(BsmrconfigKeyRef {

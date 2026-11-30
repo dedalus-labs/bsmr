@@ -46,9 +46,6 @@ pub struct RemoteExecutionClientStats {
     /// In bytes.
     pub downloaded: u64,
 
-    pub upload_stats: PerBackendRemoteExecutionClientStats,
-    pub download_stats: PerBackendRemoteExecutionClientStats,
-
     // Per per-operation stats tracked below.
     pub uploads: RemoteExecutionClientOpStats,
     pub downloads: RemoteExecutionClientOpStats,
@@ -86,26 +83,6 @@ impl OpStats {
             .fetch_add(1, Ordering::Relaxed);
             result
         })
-    }
-}
-
-#[derive(Default)]
-pub struct PerBackendRemoteExecutionClientStats {
-    pub zdb: BackendStats,
-    pub zgateway: BackendStats,
-    pub manifold: BackendStats,
-    pub hedwig: BackendStats,
-}
-
-#[derive(Default)]
-pub struct BackendStats {
-    pub queries: u64,
-    pub bytes: u64,
-}
-
-impl PerBackendRemoteExecutionClientStats {
-    pub fn fill_from_re_client_metrics(&mut self, metrics: &remote_execution::TStorageStats) {
-        let _unused = metrics;
     }
 }
 
