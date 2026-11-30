@@ -301,11 +301,9 @@ pub fn handle_soft_error(
         return Err(err.context("Upgraded warning to failure via $BSMR_HARD_ERROR"));
     }
 
-    let is_open_source = true;
-    if is_open_source && error_on_oss {
-        // In open source builds, only deprecation/migration soft errors (those with
-        // error_on_oss: true) are promoted to hard errors. Monitoring/logging soft errors
-        // are no-ops, matching internal behavior.
+    if error_on_oss {
+        // Only deprecation and migration soft errors are promoted to hard errors.
+        // Monitoring soft errors are only logged.
         return Err(err);
     }
 

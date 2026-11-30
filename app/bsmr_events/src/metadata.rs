@@ -19,7 +19,6 @@ use std::env;
 use std::sync::OnceLock;
 
 use bsmr_core::ci::ci_identifiers;
-use bsmr_core::facebook_only;
 use bsmr_hash::StdBsmrHashMap;
 use bsmr_wrapper_common::BSMR_WRAPPER_ENV_VAR;
 
@@ -43,7 +42,6 @@ pub fn collect_with_extras(
 
 /// Collects metadata from the current binary and environment and writes it as map, suitable for telemetry purposes.
 pub fn collect(daemon: &DaemonId) -> StdBsmrHashMap<String, String> {
-    facebook_only();
     fn add_env_var(map: &mut StdBsmrHashMap<String, String>, key: &'static str, var: &'static str) {
         if let Ok(data) = env::var(var) {
             map.insert(key.to_owned(), data);

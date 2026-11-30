@@ -262,13 +262,16 @@ impl PathSeparatorKind {
 }
 
 /// Controls how we implement output_dirs, output_files, output_paths in RE actions.
-#[derive(Debug, Eq, PartialEq, Clone, Copy, Dupe, Hash, Pagable, Allocative)]
+#[derive(
+    Debug, Default, Eq, PartialEq, Clone, Copy, Dupe, Hash, Pagable, Allocative
+)]
 pub enum OutputPathsBehavior {
     /// Ask for things as either files or directories.
     Strict,
     /// Ask for things as either directories when certain or files AND directories.
     Compatibility,
     /// Ask for things using output_paths.
+    #[default]
     OutputPaths,
 }
 
@@ -285,16 +288,6 @@ impl FromStr for OutputPathsBehavior {
                 "Invalid OutputPathsBehavior: `{}`",
                 s
             )),
-        }
-    }
-}
-
-impl Default for OutputPathsBehavior {
-    fn default() -> Self {
-        if crate::is_open_source() {
-            Self::OutputPaths
-        } else {
-            Self::Compatibility
         }
     }
 }

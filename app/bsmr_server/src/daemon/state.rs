@@ -42,7 +42,6 @@ use bsmr_core::bsmr_env;
 use bsmr_core::cells::name::CellName;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
-use bsmr_core::is_open_source;
 use bsmr_core::rollout_percentage::RolloutPercentage;
 use bsmr_core::tag_result;
 use bsmr_error::BsmrErrorContext;
@@ -301,13 +300,8 @@ impl DaemonState {
             let default_digest_algorithm =
                 bsmr_env!("BSMR_DEFAULT_DIGEST_ALGORITHM", type=DigestAlgorithmFamily)?;
 
-            let default_digest_algorithm = default_digest_algorithm.unwrap_or_else(|| {
-                if bsmr_core::is_open_source() {
-                    DigestAlgorithmFamily::Sha256
-                } else {
-                    DigestAlgorithmFamily::Sha1
-                }
-            });
+            let default_digest_algorithm =
+                default_digest_algorithm.unwrap_or(DigestAlgorithmFamily::Sha256);
 
             let digest_algorithms = init_ctx
                 .daemon_startup_config
@@ -833,11 +827,7 @@ const DEFAULT_READ_TIMEOUT_MS: u64 = 10000;
 async fn http_client_from_startup_config(
     config: &DaemonStartupConfig,
 ) -> bsmr_error::Result<HttpClientBuilder> {
-    let mut builder = if is_open_source() {
-        HttpClientBuilder::oss().await?
-    } else {
-        HttpClientBuilder::internal().await?
-    };
+    let mut builder = HttpClientBuilder::oss().await?;
     builder.with_max_redirects(config.http.max_redirects.unwrap_or(DEFAULT_MAX_REDIRECTS));
     builder.with_http2(config.http.http2);
     builder.with_max_concurrent_requests(config.http.max_concurrent_requests);

@@ -67,7 +67,6 @@ use bsmr_common::io::trace::TracingIoProvider;
 use bsmr_configured::cycle::ConfiguredGraphCycleDescriptor;
 use bsmr_core::execution_types::executor_config::CommandExecutorConfig;
 use bsmr_core::execution_types::executor_config::RemoteExecutorUseCase;
-use bsmr_core::facebook_only;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
@@ -1090,7 +1089,6 @@ struct ConfigMetadataHolder(StdBsmrHashMap<String, String>);
 
 fn collect_config_metadata_into(config: &BsmrConfig, data: &mut UserComputationData) {
     // Facebook only: metadata collection for Scribe writes
-    facebook_only();
 
     fn add_config(
         map: &mut StdBsmrHashMap<String, String>,
@@ -1255,7 +1253,6 @@ impl ServerCommandContextTrait for ServerCommandContext<'_> {
     /// Gathers metadata to attach to events for when a command starts and stops.
     async fn request_metadata(&self) -> bsmr_error::Result<StdBsmrHashMap<String, String>> {
         // Facebook only: metadata collection for Scribe writes
-        facebook_only();
 
         let mut metadata = metadata::collect_with_extras(
             &self.base_context.daemon.daemon_id,
