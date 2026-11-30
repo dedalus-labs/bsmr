@@ -82,8 +82,6 @@ pub struct BsmrOssReConfiguration {
     pub capabilities: Option<bool>,
     /// The instance name to use in requests.
     pub instance_name: Option<String>,
-    /// Use the Meta version of the request metadata
-    pub use_fbcode_metadata: bool,
     /// The max size for a GRPC message to be decoded.
     pub max_decoding_message_size: Option<usize>,
     /// The max cumulative blob size for `Read` and `BatchReadBlobs` methods.
@@ -224,12 +222,6 @@ impl BsmrOssReConfiguration {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "instance_name",
             })?,
-            use_fbcode_metadata: bsmr_config
-                .parse(BsmrconfigKeyRef {
-                    section: BSMR_RE_CLIENT_CFG_SECTION,
-                    property: "use_fbcode_metadata",
-                })?
-                .unwrap_or(false),
             max_decoding_message_size: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "max_decoding_message_size",

@@ -31,9 +31,7 @@ def _match_recursive_target_types(target: bxl.ConfiguredTargetNode, recursive_ta
     return False
 
 def _normalize_include_exclude_pattern(pattern):
-    if pattern.startswith("//"):
-        pattern = "fbsource" + pattern
-    elif "//" not in pattern:
+    if "//" not in pattern:
         pattern = "upstream//" + pattern
     return pattern.removesuffix("...")
 
@@ -77,13 +75,6 @@ def _main(bxl_ctx):
     targets = []  # list[ConfiguredTargetNode]. Configured target list from command line after target pattern expansion.
     explicit_targets = {}  # dict[TargetLabel, True]. Explicit target list from command line, i.e., not from target pattern expansion.
     for ulabel in bxl_ctx.cli_args.target:
-        # Add explicit cell name when it's omitted as otherwise BXL will use cell name of BXL script, i.e., prelude.
-        if bxl_ctx.cli_args.fbsource and (":" in ulabel or "..." in ulabel):
-            if "//" not in ulabel:
-                ulabel = "upstream//" + ulabel
-            elif ulabel.startswith("//"):
-                ulabel = "fbsource" + ulabel
-
         # Target label or alias.
         is_explicit_target = ((":" in ulabel) and (not ulabel.endswith(":"))) or ((":" not in ulabel) and ("/" not in ulabel))
 
@@ -279,10 +270,6 @@ main = bxl_main(
             cli_args.string(),
             default = [],
             doc = "Extra options passed to bsmr build command of generated project(s) build settings. Escape `-` with `\\-`.",
-        ),
-        "fbsource": cli_args.bool(
-            default = False,
-            doc = "Whether to turn on fbsource specific behaviors.",
         ),
         "immediate_bsmr_options": cli_args.list(
             cli_args.string(),

@@ -173,8 +173,6 @@ pub struct RECapabilities {
 
 /// Contains runtime options for the remote execution client as set under `bsmr_re_client`
 pub struct RERuntimeOpts {
-    /// Use the Meta version of the request metadata
-    use_fbcode_metadata: bool,
     /// Maximum number of concurrent upload requests.
     max_concurrent_uploads_per_action: Option<usize>,
     /// Time that digests are assumed to live in CAS after being touched.
@@ -326,7 +324,6 @@ impl REClientBuilder {
 
         Ok(REClient::new(
             RERuntimeOpts {
-                use_fbcode_metadata: opts.use_fbcode_metadata,
                 max_concurrent_uploads_per_action: opts.max_concurrent_uploads_per_action,
                 // NOTE: This is an arbitrary number because RBE does not return information
                 // on the TTL of the remote blob.
@@ -675,7 +672,6 @@ impl REClient {
                         ..Default::default()
                     },
                     metadata.clone(),
-                    self.runtime_opts.use_fbcode_metadata,
                 ))
                 .await?;
 
@@ -707,7 +703,6 @@ impl REClient {
                         ..Default::default()
                     },
                     metadata.clone(),
-                    self.runtime_opts.use_fbcode_metadata,
                 ))
                 .await?;
 
@@ -747,7 +742,6 @@ impl REClient {
                         ..Default::default()
                     },
                     metadata.clone(),
-                    self.runtime_opts.use_fbcode_metadata,
                 ))
                 .await?
                 .into_inner();
@@ -869,7 +863,6 @@ impl REClient {
                         .batch_update_blobs(with_re_metadata(
                             re_request,
                             metadata,
-                            self.runtime_opts.use_fbcode_metadata,
                         ))
                         .await?;
                     Ok(resp.into_inner())
@@ -884,7 +877,6 @@ impl REClient {
                         .write(with_re_metadata(
                             futures::stream::iter(segments),
                             metadata,
-                            self.runtime_opts.use_fbcode_metadata,
                         ))
                         .await?;
                     Ok(resp.into_inner())
@@ -938,7 +930,6 @@ impl REClient {
                         .batch_read_blobs(with_re_metadata(
                             re_request,
                             metadata,
-                            self.runtime_opts.use_fbcode_metadata,
                         ))
                         .await?;
                     Ok(resp.into_inner())
@@ -953,7 +944,6 @@ impl REClient {
                         .read(with_re_metadata(
                             read_request,
                             metadata,
-                            self.runtime_opts.use_fbcode_metadata,
                         ))
                         .await?
                         .into_inner();
@@ -1007,7 +997,6 @@ impl REClient {
                                 ..Default::default()
                             },
                             metadata.clone(),
-                            self.runtime_opts.use_fbcode_metadata,
                         ))
                         .await
                         .context("Failed to request what blobs are not present on remote")?;
@@ -1752,83 +1741,33 @@ where
     Ok(UploadResponse {})
 }
 
-fn with_re_metadata<T>(
-    t: T,
-    metadata: RemoteExecutionMetadata,
-    use_fbcode_metadata: bool,
-) -> tonic::Request<T> {
-    // This creates a new Tonic request with attached metadata for the RE
-    // backend. There are two cases here we need to support:
-    //
-    //   - Servers that abide by the remote execution apis defined with Bazel,
-    //     AKA the "OSS RE API", which this package implements
-    //   - The internal RE solution used at Meta, which uses a different API,
-    //     but is compatible with the OSS RE API to some extent.
-    //
-    // The second case is supported only through attaching some metadata to the
-    // request, which the fbcode RE service understands; and the reason for all
-    // of this is that it allows this OSS client package to be tested inside of
-    // fbcode builds within Meta. So there doesn't need to be a separate CI
-    // check.
-    //
-    // However, we don't need it for FOSS builds of Bessemer. And in theory we
-    // could test the OSS Bazel API in the upstream GitHub CI, but doing it this
-    // way is only a little ugly, it's hidden, and it helps ensure the internal
-    // Meta builds catch those issues earlier.
-
+fn with_re_metadata<T>(t: T, metadata: RemoteExecutionMetadata) -> tonic::Request<T> {
+    // Attaches the REAPI `RequestMetadata` that servers use to group requests by
+    // tool and invocation.
     let mut msg = tonic::Request::new(t);
+    let mut encoded = Vec::new();
+    RequestMetadata {
+        tool_details: Some(ToolDetails {
+            tool_name: "bsmr".to_owned(),
+            // TODO(#503): Pull the BsmrVersion::get_unique_id() from BsmrDaemon
+            tool_version: "0.1.0".to_owned(),
+        }),
+        action_id: "".to_owned(),
+        tool_invocation_id: metadata
+            .bsmr_info
+            .map_or(String::new(), |bsmr_info| bsmr_info.build_id),
+        correlated_invocations_id: "".to_owned(),
+        action_mnemonic: "".to_owned(),
+        target_id: "".to_owned(),
+        configuration_id: "".to_owned(),
+    }
+    .encode(&mut encoded)
+    .expect("Encoding into a Vec cannot not fail");
 
-    if use_fbcode_metadata {
-        // This is pretty ugly, but the protobuf spec that defines this is
-        // internal, so considering field numbers need to be stable anyway (=
-        // low risk), and this is not used in prod (= low impact if this goes
-        // wrong), we just inline it here. This is a small hack that lets us use
-        // our internal RE using this GRPC client for testing.
-        //
-        // This is defined in `fbcode/remote_execution/re_cas_common/grpc/proto/metadata.proto`.
-        #[derive(prost::Message)]
-        struct Metadata {
-            #[prost(message, optional, tag = "15")]
-            platform: Option<crate::grpc::Platform>,
-            #[prost(string, optional, tag = "18")]
-            use_case_id: Option<String>,
-        }
-
-        let mut encoded = Vec::new();
-        Metadata {
-            platform: metadata.platform,
-            use_case_id: Some(metadata.use_case_id),
-        }
-        .encode(&mut encoded)
-        .expect("Encoding into a Vec cannot not fail");
-
-        msg.metadata_mut()
-            .insert_bin("re-metadata-bin", MetadataValue::from_bytes(&encoded));
-    } else {
-        let mut encoded = Vec::new();
-        RequestMetadata {
-            tool_details: Some(ToolDetails {
-                tool_name: "bsmr".to_owned(),
-                // TODO(#503): Pull the BsmrVersion::get_unique_id() from BsmrDaemon
-                tool_version: "0.1.0".to_owned(),
-            }),
-            action_id: "".to_owned(),
-            tool_invocation_id: metadata
-                .bsmr_info
-                .map_or(String::new(), |bsmr_info| bsmr_info.build_id),
-            correlated_invocations_id: "".to_owned(),
-            action_mnemonic: "".to_owned(),
-            target_id: "".to_owned(),
-            configuration_id: "".to_owned(),
-        }
-        .encode(&mut encoded)
-        .expect("Encoding into a Vec cannot not fail");
-
-        msg.metadata_mut().insert_bin(
-            "build.bazel.remote.execution.v2.requestmetadata-bin",
-            MetadataValue::from_bytes(&encoded),
-        );
-    };
+    msg.metadata_mut().insert_bin(
+        "build.bazel.remote.execution.v2.requestmetadata-bin",
+        MetadataValue::from_bytes(&encoded),
+    );
     msg
 }
 
