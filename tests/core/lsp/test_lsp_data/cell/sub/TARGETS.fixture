@@ -1,4 +1,0 @@
-# @lint-ignore-every BSMRFORMAT
-
-dummy_binary(name = "bar")
-<baz>dummy_binary</baz>(name = "baz")
