@@ -8,7 +8,8 @@
 
 `bsmr init` creates an empty `.bsmr` file at the project root. A root `.bsmr`
 marks the project root and carries only non-default overrides; default cells,
-aliases, bundled prelude, and execution platforms are built in.
+aliases, bundled prelude, bundled system toolchains, and execution platforms
+are built in.
 
 Cargo workspaces can build without this file. BSMR asks the pinned Cargo to
 locate the owning workspace and loads bundled rules in memory. An enclosing

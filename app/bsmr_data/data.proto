@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
  *
@@ -224,7 +230,7 @@ message InstantEvent {
 
     DiceStateSnapshot dice_state_snapshot = 11;
 
-    // A tag to mark on the scuba tables
+    // A tag recorded on telemetry events
     TagEvent tag_event = 14;
 
     // Sent when the target pattern gets resolved to update the invocation info
@@ -1046,7 +1052,7 @@ message Snapshot {
   optional uint64 sink_successes = 105;
   // Cumulative count of messages that failed to be emitted.
   optional uint64 sink_failures = 106;
-  // These are only stored in snapshot events, but not written to scuba.
+  // These are only stored in snapshot events, not exported to telemetry sinks.
   optional uint64 sink_failures_invalid_request = 1201;
   optional uint64 sink_failures_unauthorized = 1202;
   optional uint64 sink_failures_rate_limited = 1203;
@@ -2620,8 +2626,7 @@ enum DaemonWasStartedReason {
   NO_DAEMON_PROCESS = 16;
 }
 
-// This is the origin for every sample in bsmr_builds scuba table
-// It's sent from the client to Scribe at the end of each invocation
+// Summary record emitted at the end of each invocation.
 message InvocationRecord {
   reserved 1, 22, 27, 28, 36, 61, 62, 66, 77, 82, 88, 89, 100, 234, 235, 400,
       401;
@@ -2638,7 +2643,7 @@ message InvocationRecord {
   google.protobuf.Duration client_walltime = 6;
   // Optional - present if BuildGraphExecutionInfo sent to client.
   google.protobuf.Duration critical_path_duration = 7;
-  // Optional - any contents are copied directly to scuba bsmr_builds.
+  // Optional typed telemetry metadata.
   TypedMetadata metadata = 8;
   // Tags for this command
   repeated string tags = 9;
@@ -2759,8 +2764,7 @@ message InvocationRecord {
   optional DaemonWasStartedReason daemon_was_started = 751;
   // Set if an event occurred that should trigger a command restart.
   optional bool should_restart = 752;
-  // Metadata provided by the client. Unlike TypedMetadata, this won't become
-  // its own column in Scuba, all those entries will land in a NormVector.
+  // Metadata provided by the client, stored as a repeated key-value list.
   repeated ClientMetadata client_metadata = 76;
   // The errors that occurred during the command.
   repeated ProcessedErrorReport errors = 79;
@@ -3203,7 +3207,7 @@ message ErrorReport {
   // The error message that is shown to users on the CLI
   string message = 3;
   // If different from `message`, the error message that is shown to the
-  // build report or logged in scuba. Currently, this distinction only exists
+  // build report or recorded in telemetry. Currently, this distinction only exists
   // for action errors - they show the full stderr in telemetry and in a
   // separate event, but the error message only contains `failed to build target
   // foo`

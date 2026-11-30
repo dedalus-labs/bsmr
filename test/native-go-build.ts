@@ -210,6 +210,7 @@ try {
 	const host = (JSON.parse(readFileSync(record, "utf8")) as { archives: { os: string; arch: string; filename: string; sha256: string }[] }).archives.find((entry) => entry.os === os && entry.arch === arch);
 	assert.ok(host);
 	// Without an exact pin, the root build file alone declares the toolchains the system phases select.
+	writeFileSync(join(second, ".bsmr"), readFileSync(join(second, ".bsmr"), "utf8") + "\n[cell_aliases]\n  toolchains = root\n");
 	writeFileSync(module, readFileSync(module, "utf8").replace(`go 1.26.0\ntoolchain go${nextVersion}\n`, "go 1.26\n"));
 	cpSync(join(fixtures, "system-go/BUILD.bsmr"), join(second, "BUILD.bsmr"));
 	env["PATH"] = `${join(sdkRoot, "bin")}${delimiter}${process.env["PATH"]}`;

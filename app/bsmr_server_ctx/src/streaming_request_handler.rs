@@ -81,7 +81,7 @@ impl<T: TryFrom<StreamingRequest, Error = bsmr_error::Error>> StreamingRequestHa
             Some(Err(e)) => Some(Err(StreamingRequestError::GrpcStatus(e).into())),
             Some(Ok(v)) => match v.try_into() {
                 Ok(v) => {
-                    let _ignored = activity_sender.unbounded_send(());
+                    drop(activity_sender.unbounded_send(()));
                     Some(Ok(v))
                 }
                 Err(e) => Some(Err(e)),
@@ -90,7 +90,7 @@ impl<T: TryFrom<StreamingRequest, Error = bsmr_error::Error>> StreamingRequestHa
     }
 
     fn note_activity(&self) {
-        let _ignored = self.activity_sender.unbounded_send(());
+        drop(self.activity_sender.unbounded_send(()));
     }
 }
 

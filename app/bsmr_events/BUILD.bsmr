@@ -16,14 +16,6 @@ rust_library(
     ),
     autocargo = {
         "cargo_toml_config": {
-            "dependencies_override": {
-                "dependencies": {
-                    "fbinit": {
-                        "path": None,
-                        "version": "0.2",
-                    },
-                },
-            },
             "extra_bsmr_dependencies": {
                 "dependencies": [
                     (None, "//common/rust/shed/hostcaps:hostcaps"),
@@ -59,7 +51,6 @@ rust_library(
         "root//packages/rust/gazebo/dupe:dupe",
         "root//packages/rust/gazebo/gazebo:gazebo",
         # @oss-disable[end= ]: "//common/rust/devserver_fingerprint/devserver_fingerprint:devserver_fingerprint",
-        "bsmr_build//third-party/rust:fbinit",
         # @oss-disable[end= ]: "//common/rust/shed/hostcaps:hostcaps",
         # @oss-disable[end= ]: "//common/rust/user:user",
         # @oss-disable[end= ]: "//devx_www/cross_env_session_id:cross_env_session_id",

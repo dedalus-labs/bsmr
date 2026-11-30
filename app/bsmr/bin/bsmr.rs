@@ -86,19 +86,6 @@ fn init_logging() -> bsmr_error::Result<Arc<dyn LogConfigurationReloadHandle>> {
     Ok(handle)
 }
 
-// When using a cargo build, some essential services (e.g. RE, scribe)
-// fall back to slow paths that give terrible performance.
-// Therefore, if we are using cargo, warn strongly.
-fn check_cargo() {
-    if !cfg!(fbcode_build) && !bsmr_core::is_open_source() {
-        eprintln!("=====================================================================");
-        eprintln!("WARNING: You are using Bsmr v2 compiled with `cargo`, not `bsmr`.");
-        eprintln!("         Some operations may go slower and logging may be impaired.");
-        eprintln!("=====================================================================");
-        eprintln!();
-    }
-}
-
 fn print_retry() -> bsmr_error::Result<()> {
     bsmr_client_ctx::eprintln!("============================================================")?;
     bsmr_client_ctx::eprintln!("|| Bessemer has detected that it needs to restart to proceed ||")?;
@@ -184,7 +171,6 @@ fn main() -> ! {
 
     fn init_shared_context() -> bsmr_error::Result<SharedProcessContext> {
         error_reporting::initialize()?;
-        check_cargo();
 
         // Log the start timestamp
         tracing::debug!("Client initialized logging");

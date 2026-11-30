@@ -15,10 +15,7 @@
  */
 
 use std::ffi::OsStr;
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -42,8 +39,6 @@ use bsmr_forkserver_proto::RequestEvent;
 use bsmr_forkserver_proto::SetLogFilterRequest;
 use bsmr_forkserver_proto::SetLogFilterResponse;
 use bsmr_forkserver_proto::forkserver_server::Forkserver;
-use bsmr_fs::error::IoResultExt;
-use bsmr_fs::fs_util;
 use bsmr_fs::paths::abs_norm_path::AbsNormPath;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use bsmr_fs::paths::abs_path::AbsPath;
@@ -230,12 +225,6 @@ impl UnixForkserverService {
             .network_access
             .is_some_and(is_restricted_network_access)
         {
-            #[cfg(fbcode_build)]
-            {
-                cmd.env("INSIDE_NETWORK_ISOLATION", "1");
-                cmd.env("DOTSLASH_OFFLINE", "1");
-            }
-
             use std::os::unix::process::CommandExt;
             // Safety: unshare() is async-signal-safe.
             // It only makes a single syscall with no memory allocation.
@@ -416,52 +405,8 @@ struct MiniperfContainer {
 }
 
 impl MiniperfContainer {
-    fn new(forkserver_state_dir: &AbsNormPath) -> bsmr_error::Result<Option<Self>> {
-        let miniperf_bin: Option<&'static [u8]>;
-
-        #[cfg(all(fbcode_build, target_os = "linux"))]
-        {
-            miniperf_bin = Some(bsmr_miniperf_data::get());
-        }
-
-        #[cfg(not(all(fbcode_build, target_os = "linux")))]
-        {
-            miniperf_bin = None;
-        }
-
-        let miniperf_bin = match miniperf_bin {
-            Some(m) => m,
-            None => return Ok(None),
-        };
-
-        let miniperf = forkserver_state_dir.join(ForwardRelativePath::unchecked_new("miniperf"));
-        let output_dir = forkserver_state_dir.join(ForwardRelativePath::unchecked_new("out"));
-
-        fs_util::remove_all(&miniperf).categorize_internal()?;
-        fs_util::remove_all(&output_dir).categorize_internal()?;
-        fs_util::create_dir_all(&output_dir)?;
-
-        let mut opts = OpenOptions::new();
-        opts.create_new(true);
-        opts.write(true);
-
-        opts.mode(0o755);
-
-        let mut miniperf_writer = opts
-            .open(miniperf.as_path())
-            .with_bsmr_error_context(|| format!("Error opening: `{}`", miniperf.display()))?;
-
-        miniperf_writer
-            .write_all(miniperf_bin)
-            .and_then(|()| miniperf_writer.flush())
-            .with_bsmr_error_context(|| {
-                format!("Error writing miniperf to `{}`", miniperf.display())
-            })?;
-
-        Ok(Some(Self {
-            miniperf,
-            output_dir,
-        }))
+    fn new(_forkserver_state_dir: &AbsNormPath) -> bsmr_error::Result<Option<Self>> {
+        Ok(None)
     }
 
     fn allocate_output_path(&self) -> AbsNormPathBuf {

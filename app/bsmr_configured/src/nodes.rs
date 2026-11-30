@@ -28,11 +28,11 @@ use bsmr_build_api::transition::TRANSITION_ATTRS_PROVIDER;
 use bsmr_build_api::transition::TRANSITION_CALCULATION;
 use bsmr_build_signals::node_key::BuildSignalsNodeKey;
 use bsmr_build_signals::node_key::BuildSignalsNodeKeyImpl;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
+use bsmr_common::config::view::BsmrConfigView;
 use bsmr_common::dice::cells::HasCellResolver;
 use bsmr_common::dice::cycles::CycleGuard;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
-use bsmr_common::legacy_configs::view::LegacyBsmrConfigView;
 use bsmr_core::configuration::compatibility::IncompatiblePlatformReason;
 use bsmr_core::configuration::compatibility::IncompatiblePlatformReasonCause;
 use bsmr_core::configuration::compatibility::MaybeCompatible;
@@ -1343,7 +1343,7 @@ async fn check_target_enabled_for_config(
             let cell_resolver = ctx.get_cell_resolver().await?;
             let root_cell = cell_resolver.root_cell();
             let alias_resolver = ctx.get_cell_alias_resolver(root_cell).await?;
-            let root_conf = ctx.get_legacy_root_config_on_dice().await?;
+            let root_conf = ctx.get_root_config_on_dice().await?;
             let patterns: Vec<String> = root_conf
                 .view(ctx)
                 .parse_list(BsmrconfigKeyRef {
@@ -1411,7 +1411,7 @@ async fn get_dep_only_incompatible_custom_soft_error(
             let cell_resolver = ctx.get_cell_resolver().await?;
             let root_cell = cell_resolver.root_cell();
             let alias_resolver = ctx.get_cell_alias_resolver(root_cell).await?;
-            let root_conf = ctx.get_legacy_root_config_on_dice().await?;
+            let root_conf = ctx.get_root_config_on_dice().await?;
             let Some(target) = root_conf.view(ctx).parse::<String>(BsmrconfigKeyRef {
                 section: "bsmr",
                 property: "dep_only_incompatible_info",

@@ -104,9 +104,9 @@ pub(super) fn with_file<T>(
     let file = File::open(&source).map_err(io_error)?;
     let algorithm = match metadata.digest.raw_digest().algorithm() {
         DigestAlgorithmFamily::Sha1 => digest_config.cas_digest_config().digest160(),
-        DigestAlgorithmFamily::Sha256
-        | DigestAlgorithmFamily::Blake3
-        | DigestAlgorithmFamily::Blake3Keyed => digest_config.cas_digest_config().digest256(),
+        DigestAlgorithmFamily::Sha256 | DigestAlgorithmFamily::Blake3 => {
+            digest_config.cas_digest_config().digest256()
+        }
     }
     .expect("an input digest algorithm must be enabled in its action configuration");
     let mut verified = DigestingReader::new(file, algorithm);

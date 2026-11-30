@@ -18,11 +18,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bsmr_certs::certs::find_internal_cert;
-use bsmr_certs::certs::supports_vpnless;
 use bsmr_certs::certs::tls_config_with_single_cert;
 use bsmr_certs::certs::tls_config_with_system_roots;
-use bsmr_error::internal_error;
 use hyper::Uri;
 use hyper_http_proxy::Proxy;
 use hyper_http_proxy::ProxyConnector;
@@ -41,7 +38,6 @@ use super::HttpClient;
 use super::RequestClient;
 use crate::proxy;
 use crate::stats::HttpNetworkStats;
-use crate::x2p;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TimeoutConfig {
@@ -70,7 +66,6 @@ pub struct HttpClientBuilder {
     tls_config: ClientConfig,
     proxies: Vec<Proxy>,
     max_redirects: Option<usize>,
-    supports_vpnless: bool,
     http2: bool,
     timeout_config: Option<TimeoutConfig>,
     max_concurrent_requests: Option<usize>,
@@ -85,20 +80,10 @@ impl HttpClientBuilder {
         Ok(builder)
     }
 
-    /// Builds an http client compatible with internal Meta usage.
+    /// Builds an http client using system roots.
     pub async fn internal() -> bsmr_error::Result<Self> {
-        let mut builder = Self::https_with_system_roots().await?;
-        if supports_vpnless() {
-            tracing::debug!("Using vpnless client");
-            let proxy = x2p::find_proxy()?.ok_or_else(|| internal_error!("Expected unix domain socket or http proxy port for x2p client but did not find either"))?;
-            builder.with_x2p_proxy(proxy);
-        } else if let Some(cert_path) = find_internal_cert() {
-            tracing::debug!("Using internal https client");
-            builder.with_client_auth_cert(cert_path).await?;
-        } else {
-            tracing::debug!("Using default https client");
-        }
-
+        let builder = Self::https_with_system_roots().await?;
+        tracing::debug!("Using default https client");
         Ok(builder)
     }
 
@@ -109,7 +94,6 @@ impl HttpClientBuilder {
             tls_config,
             proxies: Vec::new(),
             max_redirects: None,
-            supports_vpnless: false,
             http2: true,
             timeout_config: None,
             max_concurrent_requests: None,
@@ -131,11 +115,6 @@ impl HttpClientBuilder {
 
     pub fn with_proxy(&mut self, proxy: Proxy) -> &mut Self {
         self.proxies.push(proxy);
-        self
-    }
-
-    pub fn with_x2p_proxy(&mut self, proxy: Proxy) -> &mut Self {
-        self.with_proxy(proxy).with_supports_vpnless();
         self
     }
 
@@ -209,18 +188,9 @@ impl HttpClientBuilder {
         self.max_redirects
     }
 
-    pub fn with_supports_vpnless(&mut self) -> &mut Self {
-        self.supports_vpnless = true;
-        self
-    }
-
     pub fn with_http2(&mut self, http2: bool) -> &mut Self {
         self.http2 = http2;
         self
-    }
-
-    pub fn supports_vpnless(&self) -> bool {
-        self.supports_vpnless
     }
 
     pub fn with_max_concurrent_requests(
@@ -233,8 +203,6 @@ impl HttpClientBuilder {
 
     fn build_inner(&self) -> Arc<dyn RequestClient> {
         match (self.proxies.as_slice(), &self.timeout_config) {
-            // Construct x2p unix socket client.
-            // Note: This ignores (and does not require) the TLS config.
             (proxies @ [_, ..], Some(timeout_config)) => {
                 #[cfg(unix)]
                 if let Some(unix_socket) = find_unix_proxy(proxies) {
@@ -244,14 +212,6 @@ impl HttpClientBuilder {
                         timeout_connector,
                         None,
                     );
-                    return Arc::new(Client::builder(TokioExecutor::new()).build(proxy_connector));
-                }
-                if self.supports_vpnless {
-                    let mut http_connector = HttpConnector::new();
-                    // When talking to local x2pagent proxy, only http is supported.
-                    http_connector.enforce_http(true);
-                    let timeout_connector = timeout_config.to_connector(http_connector);
-                    let proxy_connector = build_proxy_connector(proxies, timeout_connector, None);
                     return Arc::new(Client::builder(TokioExecutor::new()).build(proxy_connector));
                 }
 
@@ -274,13 +234,6 @@ impl HttpClientBuilder {
                         hyperlocal::UnixConnector,
                         None,
                     );
-                    return Arc::new(Client::builder(TokioExecutor::new()).build(proxy_connector));
-                }
-                if self.supports_vpnless {
-                    let mut http_connector = HttpConnector::new();
-                    // When talking to local x2pagent proxy, only http is supported.
-                    http_connector.enforce_http(true);
-                    let proxy_connector = build_proxy_connector(proxies, http_connector, None);
                     return Arc::new(Client::builder(TokioExecutor::new()).build(proxy_connector));
                 }
 
@@ -307,7 +260,6 @@ impl HttpClientBuilder {
         HttpClient {
             inner: self.build_inner(),
             max_redirects: self.max_redirects,
-            supports_vpnless: self.supports_vpnless,
             http2: self.http2,
             stats: HttpNetworkStats::new(),
             concurrent_requests_budget: self
@@ -382,17 +334,6 @@ mod tests {
 
         assert_eq!(None, builder.max_redirects);
         assert!(builder.proxies.is_empty());
-        assert!(!builder.supports_vpnless);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_supports_vpnless_set_true() -> bsmr_error::Result<()> {
-        bsmr_certs::certs::maybe_setup_cryptography();
-        let mut builder = HttpClientBuilder::https_with_system_roots().await?;
-        builder.with_supports_vpnless();
-
-        assert!(builder.supports_vpnless);
         Ok(())
     }
 

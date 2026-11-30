@@ -1165,14 +1165,6 @@ remote_file = prelude_rule(
                  javadocs for MavenUrlDecoder See the example section below.
             """,
             ),
-            "vpnless_url": attrs.option(
-                attrs.string(),
-                default = None,
-                doc = """
-                An optional additional URL from which this resource can be downloaded when
-                  off VPN. Meta-internal only.
-            """,
-            ),
             "sha1": attrs.string(
                 default = "",
                 doc = """

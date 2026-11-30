@@ -321,7 +321,6 @@ enum-map = "2.7.3"
 equivalent = "1.0.2"
 faccess = "0.2.4"
 fancy-regex = "0.16.2"
-fbinit = "0.2"
 flate2 = { version = "1.0.33", features = ["rust_backend"], default-features = false }
 fnv = "1.0"
 form_urlencoded = "1.2.1"
@@ -487,4 +486,4 @@ yaml-rust2 = { version = "0.10.4", default-features = false }
 zstd = { version = "0.13.3", features = ["experimental", "zstdmt"] }
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "allow", check-cfg = ["cfg(fbcode_build)", "cfg(bsmr_build)", "cfg(client_only)", "cfg(tokio_unstable)", "cfg(bsmr_memfrag)"]}
+unexpected_cfgs = { level = "allow", check-cfg = ["cfg(bsmr_build)", "cfg(client_only)", "cfg(tokio_unstable)", "cfg(bsmr_memfrag)"]}

@@ -2208,13 +2208,6 @@ This document provides an overview of common options that are available across m
 * `--config-file <PATH>`
     List of config file paths
 
-* `--reuse-current-config`
-    Re-uses any `--config` values (inline or via modefiles) if there's a previous command, otherwise the flag is ignored.
-
-    If there is a previous command and `--reuse-current-config` is set, then the old config is used, ignoring any overrides.
-
-    If there is no previous command but the flag was set, then the flag is ignored, the command behaves as if the flag was not set at all.
-
 * `--preemptible <PREEMPTIBLE>`
     Used to configure when this command could be preempted by another command for the same isolation dir.
 

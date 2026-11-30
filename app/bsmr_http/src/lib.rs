@@ -22,7 +22,6 @@ mod proxy;
 mod redirect;
 pub mod retries;
 mod stats;
-mod x2p;
 
 pub use client::HttpClient;
 pub use client::HttpClientBuilder;
@@ -93,12 +92,6 @@ pub enum HttpError {
     #[error("HTTP: Timed out while making request to URI: {uri} after {duration} seconds.")]
     #[bsmr(tier0)]
     Timeout { uri: String, duration: u64 },
-    #[error("While making request to {uri} via x2p")]
-    X2P {
-        uri: String,
-        #[source]
-        source: x2p::X2PAgentError,
-    },
 }
 
 impl From<http::Error> for HttpError {

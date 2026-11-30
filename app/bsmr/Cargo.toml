@@ -60,7 +60,6 @@ bsmr_validation.workspace = true
 bsmr_wrapper_common.workspace = true
 clap.workspace = true
 dupe.workspace = true
-fbinit.workspace = true
 superconsole.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -85,7 +84,7 @@ mimalloc.workspace = true
 windows-sys.workspace = true
 
 [lints.rust]
-unexpected_cfgs = { level = "allow", check-cfg = ["cfg(fbcode_build)", "cfg(bsmr_build)", "cfg(client_only)", "cfg(tokio_unstable)", "cfg(bsmr_memfrag)"]}
+unexpected_cfgs = { level = "allow", check-cfg = ["cfg(bsmr_build)", "cfg(client_only)", "cfg(tokio_unstable)", "cfg(bsmr_memfrag)"]}
 
 [package.metadata.dist]
 dist = true

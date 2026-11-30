@@ -240,13 +240,7 @@ impl<T: StreamingCommand> BsmrSubcommand for T {
                 let mut req =
                     DaemonConstraintsRequest::new(ctx.immediate_config, T::trace_io(&self))?;
                 ctx.restarter.apply_to_constraints(&mut req);
-                BsmrdConnectOptions::Options(BsmrdConnectDaemonOptions {
-                    constraints: req,
-                    #[cfg(all(fbcode_build, target_os = "linux"))]
-                    allow_daemon_start_unsandboxed_via_wrapper: ctx
-                        .immediate_config
-                        .allow_daemon_start_unsandboxed_via_wrapper()?,
-                })
+                BsmrdConnectOptions::Options(BsmrdConnectDaemonOptions { constraints: req })
             };
             let bsmrd = match ctx.start_in_process_daemon.take() {
                 None => connect_bsmrd(connect_options, events_ctx, ctx.paths()?).await,

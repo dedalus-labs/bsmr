@@ -25,12 +25,12 @@ use bsmr_artifact::artifact::artifact_type::ArtifactKind;
 use bsmr_artifact::artifact::artifact_type::BaseArtifactKind;
 use bsmr_artifact::artifact::build_artifact::BuildArtifact;
 use bsmr_artifact::artifact::source_artifact::SourceArtifact;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
 use bsmr_common::file_ops::dice::DiceFileComputations;
 use bsmr_common::file_ops::metadata::RawPathMetadata;
 use bsmr_common::file_ops::metadata::RawSymlink;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::package_listing::dice::DicePackageListingResolver;
 use bsmr_core::build_file_path::BuildFilePath;
 use bsmr_core::cells::cell_path::CellPath;
@@ -451,7 +451,7 @@ async fn path_artifact_value(
             let target_artifact_value = path_artifact_value(ctx, target.dupe(), label).await?;
             let root_cell = ctx.get_cell_resolver().await?.root_cell();
             let use_correct_source_symlink_reading = ctx
-                .parse_legacy_config_property(
+                .parse_config_property(
                     root_cell,
                     BsmrconfigKeyRef {
                         section: "bsmr",

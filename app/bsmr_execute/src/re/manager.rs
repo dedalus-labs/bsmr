@@ -40,7 +40,6 @@ use bsmr_re_configuration::RemoteExecutionStaticMetadata;
 use chrono::DateTime;
 use chrono::Utc;
 use dupe::Dupe;
-use fbinit::FacebookInit;
 use futures::FutureExt;
 use prost::Message;
 use remote_execution as RE;
@@ -95,8 +94,6 @@ use crate::re::uploader::UploadStats;
 
 #[derive(Clone, Allocative)]
 pub struct RemoteExecutionConfig {
-    #[allocative(skip)] // TODO(nga): implement in `allocative`.
-    pub fb: FacebookInit,
     /// whether to skip the cache when performing RE
     pub skip_remote_cache: bool,
     /// number of retries when attempting the initial RE connection
@@ -204,7 +201,6 @@ pub struct ReConnectionManager {
 
 impl ReConnectionManager {
     pub fn new(
-        fb: FacebookInit,
         skip_remote_cache: bool,
         connection_retries: usize,
         static_metadata: Arc<RemoteExecutionStaticMetadata>,
@@ -215,7 +211,6 @@ impl ReConnectionManager {
         Self {
             data: RwLock::new(Weak::new()),
             config: RemoteExecutionConfig {
-                fb,
                 skip_remote_cache,
                 connection_retries,
                 static_metadata,
@@ -258,11 +253,6 @@ impl ReConnectionManager {
             downloaded: client_stats.downloaded as _,
             ..Default::default()
         };
-
-        res.upload_stats
-            .fill_from_re_client_metrics(&client_stats.upload_storage_stats);
-        res.download_stats
-            .fill_from_re_client_metrics(&client_stats.download_storage_stats);
 
         // The rest of the fields are known to be their default value if we don't have a client, so
         // we ask the client to fill them iff we have one.
@@ -322,14 +312,7 @@ impl ReConnectionHandle {
 
     /// Returns whether `[bsmr_re_client]` configures any REAPI endpoint address.
     pub fn has_remote_address(&self) -> bool {
-        #[cfg(not(fbcode_build))]
-        {
-            self.connection.config.static_metadata.0.has_any_address()
-        }
-        #[cfg(fbcode_build)]
-        {
-            false
-        }
+        self.connection.config.static_metadata.0.has_any_address()
     }
 }
 
@@ -445,7 +428,6 @@ impl ManagedRemoteExecutionClient {
         action_digest: ActionDigest,
         platform: &RE::Platform,
         dependencies: impl IntoIterator<Item = &'a RemoteExecutorDependency>,
-        re_gang_workers: &[bsmr_core::execution_types::executor_config::ReGangWorker],
         identity: &ReActionIdentity<'_>,
         manager: &mut CommandExecutionManager,
         skip_cache_read: bool,
@@ -464,7 +446,6 @@ impl ManagedRemoteExecutionClient {
                 action_digest,
                 platform,
                 dependencies,
-                re_gang_workers,
                 self.use_case,
                 identity,
                 manager,

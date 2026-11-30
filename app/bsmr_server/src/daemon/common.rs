@@ -15,7 +15,6 @@
  */
 
 use std::sync::Arc;
-use std::sync::OnceLock;
 
 use bsmr_build_api::actions::execute::dice_data::CommandExecutorResponse;
 use bsmr_build_api::actions::execute::dice_data::HasCommandExecutor;
@@ -30,7 +29,6 @@ use bsmr_core::execution_types::executor_config::HybridExecutionLevel;
 use bsmr_core::execution_types::executor_config::LocalExecutorOptions;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
 use bsmr_core::execution_types::executor_config::PathSeparatorKind;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RePlatformFields;
 use bsmr_core::execution_types::executor_config::RemoteEnabledExecutor;
 use bsmr_core::execution_types::executor_config::RemoteEnabledExecutorOptions;
@@ -79,10 +77,8 @@ use host_sharing::HostSharingBroker;
 /// state used by all command executor strategies.
 pub struct CommandExecutorFactory {
     re_connection: Arc<ReConnectionHandle>,
-    // TODO(cjhopman): This should probably be a global limit, otherwise simultaneous commands may
-    // use more resources than intended (this might no longer be accurate since only instances
-    // sharing the same DICE context should be allowed to proceed concurrently, and we only have
-    // one CommandExecutorFactory per DICE context).
+    /// Shared across concurrent commands executing within the same DICE context to bound local
+    /// resource usage.
     host_sharing_broker: Arc<HostSharingBroker>,
     low_pass_filter: Arc<LowPassFilter>,
     materializer: Arc<dyn Materializer>,
@@ -291,34 +287,11 @@ impl HasCommandExecutor for CommandExecutorFactory {
             });
         }
 
-        if !bsmr_core::is_open_source() && !cfg!(fbcode_build) {
-            static WARN: OnceLock<()> = OnceLock::new();
-            WARN.get_or_init(|| {
-                tracing::warn!("Cargo build detected: disabling remote execution and caching!")
-            });
-
-            if self.strategy.ban_local() {
-                return Err(ExecutorCompatibilityError::LocalIncompatible(self.strategy).into());
-            }
-
-            let (action_cache_checker, cache_uploader) = local_cache_new()?;
-            return Ok(CommandExecutorResponse {
-                executor: Arc::new(local_executor_new(&LocalExecutorOptions::default())),
-                platform: Default::default(),
-                declared_inputs_platform,
-                action_cache_checker,
-                remote_dep_file_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
-                cache_uploader,
-                output_trees_download_config: self.output_trees_download_config.dupe(),
-            });
-        }
-
         let remote_executor_new = |options: &RemoteExecutorOptions,
                                    re_use_case: &RemoteExecutorUseCase,
                                    re_action_key: &Option<String>,
                                    remote_cache_enabled: bool,
                                    dependencies: &[RemoteExecutorDependency],
-                                   gang_workers: &[ReGangWorker],
                                    priority: Option<i32>| {
             ReExecutor {
                 artifact_fs: artifact_fs.clone(),
@@ -336,7 +309,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 materialize_failed_inputs: self.materialize_failed_inputs,
                 materialize_failed_outputs: self.materialize_failed_outputs,
                 dependencies: dependencies.to_vec(),
-                gang_workers: gang_workers.to_vec(),
                 deduplicate_get_digests_ttl_calls: self.deduplicate_get_digests_ttl_calls,
                 output_trees_download_config: self.output_trees_download_config.dupe(),
                 priority,
@@ -440,7 +412,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                                 &remote_options.re_action_key,
                                 remote_options.remote_cache_enabled,
                                 &remote_options.dependencies,
-                                &remote_options.gang_workers,
                                 remote_options.priority,
                             )))
                         }
@@ -459,7 +430,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                                 &remote_options.re_action_key,
                                 remote_options.remote_cache_enabled,
                                 &remote_options.dependencies,
-                                &remote_options.gang_workers,
                                 remote_options.priority,
                             );
                             let executor_preference = self.strategy.hybrid_preference();
@@ -607,8 +577,6 @@ pub fn get_default_executor_config(
                 remote_cache_enabled: true,
                 remote_dep_file_cache_enabled: false,
                 dependencies: vec![],
-                gang_workers: vec![],
-                custom_image: None,
                 meta_internal_extra_params: MetaInternalExtraParams::default_arc(),
                 priority: None,
             })
@@ -629,8 +597,6 @@ pub fn get_default_executor_config(
             remote_cache_enabled: true,
             remote_dep_file_cache_enabled: false,
             dependencies: vec![],
-            gang_workers: vec![],
-            custom_image: None,
             meta_internal_extra_params: MetaInternalExtraParams::default_arc(),
             priority: None,
         })

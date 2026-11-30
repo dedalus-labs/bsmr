@@ -17,8 +17,8 @@
 use std::sync::Arc;
 
 use allocative::Allocative;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::configs::testing::parse_with_config_args;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::configs::testing::parse_with_config_args;
 use bsmr_common::package_listing::listing::PackageListing;
 use bsmr_common::package_listing::listing::testing::PackageListingExt;
 use bsmr_core::build_file_path::BuildFilePath;
@@ -53,7 +53,7 @@ use pagable::PagablePanic;
 use pagable::pagable_typetag;
 use starlark::environment::GlobalsBuilder;
 
-use crate::interpreter::bsmrconfig::LegacyConfigsViewForStarlark;
+use crate::interpreter::bsmrconfig::ConfigsViewForStarlark;
 use crate::interpreter::cell_info::InterpreterCellInfo;
 use crate::interpreter::configuror::AdditionalGlobalsFn;
 use crate::interpreter::configuror::AdditionalGlobalsFnDyn;
@@ -78,7 +78,7 @@ use crate::super_package::package_value::SuperPackageValuesImpl;
 pub struct Tester {
     cell_alias_resolver: CellAliasResolver,
     cell_resolver: CellResolver,
-    root_config: LegacyBsmrConfig,
+    root_config: BsmrConfig,
     loaded_modules: LoadedModules,
     additional_globals: Vec<AdditionalGlobalsFn>,
     prelude_path: Option<PreludePath>,
@@ -89,7 +89,7 @@ pub struct Tester {
 pub type CellsData = (
     CellAliasResolver,
     CellResolver,
-    LegacyBsmrConfig,
+    BsmrConfig,
     CellPathWithAllowedRelativeDir,
 );
 
@@ -274,7 +274,7 @@ impl Tester {
         let provider =
             StarlarkEvaluatorProvider::passthrough(StarlarkEvalKind::Unknown("testing".into()));
         let mut bsmrconfigs =
-            LegacyConfigsViewForStarlark::new(self.root_config.dupe(), self.root_config.dupe());
+            ConfigsViewForStarlark::new(self.root_config.dupe(), self.root_config.dupe());
 
         let env = interpreter.eval_module(
             StarlarkModulePath::LoadFile(path),
@@ -322,7 +322,7 @@ impl Tester {
         let provider =
             StarlarkEvaluatorProvider::passthrough(StarlarkEvalKind::Unknown("testing".into()));
         let mut bsmrconfigs =
-            LegacyConfigsViewForStarlark::new(self.root_config.dupe(), self.root_config.dupe());
+            ConfigsViewForStarlark::new(self.root_config.dupe(), self.root_config.dupe());
         let (_finished_eval, eval_result_with_stats) = interpreter.eval_build_file(
             path,
             &mut bsmrconfigs,

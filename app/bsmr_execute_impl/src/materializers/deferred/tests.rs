@@ -244,14 +244,14 @@ mod state_machine {
         ) -> BoxFuture<'a, Result<(), SharedMaterializingError>> {
             self.actually_write(&path, &write);
             async move {
-                let _ignored = command_sender.send_low_priority(
+                drop(command_sender.send_low_priority(
                     LowPriorityMaterializerCommand::MaterializationFinished {
                         path,
                         timestamp: Utc::now(),
                         version,
                         result: Ok(()),
                     },
-                );
+                ));
                 Ok(())
             }
             .boxed()
@@ -274,13 +274,13 @@ mod state_machine {
             self.log.lock().push((Op::Clean, path.clone()));
 
             async move {
-                let _ignored = command_sender.send_low_priority(
+                drop(command_sender.send_low_priority(
                     LowPriorityMaterializerCommand::CleanupFinished {
                         path,
                         version,
                         result: Ok(()),
                     },
-                );
+                ));
                 Ok(())
             }
             .boxed()
@@ -1282,7 +1282,7 @@ mod state_machine {
                 read_dir_barriers.0.wait();
                 // Sending a high_priority command will interrupt the processor
                 let noop_command = MaterializerCommand::DeclareExisting(vec![], None, None);
-                let _unused = dm.command_sender.send(noop_command);
+                drop(dm.command_sender.send(noop_command));
                 // Wait after sending so that a second request doesn't start
                 read_dir_barriers.1.wait();
             });
@@ -1325,7 +1325,7 @@ mod state_machine {
                 clean_barriers.0.wait();
                 // Sending a high_priority command will drop the clean guard immediately (from this thread)
                 let noop_command = MaterializerCommand::DeclareExisting(vec![], None, None);
-                let _unused = dm.command_sender.send(noop_command);
+                drop(dm.command_sender.send(noop_command));
                 // Wait after sending, executing clean request will complete but a second request doesn't start because
                 // the single io thread is blocked
                 clean_barriers.1.wait();

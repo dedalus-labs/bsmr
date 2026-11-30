@@ -78,15 +78,19 @@ pub fn daemon_root_dir(
         Cow::Owned(ForwardRelativePathNormalizer::normalize_path(&prefix)?.join(stripped_path))
     };
     #[cfg(not(windows))]
-    let root_relative: Cow<ForwardRelativePath> = project_root.strip_prefix(AbsNormPath::new("/")?)?;
+    let root_relative: Cow<ForwardRelativePath> =
+        project_root.strip_prefix(AbsNormPath::new("/")?)?;
 
     Ok(bsmrd_dir.join(root_relative.as_ref()))
 }
 
 impl InvocationPaths {
     pub fn daemon_dir(&self) -> bsmr_error::Result<DaemonDir> {
-        let path = daemon_root_dir(&self.roots.common_bsmrd_dir()?, self.roots.project_root.root())?
-            .join(&self.isolation);
+        let path = daemon_root_dir(
+            &self.roots.common_bsmrd_dir()?,
+            self.roots.project_root.root(),
+        )?
+        .join(&self.isolation);
 
         Ok(DaemonDir { path })
     }

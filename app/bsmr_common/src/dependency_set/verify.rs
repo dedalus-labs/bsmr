@@ -23,7 +23,9 @@ use super::DependencyLock;
 use super::DependencySet;
 use super::DependencySetError;
 use super::LockfileEcosystem;
+use super::normalized_url_path_segments;
 use super::sha256_prefixed;
+use super::validate_repository_url;
 
 /// One component's requirement on a named contract.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -163,30 +165,38 @@ pub fn verify_in_root(
     })
 }
 
+/// Loads `bsmr.component.toml` from a project root or explicit path.
+pub fn load_dependency_set(
+    root: &Path,
+    manifest_path: Option<&Path>,
+) -> Result<DependencySet, DependencySetError> {
+    let resolved_manifest = manifest_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| root.join(COMPONENT_MANIFEST_FILE));
+
+    if resolved_manifest.is_file() {
+        DependencySet::from_manifest(ComponentManifest::from_path(&resolved_manifest)?)
+    } else if manifest_path.is_some() {
+        Err(DependencySetError::Io {
+            operation: "read component manifest",
+            path: resolved_manifest.display().to_string(),
+            message: "file does not exist".to_owned(),
+        })
+    } else {
+        Ok(DependencySet::default())
+    }
+}
+
 /// Loads `bsmr.component.toml` and `bsmr.lock` from a project root or explicit paths.
 pub fn load_project_state(
     root: &Path,
     manifest_path: Option<&Path>,
     lock_path: Option<&Path>,
 ) -> Result<(DependencySet, DependencyLock), DependencySetError> {
-    let resolved_manifest = manifest_path
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| root.join(COMPONENT_MANIFEST_FILE));
+    let dependency_set = load_dependency_set(root, manifest_path)?;
     let resolved_lock = lock_path
         .map(Path::to_path_buf)
         .unwrap_or_else(|| root.join(DEPENDENCY_LOCK_FILE));
-
-    let dependency_set = if resolved_manifest.is_file() {
-        DependencySet::from_manifest(ComponentManifest::from_path(&resolved_manifest)?)?
-    } else if manifest_path.is_some() {
-        return Err(DependencySetError::Io {
-            operation: "read component manifest",
-            path: resolved_manifest.display().to_string(),
-            message: "file does not exist".to_owned(),
-        });
-    } else {
-        DependencySet::default()
-    };
 
     if !resolved_lock.is_file() {
         if let Some(manifest) = dependency_set.manifests().values().next() {
@@ -389,6 +399,12 @@ fn check_manifest_and_policy_consistency(
                     reason: "locked `provides` differs from component manifest".to_owned(),
                 });
             }
+            if locked.requires != manifest.requires {
+                return Err(DependencySetError::StaleManifest {
+                    component: manifest.name.clone(),
+                    reason: "locked `requires` differs from component manifest".to_owned(),
+                });
+            }
         }
 
         if !manifest.provenance.allowed_repositories.is_empty() {
@@ -397,7 +413,7 @@ fn check_manifest_and_policy_consistency(
                     .provenance
                     .allowed_repositories
                     .iter()
-                    .any(|prefix| locked.repository.starts_with(prefix));
+                    .any(|allowed| repository_matches_allowed(&locked.repository, allowed));
                 if !allowed {
                     return Err(DependencySetError::PolicyViolation {
                         component: locked.name.clone(),
@@ -426,7 +442,53 @@ fn check_manifest_and_policy_consistency(
             }
         }
     }
+    for locked in &lock.components {
+        if dependency_set.manifests().contains_key(&locked.name) {
+            continue;
+        }
+        let expected_digest = ComponentManifest::from_contracts(
+            locked.name.clone(),
+            locked.provides.clone(),
+            locked.requires.clone(),
+        )
+        .sha256_digest()?;
+        if locked.manifest != expected_digest {
+            return Err(DependencySetError::StaleManifest {
+                component: locked.name.clone(),
+                reason: format!(
+                    "locked manifest digest `{}` does not match external component provides/requires `{expected_digest}`",
+                    locked.manifest
+                ),
+            });
+        }
+    }
+
     Ok(())
+}
+
+/// Returns true when `repository` matches `allowed` on scheme, authority, and whole URL path segments.
+fn repository_matches_allowed(repository: &str, allowed: &str) -> bool {
+    let (Ok(repo_url), Ok(allowed_url)) = (
+        validate_repository_url(repository),
+        validate_repository_url(allowed),
+    ) else {
+        return false;
+    };
+    if repo_url.scheme() != allowed_url.scheme()
+        || repo_url.host() != allowed_url.host()
+        || repo_url.port_or_known_default() != allowed_url.port_or_known_default()
+        || repo_url.username() != allowed_url.username()
+        || repo_url.password() != allowed_url.password()
+    {
+        return false;
+    }
+    let (Some(repo_segments), Some(allowed_segments)) = (
+        normalized_url_path_segments(&repo_url),
+        normalized_url_path_segments(&allowed_url),
+    ) else {
+        return false;
+    };
+    repo_segments.starts_with(&allowed_segments)
 }
 
 /// Collects unique contract providers across the lock and local manifests.

@@ -23,7 +23,6 @@ bsmr_util.workspace = true
 compact_str.workspace = true
 dice.workspace = true
 dupe.workspace = true
-fbinit.workspace = true
 futures.workspace = true
 hex.workspace = true
 notify.workspace = true

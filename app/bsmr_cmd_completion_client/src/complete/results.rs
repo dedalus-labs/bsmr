@@ -19,8 +19,8 @@ use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use bsmr_common::buildfiles::parse_buildfile_name;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
 use bsmr_common::invocation_roots::InvocationRoots;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
 use bsmr_core::cells::name::CellName;
 use bsmr_fs::fs_util;
 use bsmr_fs::paths::abs_norm_path::AbsNormPath;

@@ -19,9 +19,9 @@ use std::fmt;
 use std::ops::DerefMut;
 use std::sync::Arc;
 
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::dice::OpaqueLegacyBsmrConfigOnDice;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::dice::OpaqueBsmrConfigOnDice;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_core::soft_error;
 use dice::DiceComputations;
 use hashbrown::HashTable;
@@ -58,18 +58,18 @@ struct BsmrConfigsInner<'a> {
 }
 
 /// Version of cell bsmrconfig optimized for fast query from `read_config` Starlark function.
-pub(crate) struct LegacyBsmrConfigsForStarlark<'a> {
+pub(crate) struct BsmrConfigsForStarlark<'a> {
     inner: RefCell<BsmrConfigsInner<'a>>,
 }
 
-impl<'a> fmt::Debug for LegacyBsmrConfigsForStarlark<'a> {
+impl<'a> fmt::Debug for BsmrConfigsForStarlark<'a> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LegacyBsmrConfigForStarlark")
+        f.debug_struct("BsmrConfigForStarlark")
             .finish_non_exhaustive()
     }
 }
 
-impl<'a> LegacyBsmrConfigsForStarlark<'a> {
+impl<'a> BsmrConfigsForStarlark<'a> {
     // `section` or `key` 32 bit hashes are well swizzled,
     // but concatenation of them into 64 bit integer is not.
     // This function tries to fix that.
@@ -89,8 +89,8 @@ impl<'a> LegacyBsmrConfigsForStarlark<'a> {
     /// Constructor.
     pub(crate) fn new(
         configs_view: &'a mut (dyn BsmrConfigsViewForStarlark + 'a),
-    ) -> LegacyBsmrConfigsForStarlark<'a> {
-        LegacyBsmrConfigsForStarlark {
+    ) -> BsmrConfigsForStarlark<'a> {
+        BsmrConfigsForStarlark {
             inner: RefCell::new(BsmrConfigsInner {
                 configs_view,
                 current_cell_cache: HashTable::new(),
@@ -180,15 +180,15 @@ impl<'a> LegacyBsmrConfigsForStarlark<'a> {
 
 pub(crate) struct ConfigsOnDiceViewForStarlark<'a, 'd> {
     ctx: &'a mut DiceComputations<'d>,
-    bsmrconfig: OpaqueLegacyBsmrConfigOnDice,
-    root_bsmrconfig: OpaqueLegacyBsmrConfigOnDice,
+    bsmrconfig: OpaqueBsmrConfigOnDice,
+    root_bsmrconfig: OpaqueBsmrConfigOnDice,
 }
 
 impl<'a, 'd> ConfigsOnDiceViewForStarlark<'a, 'd> {
     pub(crate) fn new(
         ctx: &'a mut DiceComputations<'d>,
-        bsmrconfig: OpaqueLegacyBsmrConfigOnDice,
-        root_bsmrconfig: OpaqueLegacyBsmrConfigOnDice,
+        bsmrconfig: OpaqueBsmrConfigOnDice,
+        root_bsmrconfig: OpaqueBsmrConfigOnDice,
     ) -> Self {
         Self {
             ctx,
@@ -221,7 +221,7 @@ struct DeprecatedConfigError(String, Arc<str>);
 
 fn read_config_and_report_deprecated(
     ctx: &mut DiceComputations,
-    config: &OpaqueLegacyBsmrConfigOnDice,
+    config: &OpaqueBsmrConfigOnDice,
     key: BsmrconfigKeyRef,
 ) -> bsmr_error::Result<Option<Arc<str>>> {
     let result = config.lookup(ctx, key)?;
@@ -253,13 +253,13 @@ fn transform_logview_category(s: &str) -> String {
         .collect::<String>()
 }
 
-pub struct LegacyConfigsViewForStarlark {
-    current_cell_config: LegacyBsmrConfig,
-    root_cell_config: LegacyBsmrConfig,
+pub struct ConfigsViewForStarlark {
+    current_cell_config: BsmrConfig,
+    root_cell_config: BsmrConfig,
 }
 
-impl LegacyConfigsViewForStarlark {
-    pub(crate) fn new(bsmrconfig: LegacyBsmrConfig, root_bsmrconfig: LegacyBsmrConfig) -> Self {
+impl ConfigsViewForStarlark {
+    pub(crate) fn new(bsmrconfig: BsmrConfig, root_bsmrconfig: BsmrConfig) -> Self {
         Self {
             current_cell_config: bsmrconfig,
             root_cell_config: root_bsmrconfig,
@@ -267,7 +267,7 @@ impl LegacyConfigsViewForStarlark {
     }
 }
 
-impl BsmrConfigsViewForStarlark for LegacyConfigsViewForStarlark {
+impl BsmrConfigsViewForStarlark for ConfigsViewForStarlark {
     fn read_current_cell_config(
         &mut self,
         key: BsmrconfigKeyRef,

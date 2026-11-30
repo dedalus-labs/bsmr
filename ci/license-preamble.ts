@@ -90,7 +90,6 @@ function brief(path: string): string {
 		["ci/release.test.ts", "Verifies the release version and workflow boundary."],
 		["ci/release-please.ts", "Prepares release pull requests after immutable publication."],
 		["ci/release-version.ts", "Synchronizes the product version across release and Cargo metadata."],
-		["ci/rust-build-dependencies.mjs", "Runs the generated Rust dependency graph adapter."],
 		["ci/verify-sha256.test.ts", "Verifies downloaded artifact checksum enforcement."],
 		["ci/verify-sha256.ts", "Verifies one downloaded artifact against its pinned SHA-256 digest."],
 		["docs/getting_started/what_is_bsmr.md", "Introduces Bessemer and its core capabilities."],

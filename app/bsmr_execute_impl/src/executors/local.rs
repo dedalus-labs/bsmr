@@ -1059,7 +1059,7 @@ impl LocalExecutor {
                 timing.execution_stats = execution_stats;
                 if let Some(cgroup_result) = cgroup_result {
                     if let Some(e) = cgroup_result.error {
-                        let _unused = soft_error!("action_cgroup_error", e);
+                        drop(soft_error!("action_cgroup_error", e));
                     }
                     timing.suspend_duration = cgroup_result.suspend_duration;
                     timing.suspend_count = Some(cgroup_result.suspend_count);
@@ -1818,13 +1818,13 @@ async fn check_inputs(
                                 // We ignore the result here because while we want to tag it, we'd
                                 // prefer to just show the normal error to the user, so we don't
                                 // want to propagate it.
-                                let _ignored = tag_result!(
+                                drop(tag_result!(
                                     "missing_local_inputs",
                                     fs_util::symlink_metadata(&abs_path).categorize_internal().bsmr_error_context("Missing input"),
                                     quiet: true,
                                     task: false,
                                     daemon_materializer_state_is_corrupted: true
-                                );
+                                ));
                             }
                         }
                     }
@@ -1887,9 +1887,8 @@ async fn materialize_build_outputs(
     Ok(paths)
 }
 
-/// Create any output dirs requested by the command. Note that this makes no effort to delete
-/// the output paths first. Eventually it should, but right now this happens earlier. This
-/// would be a separate refactor.
+/// Invalidates declared output paths, cleans them when `request.outputs_cleanup` is enabled,
+/// and creates parent directories required by the command.
 pub async fn create_output_dirs(
     artifact_fs: &ArtifactFs,
     request: &CommandExecutionRequest,
@@ -2180,37 +2179,6 @@ mod tests {
         } else {
             assert_eq!(stdout, format!("{root}\n{root}\n"));
         }
-
-        Ok(())
-    }
-
-    #[cfg(fbcode_build)]
-    #[tokio::test]
-    async fn test_exec_cmd_timeout() -> bsmr_error::Result<()> {
-        let (executor, _, _tmpdir) = test_executor()?;
-
-        let interpreter = if cfg!(windows) { "powershell" } else { "sh" };
-        let command = if cfg!(windows) {
-            "Start-Sleep -Seconds 2"
-        } else {
-            "sleep 2"
-        };
-        let CommandResult { status, .. } = executor
-            .exec(
-                interpreter,
-                ["-c", command],
-                &StdBsmrHashMap::<String, String>::default(),
-                ProjectRelativePath::empty(),
-                Some(Duration::from_secs(1)),
-                None,
-                NoopLivelinessObserver::create(),
-                false,
-                None,
-                futures::stream::pending(),
-                None,
-            )
-            .await?;
-        assert_matches!(status, GatherOutputStatus::TimedOut ( duration ) if duration == Duration::from_secs(1));
 
         Ok(())
     }

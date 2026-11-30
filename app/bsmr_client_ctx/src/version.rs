@@ -98,9 +98,9 @@ impl BsmrVersion {
             internal_exe_hash
         } else {
             if !(bsmr_core::is_open_source() || bsmr_env!("BSMR_IGNORE_VERSION_EXTRACTION_FAILURE", type=bool, default=false, applicability=testing).unwrap_or(false)) {
-                let _ignored = crate::eprintln!(
+                drop(crate::eprintln!(
                     "version extraction failed. This indicates an issue with the bsmr release, will fallback to binary hash"
-                );
+                ));
             }
             Self::hash_binary(&mut file)?
         };

@@ -81,7 +81,7 @@ def maybe_add_run_as_bundle_label(ctx: AnalysisContext, labels: list[str]) -> No
     if re_arg.default_run_as_bundle or read_config("tpx", "force_run_as_bundle") == "True":
         labels.extend(["run_as_bundle"])
 
-def get_re_executors_from_props(ctx: AnalysisContext, dynamic_image_override: [dict, None] = None) -> RemoteTestExecutorConfig:
+def get_re_executors_from_props(ctx: AnalysisContext) -> RemoteTestExecutorConfig:
     """
     Convert the `remote_execution` properties param into `CommandExecutorConfig` objects to use with test providers.
 
@@ -94,9 +94,6 @@ def get_re_executors_from_props(ctx: AnalysisContext, dynamic_image_override: [d
 
     Args:
         ctx: The analysis context.
-        dynamic_image_override: If provided, overrides the `remote_execution_dynamic_image`
-            from `remote_execution` props. Use this to inject a resolved snapshotted fbpkg
-            image (with pinned uuid) at analysis time.
 
     Returns a `RemoteTestExecutorConfig`.
     """
@@ -131,16 +128,12 @@ def get_re_executors_from_props(ctx: AnalysisContext, dynamic_image_override: [d
     listing_capabilities = re_props_copy.pop("listing_capabilities", None)
     remote_cache_enabled = re_props_copy.pop("remote_cache_enabled", None)
     re_dependencies = re_props_copy.pop("dependencies", [])
-    re_gang_workers = re_props_copy.pop("gang_workers", [])
     re_gang = re_props_copy.pop("gang", None)
     local_enabled = re_props_copy.pop("local_enabled", False)
     local_listing_enabled = re_props_copy.pop("local_listing_enabled", None)
     re_resource_units = re_props_copy.pop("resource_units", None)
     re_listing_resource_units = re_props_copy.pop("listing_resource_units", re_resource_units)
-    re_dynamic_image = re_props_copy.pop("remote_execution_dynamic_image", None)
     meta_internal_extra_params = re_props_copy.pop("meta_internal_extra_params", None)
-    if dynamic_image_override != None:
-        re_dynamic_image = dynamic_image_override
     if re_props_copy:
         unexpected_props = ", ".join(re_props_copy.keys())
         fail("found unexpected re props: " + unexpected_props)
@@ -156,9 +149,7 @@ def get_re_executors_from_props(ctx: AnalysisContext, dynamic_image_override: [d
         remote_execution_use_case = use_case or "tpx-default",
         remote_cache_enabled = remote_cache_enabled,
         remote_execution_dependencies = re_dependencies,
-        remote_execution_gang_workers = re_gang_workers,
         remote_execution_resource_units = re_resource_units,
-        remote_execution_dynamic_image = re_dynamic_image,
         meta_internal_extra_params = meta_internal_extra_params,
         **_network_access_kwargs(network_access),
     )
@@ -172,7 +163,6 @@ def get_re_executors_from_props(ctx: AnalysisContext, dynamic_image_override: [d
             remote_execution_use_case = use_case or "tpx-default",
             remote_cache_enabled = remote_cache_enabled,
             remote_execution_resource_units = re_listing_resource_units,
-            remote_execution_dynamic_image = re_dynamic_image,
             meta_internal_extra_params = meta_internal_extra_params,
             **_network_access_kwargs(network_access),
         )
