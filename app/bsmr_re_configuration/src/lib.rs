@@ -19,6 +19,7 @@ use std::str::FromStr;
 use allocative::Allocative;
 use bsmr_common::config::configs::BsmrConfig;
 use bsmr_common::config::key::BsmrconfigKeyRef;
+use bsmr_common::config::view::BsmrConfigView;
 
 static BSMR_RE_CLIENT_CFG_SECTION: &str = "bsmr_re_client";
 
@@ -140,33 +141,61 @@ impl FromStr for HttpHeader {
 }
 
 impl BsmrOssReConfiguration {
+    /// Returns whether any REAPI service endpoint address is configured.
+    pub fn has_any_address(&self) -> bool {
+        self.cas_address.is_some()
+            || self.action_cache_address.is_some()
+            || self.engine_address.is_some()
+    }
+
+    /// Parses a non-empty endpoint address from `[bsmr_re_client]`.
+    fn parse_address(
+        config: &mut impl BsmrConfigView,
+        property: &'static str,
+    ) -> bsmr_error::Result<Option<String>> {
+        Ok(config
+            .parse::<String>(BsmrconfigKeyRef {
+                section: BSMR_RE_CLIENT_CFG_SECTION,
+                property,
+            })?
+            .filter(|value| !value.trim().is_empty()))
+    }
+
+    /// Parses `(cas_address, engine_address, action_cache_address)` from `[bsmr_re_client]`.
+    fn parse_addresses(
+        config: &mut impl BsmrConfigView,
+    ) -> bsmr_error::Result<(Option<String>, Option<String>, Option<String>)> {
+        // `address` applies to all three services unless overridden per service.
+        let default_address = Self::parse_address(config, "address")?;
+        let cas_address =
+            Self::parse_address(config, "cas_address")?.or_else(|| default_address.clone());
+        let engine_address =
+            Self::parse_address(config, "engine_address")?.or_else(|| default_address.clone());
+        let action_cache_address =
+            Self::parse_address(config, "action_cache_address")?.or(default_address);
+        Ok((cas_address, engine_address, action_cache_address))
+    }
+
+    /// Returns whether `[bsmr_re_client]` in `config` configures any REAPI endpoint address.
+    pub fn has_any_address_in_view(config: &mut impl BsmrConfigView) -> bsmr_error::Result<bool> {
+        let (cas_address, engine_address, action_cache_address) = Self::parse_addresses(config)?;
+        Ok(Self {
+            cas_address,
+            engine_address,
+            action_cache_address,
+            ..Self::default()
+        }
+        .has_any_address())
+    }
+
     pub fn from_bsmr_config(bsmr_config: &BsmrConfig) -> bsmr_error::Result<Self> {
-        // this is used for all three services by default, if given; if one of
-        // them has an explicit address given as well though, use that instead
-        let default_address: Option<String> = bsmr_config.parse(BsmrconfigKeyRef {
-            section: BSMR_RE_CLIENT_CFG_SECTION,
-            property: "address",
-        })?;
+        let (cas_address, engine_address, action_cache_address) =
+            Self::parse_addresses(&mut &*bsmr_config)?;
 
         Ok(Self {
-            cas_address: bsmr_config
-                .parse(BsmrconfigKeyRef {
-                    section: BSMR_RE_CLIENT_CFG_SECTION,
-                    property: "cas_address",
-                })?
-                .or(default_address.clone()),
-            engine_address: bsmr_config
-                .parse(BsmrconfigKeyRef {
-                    section: BSMR_RE_CLIENT_CFG_SECTION,
-                    property: "engine_address",
-                })?
-                .or(default_address.clone()),
-            action_cache_address: bsmr_config
-                .parse(BsmrconfigKeyRef {
-                    section: BSMR_RE_CLIENT_CFG_SECTION,
-                    property: "action_cache_address",
-                })?
-                .or(default_address),
+            cas_address,
+            engine_address,
+            action_cache_address,
             tls: bsmr_config
                 .parse(BsmrconfigKeyRef {
                     section: BSMR_RE_CLIENT_CFG_SECTION,

@@ -1612,6 +1612,7 @@ dependencies = [
  "bsmr_core",
  "bsmr_error",
  "bsmr_node",
+ "bsmr_re_configuration",
  "bsmr_util",
  "derive_more 1.0.0",
  "dice",

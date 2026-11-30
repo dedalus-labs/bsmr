@@ -309,6 +309,11 @@ impl ReConnectionHandle {
             data: Arc::downgrade(&self.connection),
         }
     }
+
+    /// Returns whether `[bsmr_re_client]` configures any REAPI endpoint address.
+    pub fn has_remote_address(&self) -> bool {
+        self.connection.config.static_metadata.0.has_any_address()
+    }
 }
 
 #[derive(Clone, Dupe)]

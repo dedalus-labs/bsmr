@@ -178,6 +178,149 @@ async function verifyRoundTrip(
 }
 
 /**
+ * Verify remote caching with `prelude//platforms:default` (no custom platform target) and no
+ * `engine_address` in `[bsmr_re_client]`.
+ *
+ * @param bsmr - Absolute path to the `bsmr` binary.
+ * @param exampleDir - Example directory containing `tests/` definitions.
+ * @param root - Temporary working directory.
+ */
+async function verifyDefaultPlatformCache(bsmr: string, exampleDir: string, root: string): Promise<void> {
+	const projectDir = join(root, "nativelink-default-platform");
+	const testsDir = join(projectDir, "tests");
+	mkdirSync(testsDir, { recursive: true });
+	writeFileSync(
+		join(projectDir, ".bsmr"),
+		`[bsmr_re_client]
+cas_address = grpc://127.0.0.1:50051
+action_cache_address = grpc://127.0.0.1:50051
+tls = false
+instance_name = main
+`,
+	);
+	for (const file of ["BUILD.bsmr", "defs.bzl"]) {
+		writeFileSync(join(testsDir, file), readFileSync(join(exampleDir, "tests", file), "utf8"));
+	}
+
+	const isolationDir = "reapi-nativelink-default";
+	const cache1 = join(root, "default-local-cache-1");
+	const cache2 = join(root, "default-local-cache-2");
+	mkdirSync(cache1, { recursive: true });
+	mkdirSync(cache2, { recursive: true });
+	try {
+		const { stdout } = await runBsmr(bsmr, projectDir, isolationDir, cache1, [
+			"cquery", "//tests:tests", "--output-attribute", "bsmr.execution_platform",
+		]);
+		const entries = Object.entries(JSON.parse(stdout) as Record<string, Record<string, unknown>>);
+		assert.equal(entries.length, 1, `expected one configured target, got: ${stdout}`);
+		assert.equal(entries[0]?.[1]?.["bsmr.execution_platform"], "prelude//platforms:default");
+
+		await runBsmr(bsmr, projectDir, isolationDir, cache1, ["build", "//tests:tests", "--console", "simple"]);
+		const run1 = parseExecutors(
+			(await runBsmr(bsmr, projectDir, isolationDir, cache1, ["log", "what-ran", "--format", "json"])).stdout,
+		);
+		for (const stage of ["stage1", "stage2", "stage3", "stage4"]) {
+			assert.equal(run1.get(stage), "Local", `default-platform run 1 ${stage} must execute locally`);
+		}
+
+		await runBsmr(bsmr, projectDir, isolationDir, cache1, ["clean"]);
+		await runBsmr(bsmr, projectDir, isolationDir, cache1, ["kill"]);
+
+		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["build", "//tests:tests", "--console", "simple"]);
+		const run2 = parseExecutors(
+			(await runBsmr(bsmr, projectDir, isolationDir, cache2, ["log", "what-ran", "--format", "json"])).stdout,
+		);
+		for (const stage of ["stage1", "stage2", "stage3", "stage4"]) {
+			assert.equal(run2.get(stage), "Cache", `default-platform run 2 ${stage} must hit the remote action cache`);
+		}
+
+		process.stdout.write("nativelink (default platform): PASS (run 1 local: 4, run 2 remote cache hits: 4)\n");
+	} finally {
+		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["clean"]).catch(() => undefined);
+		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["kill"]).catch(() => undefined);
+	}
+}
+
+/**
+ * Verify that configuring `[bsmr_re_client]` with a local-only custom platform fails with an
+ * actionable error instead of silently ignoring remote configuration.
+ *
+ * @param bsmr - Absolute path to the `bsmr` binary.
+ * @param exampleDir - Example directory containing `tests/` definitions.
+ * @param root - Temporary working directory.
+ */
+async function verifyIncompatiblePlatformError(bsmr: string, exampleDir: string, root: string): Promise<void> {
+	const projectDir = join(root, "nativelink-incompatible-platform");
+	const testsDir = join(projectDir, "tests");
+	const platformsDir = join(projectDir, "platforms");
+	mkdirSync(testsDir, { recursive: true });
+	mkdirSync(platformsDir, { recursive: true });
+	writeFileSync(
+		join(projectDir, ".bsmr"),
+		`[project]
+root = .
+
+[cells]
+root = .
+
+[bsmr_re_client]
+address = grpc://127.0.0.1:50051
+tls = false
+instance_name = main
+
+[build]
+execution_platforms = root//platforms:platforms
+`,
+	);
+	writeFileSync(
+		join(platformsDir, "BUILD.bsmr"),
+		`load(":defs.bzl", "platforms")
+
+platforms(name = "platforms")
+`,
+	);
+	writeFileSync(
+		join(platformsDir, "defs.bzl"),
+		`def _platforms(ctx):
+    cfg = ConfigurationInfo(constraints = {}, values = {})
+    platform = ExecutionPlatformInfo(
+        label = ctx.label.raw_target(),
+        configuration = cfg,
+        executor_config = CommandExecutorConfig(
+            local_enabled = True,
+            remote_enabled = False,
+        ),
+    )
+    return [DefaultInfo(), ExecutionPlatformRegistrationInfo(platforms = [platform])]
+
+platforms = rule(attrs = {}, impl = _platforms)
+`,
+	);
+	for (const file of ["BUILD.bsmr", "defs.bzl"]) {
+		writeFileSync(join(testsDir, file), readFileSync(join(exampleDir, "tests", file), "utf8"));
+	}
+
+	const isolationDir = "reapi-nativelink-incompatible";
+	const cache = join(root, "incompatible-local-cache");
+	mkdirSync(cache, { recursive: true });
+	try {
+		await assert.rejects(
+			() => runBsmr(bsmr, projectDir, isolationDir, cache, ["build", "//tests:tests", "--console", "simple"]),
+			(error: unknown) => {
+				const stderr = error instanceof Error && "stderr" in error ? String(error.stderr) : String(error);
+				assert.match(stderr, /\[bsmr_re_client\]/, `expected [bsmr_re_client] in error, got:\n${stderr}`);
+				assert.match(stderr, /prelude\/\/platforms:default/, `expected actionable platform guidance, got:\n${stderr}`);
+				return true;
+			},
+		);
+		process.stdout.write("nativelink (incompatible platform error): PASS\n");
+	} finally {
+		await runBsmr(bsmr, projectDir, isolationDir, cache, ["clean"]).catch(() => undefined);
+		await runBsmr(bsmr, projectDir, isolationDir, cache, ["kill"]).catch(() => undefined);
+	}
+}
+
+/**
  * Start a pinned NativeLink server from the committed example config and verify the round-trip.
  *
  * @param bsmr - Absolute path to the `bsmr` binary.
@@ -199,6 +342,8 @@ async function verifyNativeLink(bsmr: string, nativelinkBin: string, root: strin
 	try {
 		await server.waitForOutput(/Worker registered with scheduler/, 60_000);
 		await verifyRoundTrip(bsmr, exampleDir, "nativelink", root);
+		await verifyDefaultPlatformCache(bsmr, exampleDir, root);
+		await verifyIncompatiblePlatformError(bsmr, exampleDir, root);
 	} catch (error) {
 		throw new Error(`${error instanceof Error ? error.message : String(error)}\n--- nativelink logs ---\n${server.logs()}`);
 	} finally {
