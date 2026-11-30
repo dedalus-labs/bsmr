@@ -29,21 +29,14 @@ Both binaries land in `target/debug`. `bsmr` runs `bsmr-cargo` from its own
 directory for Rust builds. The planner is a separate workspace pinned to Rust
 1.98.0, which isolates Cargo's native dependencies from the engine.
 
-Next, install [DotSlash](https://dotslash-cli.com) with Cargo:
+Bessemer generates the third-party Rust dependency graph in memory from
+`tools/build/third-party/rust/Cargo.toml` and `reindeer.toml` when loading
+`bsmr_build//third-party/rust`. No manual bootstrap command or generated
+`BUILD.bsmr` file in the repository is required.
 
-```sh
-cargo install --locked dotslash
-```
-
-Use `reindeer` to generate build manifests for Rust dependencies:
-
-```sh
-cd bsmr/
-node ci/rust-build-dependencies.mjs
-```
-
-Verify that Bessemer can load the generated dependency graph:
+Verify that Bessemer can load the dependency graph and build itself directly:
 
 ```sh
 target/debug/bsmr targets 'bsmr_build//...'
+target/debug/bsmr build //:bsmr
 ```

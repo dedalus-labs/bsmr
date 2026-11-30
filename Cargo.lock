@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "bsmr"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "bsmr_action_impl",
  "bsmr_analysis",
@@ -1563,6 +1563,7 @@ dependencies = [
  "gazebo",
  "globset",
  "hex",
+ "http",
  "hyper",
  "hyper-util",
  "indoc",
@@ -1599,6 +1600,7 @@ dependencies = [
  "uv-platform-tags",
  "xattr",
  "yaml-rust2",
+ "zstd 0.13.4",
 ]
 
 [[package]]

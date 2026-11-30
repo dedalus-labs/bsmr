@@ -155,7 +155,6 @@ def list_starlark_files(git: bool):
     ]
     excludes = [
         "packages/rust/starlark/starlark/testcases/",
-        "tests/core/**/test_*_data/**",
         "tests/e2e/**/test_*_data/**",
         "**.rs",
         "**.fixture",

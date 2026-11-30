@@ -185,9 +185,19 @@ impl LegacyConfigParser {
         }
     }
 
-    /// Applies built-in single-project defaults when the root config omits `[cells]`.
+    fn declares_root_cell(&self) -> bool {
+        ["cells", "repositories"]
+            .iter()
+            .filter_map(|section| self.values.get(*section))
+            .flat_map(|section| section.values.values())
+            .any(|path| RelativePath::unchecked_new(path.raw_value()).normalize().as_str().is_empty())
+    }
+
+    /// Applies built-in single-project defaults beneath the root config's own settings.
+    /// A config that maps a cell to `.` names its own root and owns the whole layout, so the
+    /// defaults, which alias `toolchains` to a cell named `root`, would contradict it.
     pub(crate) fn apply_root_defaults(&mut self) {
-        if self.values.contains_key("cells") || self.values.contains_key("repositories") {
+        if self.declares_root_cell() {
             return;
         }
         let source = Arc::new(ConfigFileLocation {

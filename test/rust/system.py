@@ -67,7 +67,7 @@ class Io:
         """Build with one rustup channel and return each compile's executor."""
         (self.project / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel="{channel}"\n')
         res = self.run(
-            self.binary, "build", ":app", "--console", "simple", "--show-full-json-output"
+            self.binary, "build", ":app", "--console", "simple", "--show-output=json"
         )
         output = self.run(next(iter(json.loads(res.stdout).values())))
         assert output.stdout.strip() == "7", output.stdout

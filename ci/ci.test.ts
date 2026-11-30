@@ -11,7 +11,7 @@ import test from "node:test";
 
 import { command, runAction, type ScriptExec } from "@dedalus-labs/hollywood";
 
-import { affectedForEvent, pullRequestFiles, rustAffected } from "./affected.ts";
+import { affectedForEvent, pullRequestFiles, rustAffected, selfBuildAffected } from "./affected.ts";
 import { ci } from "./ci.ts";
 import { docs } from "./docs.ts";
 import { typescriptCache } from "./typescript/cache.ts";
@@ -164,6 +164,14 @@ test("Rust affected paths fail closed", () => {
 	assert.equal(rustAffected(["docs/mkdocs.yml", "app/.agents/notes.md"]), true);
 	assert.equal(rustAffected(["Cargo.lock"]), true);
 	assert.equal(rustAffected(["app/bsmr/src/main.rs"]), true);
+	assert.equal(rustAffected(["app/bsmr_client/src/commands/build.rs"]), true);
+	assert.equal(rustAffected(["app/bsmr_client_ctx/src/common/build.rs"]), true);
+	assert.equal(rustAffected(["docs/reference/cli.md"]), true);
+	assert.equal(selfBuildAffected(["app/bsmr/src/main.rs"]), true);
+	assert.equal(selfBuildAffected(["app/bsmr_client/src/commands/build.rs"]), true);
+	assert.equal(selfBuildAffected(["app/bsmr_client_ctx/src/common/build.rs"]), true);
+	assert.equal(selfBuildAffected(["docs/reference/cli.md"]), true);
+	assert.equal(selfBuildAffected(["docs/users/getting_started.md"]), false);
 	assert.equal(rustAffected(["app/bsmr_core/src/pattern/target_pattern.md"]), true);
 	assert.equal(rustAffected(["prelude/rust/rust_binary.bzl"]), true);
 	assert.equal(rustAffected(["ci/ci.ts"]), true);
