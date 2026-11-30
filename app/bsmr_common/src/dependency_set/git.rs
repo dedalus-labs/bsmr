@@ -11,6 +11,7 @@ use std::process::Output;
 use std::sync::OnceLock;
 
 use super::DependencySetError;
+use super::newest_matching_tag;
 use super::validate_git_object;
 
 /// A commit, its tree, and whether the working directory has uncommitted changes.
@@ -100,7 +101,7 @@ impl GitCache {
                 &self.url,
             ],
         )?;
-        let mut newest: Option<(String, semver::Version)> = None;
+        let mut tags = Vec::new();
         for line in listing.lines() {
             let Some(tag) = line
                 .split('\t')
@@ -109,15 +110,9 @@ impl GitCache {
             else {
                 return Err(unexpected(&self.repo, "ls-remote --tags --refs", line));
             };
-            let Some(version) = tag_version(tag) else {
-                continue;
-            };
-            let newer = newest.as_ref().is_none_or(|(_, best)| version > *best);
-            if requirement.matches(&version) && newer {
-                newest = Some((tag.to_owned(), version));
-            }
+            tags.push(tag);
         }
-        Ok(newest)
+        Ok(newest_matching_tag(tags, requirement))
     }
 
     /// Fetches `tag` and returns its commit and tree.
@@ -197,13 +192,6 @@ impl GitCache {
             dirty: false,
         })
     }
-}
-
-/// Returns the version a tag names. Tags that are not versions are not candidates.
-pub(super) fn tag_version(tag: &str) -> Option<semver::Version> {
-    // A leading `v` is the common spelling of a version tag.
-    let bare = tag.strip_prefix('v').unwrap_or(tag);
-    semver::Version::parse(bare).ok()
 }
 
 /// Initializes a bare repository beside `repo` and renames it into place.

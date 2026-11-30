@@ -5,20 +5,23 @@
 
 // Defines the project manifest, its exact lock, release receipts, and their errors.
 
-//! Cross-repository dependencies declared as one source and a version requirement.
+//! Dependencies declared as one source and a version, pinned in one lock.
 //!
-//! A project's `bsmr.toml` names each dependency's source, a Git URL whose
-//! tags are its versions or a local checkout directory, and the semver versions
-//! it accepts. `bsmr deps update` picks the newest matching tag of each Git
-//! source, reads each directory's own `bsmr.toml`, and writes the exact commit
-//! and tree of every dependency to `bsmr.lock`. Builds verify that lock before
-//! analysis, fetch a locked commit that is missing from the cache, and never
-//! choose a newer version. A release receipt certifies one verified lock and
-//! the artifacts built from it.
+//! A project's `bsmr.toml` names each dependency's source and the versions it
+//! accepts: a Git URL or an OCI repository whose tags are versions, a local
+//! checkout directory, or a managed service that runs one exact version.
+//! `bsmr deps update` picks the newest matching tag of each Git and image
+//! source, reads each directory's own `bsmr.toml`, and writes every exact pin
+//! to `bsmr.lock`. Builds verify that lock before analysis, fetch a locked Git
+//! commit that is missing from the cache, never contact a registry, and never
+//! choose a newer version. Other tools read pins with `bsmr deps show`. A
+//! release receipt certifies one verified lock and the artifacts built from it.
 
 mod git;
+mod kinds;
 mod lock;
 mod manifest;
+mod oci;
 mod receipt;
 mod resolve;
 
@@ -115,9 +118,38 @@ pub enum DependencySetError {
         required_by: String,
     },
 
-    /// A dependency names both or neither of `dir` and `git`.
-    #[error("dependency `{name}` must name exactly one of `dir` or `git`")]
+    /// A dependency names no source or more than one.
+    #[error("dependency `{name}` must name exactly one of `dir`, `git`, `image` or `managed`")]
     SourceCount { name: String },
+
+    /// A `version` that is not a semver requirement.
+    #[error(
+        "dependency `{name}` has version requirement `{version}`, which is not semver: {message}"
+    )]
+    InvalidRequirement {
+        name: String,
+        version: String,
+        message: String,
+    },
+
+    /// A managed dependency names a range instead of the one version the service runs.
+    #[error(
+        "managed dependency `{name}` has version `{version}`; a managed version is one exact \
+         version the service accepts, such as `9.1`"
+    )]
+    InexactManagedVersion { name: String, version: String },
+
+    /// An `image` that does not start with its registry host.
+    #[error("image dependency `{name}` names `{image}`; {reason}")]
+    InvalidImage {
+        name: String,
+        image: String,
+        reason: String,
+    },
+
+    /// A registry request failed or answered outside the distribution API.
+    #[error("registry request for `{repository}` failed: {message}")]
+    Registry { repository: String, message: String },
 
     /// A Git dependency declares a `dir` dependency, which exists only on its author's machine.
     #[error("Git dependency `{parent}` declares `{name}` by `dir`; it must use `git`")]
@@ -151,11 +183,11 @@ pub enum DependencySetError {
     #[error("dependency `{name}` has a `git` URL starting with `-`")]
     OptionLikeUrl { name: String },
 
-    /// No tag of a Git dependency is a version that satisfies its requirement.
-    #[error("no tag of `{url}` satisfies `{name}` requirement {requirement}")]
+    /// No tag of a Git or image dependency is a version that satisfies its requirement.
+    #[error("no tag of `{location}` satisfies `{name}` requirement {requirement}")]
     NoMatchingTag {
         name: String,
-        url: String,
+        location: String,
         requirement: String,
     },
 
@@ -201,6 +233,10 @@ pub enum DependencySetError {
     #[error("`bsmr.lock` is stale: {reason}; run `bsmr deps update`")]
     StaleLock { reason: String },
 
+    /// `bsmr deps show` was asked for a name `bsmr.lock` does not contain.
+    #[error("`bsmr.lock` has no dependency `{0}`")]
+    UnknownDependency(String),
+
     /// Certification needs every dependency fetched from Git, never a local directory.
     #[error(
         "cannot certify a release that builds against local `dir` dependencies: {dependencies}"
@@ -223,6 +259,38 @@ pub fn validate_dependency_name(name: &str) -> Result<(), DependencySetError> {
         reason: "must start with a lowercase ASCII letter or digit and contain only \
                  lowercase ASCII letters, digits, `-`, and `_`"
             .to_owned(),
+    })
+}
+
+/// Returns the version a Git or image tag names. Tags that are not versions are not candidates.
+pub(crate) fn tag_version(tag: &str) -> Option<semver::Version> {
+    // A leading `v` is the common spelling of a version tag.
+    let bare = tag.strip_prefix('v').unwrap_or(tag);
+    semver::Version::parse(bare).ok()
+}
+
+/// Returns the tag naming the newest version that satisfies `requirement`, with that version.
+pub(crate) fn newest_matching_tag<'a>(
+    tags: impl IntoIterator<Item = &'a str>,
+    requirement: &semver::VersionReq,
+) -> Option<(String, semver::Version)> {
+    tags.into_iter()
+        .filter_map(|tag| tag_version(tag).map(|version| (tag, version)))
+        .filter(|(_, version)| requirement.matches(version))
+        .max_by(|(_, a), (_, b)| a.cmp(b))
+        .map(|(tag, version)| (tag.to_owned(), version))
+}
+
+/// Accepts one literal version, such as `9.1` or `8.0.mysql_aurora.3.05.2`, and no range.
+pub fn validate_managed_version(name: &str, version: &str) -> Result<(), DependencySetError> {
+    let literal = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+');
+    let starts_with_digit = version.bytes().next().is_some_and(|b| b.is_ascii_digit());
+    if starts_with_digit && version.bytes().all(literal) {
+        return Ok(());
+    }
+    Err(DependencySetError::InexactManagedVersion {
+        name: name.to_owned(),
+        version: version.to_owned(),
     })
 }
 

@@ -28,8 +28,14 @@ pub struct Dependency {
     /// Git URL whose tags are the dependency's versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<String>,
-    /// Accepted versions: tags for `git`, the declared `version` for `dir`.
-    pub version: semver::VersionReq,
+    /// OCI repository, `<registry>/<path>`, whose tags are the image's versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// Managed service, such as `elasticache/valkey`, that must run `version`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed: Option<String>,
+    /// A semver requirement, except for `managed`, where it is the one version the service runs.
+    pub version: String,
 }
 
 /// Where one dependency's source comes from.
@@ -39,34 +45,60 @@ pub enum Source<'a> {
     Dir(&'a str),
     /// A Git URL.
     Git(&'a str),
+    /// An OCI repository.
+    Image(&'a str),
+    /// A managed service.
+    Managed(&'a str),
 }
 
-impl<'a> Source<'a> {
-    /// Returns the one non-empty source among `dir` and `git`.
-    pub fn of(
-        name: &str,
-        dir: Option<&'a str>,
-        git: Option<&'a str>,
-    ) -> Result<Self, DependencySetError> {
-        let present = |value: Option<&'a str>| value.filter(|v| !v.trim().is_empty());
-        match (present(dir), present(git)) {
-            (Some(dir), None) => Ok(Self::Dir(dir)),
-            (None, Some(url)) if url.starts_with('-') => Err(DependencySetError::OptionLikeUrl {
+impl Dependency {
+    /// Returns the one non-empty source among `dir`, `git`, `image` and `managed`.
+    pub fn source(&self, name: &str) -> Result<Source<'_>, DependencySetError> {
+        let sources = [
+            present(&self.dir).map(Source::Dir),
+            present(&self.git).map(Source::Git),
+            present(&self.image).map(Source::Image),
+            present(&self.managed).map(Source::Managed),
+        ];
+        let mut named = sources.into_iter().flatten();
+        let (Some(source), None) = (named.next(), named.next()) else {
+            return Err(DependencySetError::SourceCount {
                 name: name.to_owned(),
-            }),
-            (None, Some(url)) => Ok(Self::Git(url)),
-            _ => Err(DependencySetError::SourceCount {
+            });
+        };
+        if let Source::Git(url) = source
+            && url.starts_with('-')
+        {
+            return Err(DependencySetError::OptionLikeUrl {
                 name: name.to_owned(),
-            }),
+            });
+        }
+        Ok(source)
+    }
+
+    /// Parses `version` as the semver requirement a `git`, `dir` or `image` dependency accepts.
+    pub fn requirement(&self, name: &str) -> Result<semver::VersionReq, DependencySetError> {
+        semver::VersionReq::parse(&self.version).map_err(|err| {
+            DependencySetError::InvalidRequirement {
+                name: name.to_owned(),
+                version: self.version.clone(),
+                message: err.to_string(),
+            }
+        })
+    }
+
+    /// Validates every field this dependency's source uses.
+    fn validate(&self, name: &str) -> Result<(), DependencySetError> {
+        match self.source(name)? {
+            Source::Managed(_) => super::validate_managed_version(name, &self.version),
+            Source::Dir(_) | Source::Git(_) | Source::Image(_) => self.requirement(name).map(drop),
         }
     }
 }
 
-impl Dependency {
-    /// Returns this dependency's source.
-    pub fn source(&self, name: &str) -> Result<Source<'_>, DependencySetError> {
-        Source::of(name, self.dir.as_deref(), self.git.as_deref())
-    }
+/// Returns a source field's value when it is set and not blank.
+fn present(value: &Option<String>) -> Option<&str> {
+    value.as_deref().filter(|v| !v.trim().is_empty())
 }
 
 /// A parsed `bsmr.toml`.
@@ -91,7 +123,7 @@ impl ProjectManifest {
             })?;
         for (name, dependency) in &manifest.deps {
             validate_dependency_name(name)?;
-            dependency.source(name)?;
+            dependency.validate(name)?;
         }
         Ok(manifest)
     }

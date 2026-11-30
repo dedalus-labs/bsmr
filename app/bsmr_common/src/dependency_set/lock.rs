@@ -16,72 +16,185 @@ use serde::Serialize;
 use super::DEPENDENCY_LOCK_FORMAT;
 use super::DependencySetError;
 use super::SCHEMA_VERSION;
-use super::Source;
 use super::domain_digest;
-use super::git::tag_version;
 use super::sha256_prefixed;
+use super::tag_version;
 use super::validate_dependency_name;
 use super::validate_git_object;
+use super::validate_managed_version;
+use super::validate_sha256_digest;
 
-/// The exact checkout one dependency resolved to.
+/// What one dependency resolved to, tagged by its kind.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct LockedDependency {
-    /// Dependency name from `bsmr.toml`.
-    pub name: String,
-    /// Local checkout directory relative to the project root, with `/` separators.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dir: Option<String>,
-    /// Git URL the commit is fetched from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub git: Option<String>,
-    /// Tag the commit was fetched by. Present exactly for `git`, and its version is `version`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tag: Option<String>,
-    /// The tag's version for `git`, the declared `version` for `dir`.
-    pub version: semver::Version,
-    /// Exact Git commit.
-    pub revision: String,
-    /// Git tree at `revision`: the repository root for `git`, the directory itself for `dir`.
-    pub tree: String,
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum LockedDependency {
+    /// A commit fetched from a Git URL by tag.
+    Git {
+        /// Dependency name from `bsmr.toml`.
+        name: String,
+        /// The version `tag` names.
+        version: semver::Version,
+        /// Git URL the commit is fetched from.
+        url: String,
+        /// Tag the commit was fetched by.
+        tag: String,
+        /// Exact Git commit.
+        revision: String,
+        /// Tree of the repository root at `revision`.
+        tree: String,
+    },
+    /// A local checkout, for developing two repositories together.
+    Dir {
+        /// Dependency name from `bsmr.toml`.
+        name: String,
+        /// The version the checkout's own `bsmr.toml` declares.
+        version: semver::Version,
+        /// Checkout directory relative to the project root, with `/` separators.
+        dir: String,
+        /// `HEAD` commit of the checkout.
+        revision: String,
+        /// Tree of the directory itself at `revision`.
+        tree: String,
+    },
+    /// An OCI image, chosen by tag and pulled by digest.
+    Image {
+        /// Dependency name from `bsmr.toml`.
+        name: String,
+        /// The version `tag` names.
+        version: semver::Version,
+        /// OCI repository, `<registry>/<path>`.
+        repository: String,
+        /// Tag the digest was read from.
+        tag: String,
+        /// `sha256:` digest of the index or manifest the tag named. Consumers pull by it.
+        digest: String,
+    },
+    /// A version a managed service must run. It has no artifact.
+    Managed {
+        /// Dependency name from `bsmr.toml`.
+        name: String,
+        /// The exact version from `bsmr.toml`, unchanged.
+        version: String,
+        /// Managed service, such as `elasticache/valkey`.
+        service: String,
+    },
 }
 
 impl LockedDependency {
-    /// Returns where this dependency was locked from.
-    pub fn source(&self) -> Result<Source<'_>, DependencySetError> {
-        Source::of(&self.name, self.dir.as_deref(), self.git.as_deref())
-    }
-
-    /// Requires a tag naming `version` for a Git source and none for a directory.
-    fn validate_tag(&self) -> Result<(), DependencySetError> {
-        let invalid = |reason: &str| {
-            Err(DependencySetError::InvalidLock(format!(
-                "dependency `{}` {reason}",
-                self.name
-            )))
-        };
-        match (self.source()?, self.tag.as_deref()) {
-            (Source::Dir(_), None) => Ok(()),
-            (Source::Dir(_), Some(_)) => invalid("has a `tag` but no `git` source"),
-            (Source::Git(_), None) => invalid("has a `git` source but no `tag`"),
-            (Source::Git(_), Some(tag)) if tag_version(tag).as_ref() == Some(&self.version) => {
-                Ok(())
-            }
-            (Source::Git(_), Some(tag)) => invalid(&format!(
-                "is locked at version {}, but its tag `{tag}` does not name that version",
-                self.version
-            )),
+    /// Returns the dependency's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Git { name, .. }
+            | Self::Dir { name, .. }
+            | Self::Image { name, .. }
+            | Self::Managed { name, .. } => name,
         }
     }
 
-    /// Names the source for humans: the directory or the URL.
+    /// Returns the locked version as written in `bsmr.lock`.
+    #[must_use]
+    pub fn version(&self) -> String {
+        match self {
+            Self::Git { version, .. } | Self::Dir { version, .. } | Self::Image { version, .. } => {
+                version.to_string()
+            }
+            Self::Managed { version, .. } => version.clone(),
+        }
+    }
+
+    /// Names the source: the directory, URL, repository or service.
     #[must_use]
     pub fn location(&self) -> &str {
-        match (&self.dir, &self.git) {
-            (Some(dir), _) => dir,
-            (None, Some(url)) => url,
-            (None, None) => unreachable!("`DependencyLock::new` rejects an entry without a source"),
+        match self {
+            Self::Git { url, .. } => url,
+            Self::Dir { dir, .. } => dir,
+            Self::Image { repository, .. } => repository,
+            Self::Managed { service, .. } => service,
         }
+    }
+
+    /// Returns `<repository>@<digest>`, the reference an image is pulled by.
+    #[must_use]
+    pub fn reference(&self) -> Option<String> {
+        match self {
+            Self::Image {
+                repository, digest, ..
+            } => Some(format!("{repository}@{digest}")),
+            Self::Git { .. } | Self::Dir { .. } | Self::Managed { .. } => None,
+        }
+    }
+
+    /// Describes the pin in one line for humans.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Git {
+                version,
+                url,
+                revision,
+                ..
+            } => format!("git {url} {version} ({})", &revision[..12]),
+            Self::Dir {
+                version,
+                dir,
+                revision,
+                ..
+            } => format!("dir {dir} {version} ({})", &revision[..12]),
+            Self::Image {
+                version,
+                repository,
+                digest,
+                ..
+            } => format!("image {repository} {version} ({digest})"),
+            Self::Managed {
+                version, service, ..
+            } => format!("managed {service} {version}"),
+        }
+    }
+
+    /// Rejects malformed objects and a tag that does not name the locked version.
+    fn validate(&self) -> Result<(), DependencySetError> {
+        validate_dependency_name(self.name())?;
+        match self {
+            Self::Git {
+                version,
+                tag,
+                revision,
+                tree,
+                ..
+            } => {
+                self.validate_tag(tag, version)?;
+                validate_git_object(revision)?;
+                validate_git_object(tree)
+            }
+            Self::Dir { revision, tree, .. } => {
+                validate_git_object(revision)?;
+                validate_git_object(tree)
+            }
+            Self::Image {
+                version,
+                tag,
+                digest,
+                ..
+            } => {
+                self.validate_tag(tag, version)?;
+                validate_sha256_digest("image digest", digest)
+            }
+            Self::Managed { version, .. } => validate_managed_version(self.name(), version),
+        }
+    }
+
+    /// Requires `tag` to name `version`, so the lock cannot claim a version its tag lacks.
+    fn validate_tag(&self, tag: &str, version: &semver::Version) -> Result<(), DependencySetError> {
+        if tag_version(tag).as_ref() == Some(version) {
+            return Ok(());
+        }
+        Err(DependencySetError::InvalidLock(format!(
+            "dependency `{}` is locked at version {version}, but its tag `{tag}` does not name \
+             that version",
+            self.name()
+        )))
     }
 }
 
@@ -99,7 +212,7 @@ pub struct DependencyLock {
 impl DependencyLock {
     /// Builds a canonical lock from resolved dependencies.
     pub fn new(mut deps: Vec<LockedDependency>) -> Result<Self, DependencySetError> {
-        deps.sort_by(|a, b| a.name.cmp(&b.name));
+        deps.sort_by(|a, b| a.name().cmp(b.name()));
         let lock = Self {
             schema: SCHEMA_VERSION,
             deps,
@@ -130,14 +243,11 @@ impl DependencyLock {
     fn validate(&self) -> Result<(), DependencySetError> {
         let mut seen = BTreeSet::new();
         for dep in &self.deps {
-            validate_dependency_name(&dep.name)?;
-            dep.validate_tag()?;
-            validate_git_object(&dep.revision)?;
-            validate_git_object(&dep.tree)?;
-            if !seen.insert(dep.name.as_str()) {
+            dep.validate()?;
+            if !seen.insert(dep.name()) {
                 return Err(DependencySetError::InvalidLock(format!(
                     "duplicate dependency `{}`",
-                    dep.name
+                    dep.name()
                 )));
             }
         }
@@ -147,7 +257,7 @@ impl DependencyLock {
     /// Looks up a locked dependency by name.
     #[must_use]
     pub fn dependency(&self, name: &str) -> Option<&LockedDependency> {
-        self.deps.iter().find(|dep| dep.name == name)
+        self.deps.iter().find(|dep| dep.name() == name)
     }
 
     /// Returns the formatting-independent `sha256:` identity of this lock.

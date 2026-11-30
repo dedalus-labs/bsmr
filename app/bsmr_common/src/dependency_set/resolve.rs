@@ -21,9 +21,7 @@ use super::LockedDependency;
 use super::PROJECT_MANIFEST_FILE;
 use super::ProjectManifest;
 use super::Source;
-use super::git::Checkout;
-use super::git::GitCache;
-use super::git::read_checkout;
+use super::kinds;
 
 /// Every dependency's exact commit.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -38,9 +36,9 @@ pub struct Resolution {
     pub dirty: Vec<String>,
 }
 
-/// How a Git dependency picks its commit.
+/// How a Git or image dependency picks its tag.
 #[derive(Clone, Copy)]
-enum Pinning<'a> {
+pub(super) enum Pinning<'a> {
     /// The newest tag satisfying the requirement, for `bsmr deps update`.
     Newest,
     /// The commit `bsmr.lock` records. Builds never choose a newer version.
@@ -49,7 +47,7 @@ enum Pinning<'a> {
 
 /// Where the `bsmr.toml` that declared a requirement lives.
 #[derive(Clone)]
-enum Base {
+pub(super) enum Base {
     /// A local directory, against which `dir` resolves.
     Dir(PathBuf),
     /// A commit of the named Git dependency, which has no directory.
@@ -57,37 +55,38 @@ enum Base {
 }
 
 /// One requirement waiting to be resolved.
-struct Requirement {
+pub(super) struct Requirement {
     /// Dependency name.
-    name: String,
+    pub name: String,
     /// Declared source and accepted versions.
-    dependency: Dependency,
+    pub dependency: Dependency,
     /// Where the declaring `bsmr.toml` lives.
-    base: Base,
+    pub base: Base,
     /// That `bsmr.toml`, for error messages.
-    required_by: String,
+    pub required_by: String,
 }
 
 /// A resolved dependency and what its own `bsmr.toml` requires.
-struct Found {
+pub(super) struct Found {
     /// The locked entry.
-    locked: LockedDependency,
-    /// Canonical directory or URL, so two spellings of one source compare equal.
-    identity: String,
+    pub locked: LockedDependency,
+    /// Kind and canonical location, so two spellings of one source compare equal.
+    pub identity: String,
     /// The `bsmr.toml` whose requirement chose this version.
-    required_by: String,
+    pub required_by: String,
     /// Whether a `dir` checkout has uncommitted changes.
-    dirty: bool,
+    pub dirty: bool,
 }
 
-/// Resolves the project at `root` with the newest matching tag of every Git dependency.
+/// Resolves the project at `root` with the newest matching tag of every Git and image dependency.
 pub fn resolve(root: &Path) -> Result<Resolution, DependencySetError> {
     resolve_with(root, Pinning::Newest)
 }
 
 /// Resolves `root` pinned to `lock` and fails unless the result equals `lock`.
 ///
-/// Fetches a locked commit missing from the cache, and fails if its tree differs.
+/// Fetches a locked Git commit missing from the cache, and fails if its tree differs.
+/// Never contacts an image registry: the locked digest is the contract.
 pub fn verify(root: &Path, lock: &DependencyLock) -> Result<Resolution, DependencySetError> {
     let resolution = resolve_with(root, Pinning::Locked(lock))?;
     if let Some(reason) = first_difference(lock, &resolution.lock) {
@@ -129,8 +128,12 @@ fn resolve_with(root: &Path, pinning: Pinning<'_>) -> Result<Resolution, Depende
         requirements(&manifest, &Base::Dir(root.clone()), PROJECT_MANIFEST_FILE).collect();
     while let Some(requirement) = pending.pop_front() {
         let (next, children) = match requirement.dependency.source(&requirement.name)? {
-            Source::Dir(dir) => resolve_dir(&root, &requirement, dir, &found)?,
-            Source::Git(url) => resolve_git(&requirement, url, pinning, &found)?,
+            Source::Dir(dir) => kinds::resolve_dir(&root, &requirement, dir, &found)?,
+            Source::Git(url) => kinds::resolve_git(&requirement, url, pinning, &found)?,
+            Source::Image(repository) => {
+                kinds::resolve_image(&requirement, repository, pinning, &found)?
+            }
+            Source::Managed(service) => kinds::resolve_managed(&requirement, service, &found)?,
         };
         pending.extend(children);
         if let Some(next) = next {
@@ -153,126 +156,11 @@ fn resolve_with(root: &Path, pinning: Pinning<'_>) -> Result<Resolution, Depende
 }
 
 /// A newly found dependency, if any, and the requirements its `bsmr.toml` adds.
-type Step = (Option<Found>, Vec<Requirement>);
-
-/// Resolves a local checkout. Its version is the one its `bsmr.toml` declares.
-fn resolve_dir(
-    root: &Path,
-    requirement: &Requirement,
-    dir: &str,
-    found: &BTreeMap<String, Found>,
-) -> Result<Step, DependencySetError> {
-    let Base::Dir(base) = &requirement.base else {
-        let Base::Git(parent) = &requirement.base else {
-            unreachable!("`Base` has two variants");
-        };
-        return Err(DependencySetError::DirInsideGit {
-            name: requirement.name.clone(),
-            parent: parent.clone(),
-        });
-    };
-    let dir = canonical_dir(&base.join(dir))?;
-    let rel = relative_dir(root, &dir)?;
-    let identity = dir.display().to_string();
-    if seen_before(requirement, &identity, found)? {
-        return Ok((None, Vec::new()));
-    }
-
-    // A missing `bsmr.toml` and one without `version` fail the same way below.
-    let manifest =
-        ProjectManifest::read_if_present(&dir.join(PROJECT_MANIFEST_FILE))?.unwrap_or_default();
-    let Some(version) = manifest.version.clone() else {
-        return Err(DependencySetError::MissingVersion {
-            name: requirement.name.clone(),
-            dir: rel,
-        });
-    };
-    check_version(requirement, &version, &rel)?;
-    let checkout = read_checkout(&dir)?;
-    let required_by = format!("{rel}/{PROJECT_MANIFEST_FILE}");
-    let children = requirements(&manifest, &Base::Dir(dir), &required_by).collect();
-    let locked = LockedDependency {
-        name: requirement.name.clone(),
-        dir: Some(rel),
-        git: None,
-        tag: None,
-        version,
-        revision: checkout.revision,
-        tree: checkout.tree,
-    };
-    let next = Found {
-        locked,
-        identity,
-        required_by: requirement.required_by.clone(),
-        dirty: checkout.dirty,
-    };
-    Ok((Some(next), children))
-}
-
-/// Resolves a Git source to a tag's commit. Its version is the tag's.
-fn resolve_git(
-    requirement: &Requirement,
-    url: &str,
-    pinning: Pinning<'_>,
-    found: &BTreeMap<String, Found>,
-) -> Result<Step, DependencySetError> {
-    if seen_before(requirement, url, found)? {
-        return Ok((None, Vec::new()));
-    }
-
-    let cache = GitCache::open(url)?;
-    let (tag, version, checkout) = match pinning {
-        Pinning::Newest => {
-            let requested = &requirement.dependency.version;
-            let Some((tag, version)) = cache.newest_tag(requested)? else {
-                return Err(DependencySetError::NoMatchingTag {
-                    name: requirement.name.clone(),
-                    url: url.to_owned(),
-                    requirement: requested.to_string(),
-                });
-            };
-            let checkout = cache.fetch_tag(&tag)?;
-            (tag, version, checkout)
-        }
-        Pinning::Locked(lock) => {
-            let locked = locked_git_entry(lock, &requirement.name, url)?;
-            check_version(requirement, &locked.version, url)?;
-            let Some(tag) = locked.tag.clone() else {
-                unreachable!("`DependencyLock::read` rejects a Git entry without a tag");
-            };
-            let checkout = verify_locked_tag(&cache, &requirement.name, &tag, locked)?;
-            (tag, locked.version.clone(), checkout)
-        }
-    };
-
-    let path = format!("{}@{version}/{PROJECT_MANIFEST_FILE}", requirement.name);
-    let manifest = match cache.manifest_text(&checkout.revision)? {
-        Some(text) => ProjectManifest::parse(&text, &path)?,
-        None => ProjectManifest::default(),
-    };
-    let base = Base::Git(requirement.name.clone());
-    let children = requirements(&manifest, &base, &path).collect();
-    let locked = LockedDependency {
-        name: requirement.name.clone(),
-        dir: None,
-        git: Some(url.to_owned()),
-        tag: Some(tag),
-        version,
-        revision: checkout.revision,
-        tree: checkout.tree,
-    };
-    let next = Found {
-        locked,
-        identity: url.to_owned(),
-        required_by: requirement.required_by.clone(),
-        dirty: false,
-    };
-    Ok((Some(next), children))
-}
+pub(super) type Step = (Option<Found>, Vec<Requirement>);
 
 /// Returns whether this name already resolved, failing if the earlier resolution
 /// came from another source or chose a version this requirement rejects.
-fn seen_before(
+pub(super) fn seen_before(
     requirement: &Requirement,
     identity: &str,
     found: &BTreeMap<String, Found>,
@@ -289,73 +177,56 @@ fn seen_before(
             second_by: requirement.required_by.clone(),
         });
     }
-    if !requirement
-        .dependency
-        .version
-        .matches(&existing.locked.version)
-    {
+    if !accepts(requirement, &existing.locked)? {
         return Err(DependencySetError::ConflictingRequirements {
             name: requirement.name.clone(),
-            version: existing.locked.version.to_string(),
+            version: existing.locked.version(),
             chosen_by: existing.required_by.clone(),
-            requirement: requirement.dependency.version.to_string(),
+            requirement: requirement.dependency.version.clone(),
             required_by: requirement.required_by.clone(),
         });
     }
     Ok(true)
 }
 
-/// Checks that the cached or freshly fetched `tag` still names the locked commit and tree.
-fn verify_locked_tag(
-    cache: &GitCache,
-    name: &str,
-    tag: &str,
+/// Returns whether `requirement` accepts the version already chosen for its name.
+fn accepts(
+    requirement: &Requirement,
     locked: &LockedDependency,
-) -> Result<Checkout, DependencySetError> {
-    let checkout = cache.locked_tag(tag)?;
-    let cache_path = cache.path().display().to_string();
-    if checkout.revision != locked.revision {
-        return Err(DependencySetError::TagMoved {
-            name: name.to_owned(),
-            tag: tag.to_owned(),
-            expected: locked.revision.clone(),
-            actual: checkout.revision,
-            cache: cache_path,
-        });
+) -> Result<bool, DependencySetError> {
+    match locked {
+        LockedDependency::Managed { version, .. } => Ok(&requirement.dependency.version == version),
+        LockedDependency::Git { version, .. }
+        | LockedDependency::Dir { version, .. }
+        | LockedDependency::Image { version, .. } => Ok(requirement
+            .dependency
+            .requirement(&requirement.name)?
+            .matches(version)),
     }
-    if checkout.tree != locked.tree {
-        return Err(DependencySetError::TreeMismatch {
-            name: name.to_owned(),
-            revision: locked.revision.clone(),
-            expected: locked.tree.clone(),
-            actual: checkout.tree,
-            cache: cache_path,
-        });
-    }
-    Ok(checkout)
 }
 
-/// Returns the locked entry of a Git dependency, failing if it is missing or from another URL.
-fn locked_git_entry<'a>(
+/// Returns `name`'s locked entry when `is_same_source` accepts it, or a stale-lock error.
+pub(super) fn locked_entry<'a>(
     lock: &'a DependencyLock,
     name: &str,
-    url: &str,
+    declared: &str,
+    is_same_source: impl Fn(&LockedDependency) -> bool,
 ) -> Result<&'a LockedDependency, DependencySetError> {
     let stale = |reason: String| DependencySetError::StaleLock { reason };
     let Some(locked) = lock.dependency(name) else {
         return Err(stale(format!("`{name}` is not locked")));
     };
-    if locked.git.as_deref() != Some(url) {
+    if !is_same_source(locked) {
         return Err(stale(format!(
-            "`{name}` is locked from `{}`, but `bsmr.toml` names `{url}`",
-            locked.location()
+            "`{name}` is locked as {}, but `bsmr.toml` names {declared}",
+            locked.describe()
         )));
     }
     Ok(locked)
 }
 
 /// Lists the requirements one `bsmr.toml` declares.
-fn requirements<'a>(
+pub(super) fn requirements<'a>(
     manifest: &'a ProjectManifest,
     base: &'a Base,
     required_by: &'a str,
@@ -372,19 +243,20 @@ fn requirements<'a>(
 }
 
 /// Fails unless `version` satisfies `requirement`.
-fn check_version(
+pub(super) fn check_version(
     requirement: &Requirement,
     version: &semver::Version,
     location: &str,
 ) -> Result<(), DependencySetError> {
-    if requirement.dependency.version.matches(version) {
+    let accepted = requirement.dependency.requirement(&requirement.name)?;
+    if accepted.matches(version) {
         return Ok(());
     }
     Err(DependencySetError::IncompatibleVersion {
         name: requirement.name.clone(),
         dir: location.to_owned(),
         found: version.to_string(),
-        requirement: requirement.dependency.version.to_string(),
+        requirement: accepted.to_string(),
         required_by: requirement.required_by.clone(),
     })
 }
@@ -392,18 +264,14 @@ fn check_version(
 /// Names the first entry where `locked` and `current` disagree.
 fn first_difference(locked: &DependencyLock, current: &DependencyLock) -> Option<String> {
     for dep in &current.deps {
-        match locked.dependency(&dep.name) {
-            None => return Some(format!("`{}` is not locked", dep.name)),
+        match locked.dependency(dep.name()) {
+            None => return Some(format!("`{}` is not locked", dep.name())),
             Some(old) if old != dep => {
                 return Some(format!(
-                    "`{}` is locked at {} ({}) from `{}`, but is now {} ({}) from `{}`",
-                    dep.name,
-                    old.version,
-                    &old.revision[..12],
-                    old.location(),
-                    dep.version,
-                    &dep.revision[..12],
-                    dep.location(),
+                    "`{}` is locked as {}, but is now {}",
+                    dep.name(),
+                    old.describe(),
+                    dep.describe()
                 ));
             }
             Some(_) => {}
@@ -412,12 +280,12 @@ fn first_difference(locked: &DependencyLock, current: &DependencyLock) -> Option
     locked
         .deps
         .iter()
-        .find(|old| current.dependency(&old.name).is_none())
-        .map(|old| format!("`{}` is locked but no longer declared", old.name))
+        .find(|old| current.dependency(old.name()).is_none())
+        .map(|old| format!("`{}` is locked but no longer declared", old.name()))
 }
 
 /// Canonicalizes `path`, so two spellings of one checkout compare equal.
-fn canonical_dir(path: &Path) -> Result<PathBuf, DependencySetError> {
+pub(super) fn canonical_dir(path: &Path) -> Result<PathBuf, DependencySetError> {
     fs::canonicalize(path).map_err(|err| DependencySetError::Io {
         operation: "resolve directory",
         path: path.display().to_string(),
@@ -426,7 +294,7 @@ fn canonical_dir(path: &Path) -> Result<PathBuf, DependencySetError> {
 }
 
 /// Spells `dir` relative to `root` with `/` separators, so `bsmr.lock` is portable.
-fn relative_dir(root: &Path, dir: &Path) -> Result<String, DependencySetError> {
+pub(super) fn relative_dir(root: &Path, dir: &Path) -> Result<String, DependencySetError> {
     let relative = pathdiff::diff_paths(dir, root).ok_or_else(|| DependencySetError::Io {
         operation: "spell directory",
         path: dir.display().to_string(),
