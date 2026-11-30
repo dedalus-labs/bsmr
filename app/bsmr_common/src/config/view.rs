@@ -18,22 +18,22 @@ use std::fmt::Debug;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use crate::legacy_configs::configs::LegacyBsmrConfig;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
+use crate::config::configs::BsmrConfig;
+use crate::config::key::BsmrconfigKeyRef;
 
 /// Bsmrconfig trait.
 ///
 /// There are two implementations:
 /// * simple implementation which is backed by a bsmrconfig object, used in tests
 /// * DICE-backed implementation which records a dependency on bsmrconfig property in DICE
-pub trait LegacyBsmrConfigView: Debug {
+pub trait BsmrConfigView: Debug {
     fn get(&mut self, key: BsmrconfigKeyRef) -> bsmr_error::Result<Option<Arc<str>>>;
 
     fn parse<T: FromStr>(&mut self, key: BsmrconfigKeyRef) -> bsmr_error::Result<Option<T>>
     where
         bsmr_error::Error: From<<T as FromStr>::Err>,
     {
-        LegacyBsmrConfig::parse_value(key, self.get(key)?.as_deref())
+        BsmrConfig::parse_value(key, self.get(key)?.as_deref())
     }
 
     fn parse_list<T: FromStr>(
@@ -43,6 +43,6 @@ pub trait LegacyBsmrConfigView: Debug {
     where
         bsmr_error::Error: From<<T as FromStr>::Err>,
     {
-        LegacyBsmrConfig::parse_list_value(key, self.get(key)?.as_deref())
+        BsmrConfig::parse_list_value(key, self.get(key)?.as_deref())
     }
 }

@@ -37,13 +37,13 @@ use bsmr_certs::validate::check_cert_state;
 use bsmr_certs::validate::validate_certs;
 use bsmr_cli_proto::daemon_api_server::*;
 use bsmr_cli_proto::*;
+use bsmr_common::config::configs::BsmrConfig;
 use bsmr_common::daemon_connection::BSMR_AUTH_TOKEN_HEADER;
 use bsmr_common::events::HasEvents;
 use bsmr_common::init::DaemonStartupConfig;
 use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_common::io::IoProvider;
 use bsmr_common::io::trace::TracingIoProvider;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
 use bsmr_common::memory;
 use bsmr_common::sqlite::sqlite_db::SqliteIdentity;
 use bsmr_common::tenting::TentingAclProvider;
@@ -222,7 +222,7 @@ impl BsmrdServerInitPreferences {
         &self,
         io: Arc<dyn IoProvider>,
         digest_config: DigestConfig,
-        root_config: &LegacyBsmrConfig,
+        root_config: &BsmrConfig,
         tenting_acl_provider: Option<Arc<dyn TentingAclProvider>>,
     ) -> bsmr_error::Result<Arc<Dice>> {
         configure_dice_for_bsmr(

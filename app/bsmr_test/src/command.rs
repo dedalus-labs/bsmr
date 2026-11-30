@@ -44,10 +44,10 @@ use bsmr_cli_proto::HasClientContext;
 use bsmr_cli_proto::TestRequest;
 use bsmr_cli_proto::TestResponse;
 use bsmr_cli_proto::representative_config_flag;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
 use bsmr_common::events::HasEvents;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::liveliness_observer::LivelinessGuard;
 use bsmr_common::liveliness_observer::LivelinessObserver;
 use bsmr_common::liveliness_observer::LivelinessObserverExt;
@@ -356,7 +356,7 @@ async fn test(
     // Get the test runner from the config. Note that we use a different key from v1 since the API
     // is completely different, so there is not expectation that the same binary works for both.
     let test_executor_config = ctx
-        .get_legacy_config_property(
+        .get_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "test",
@@ -683,7 +683,7 @@ async fn test_targets(
     let (test_status_sender, test_status_receiver) = mpsc::unbounded();
 
     let internal_test_timeout = ctx
-        .get_legacy_config_property(
+        .get_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "test",
@@ -696,7 +696,7 @@ async fn test_targets(
         .unwrap_or(Duration::from_secs(600));
 
     let internal_runner_config = InternalRunnerConfig::parse(
-        ctx.get_legacy_config_property(
+        ctx.get_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "test",

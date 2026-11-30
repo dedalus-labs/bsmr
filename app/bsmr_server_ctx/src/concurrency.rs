@@ -33,8 +33,8 @@ use bsmr_build_signals::env::EXCLUSIVE_COMMAND_WAIT;
 use bsmr_build_signals::env::EarlyCommandTimingBuilder;
 use bsmr_cli_proto::client_context::ExitWhen;
 use bsmr_cli_proto::client_context::PreemptibleWhen;
+use bsmr_common::config::dice::HasInjectedConfigs;
 use bsmr_common::execution::ActionObservation;
-use bsmr_common::legacy_configs::dice::HasInjectedLegacyConfigs;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::soft_error;
 use bsmr_data::CommandPreempted;
@@ -837,7 +837,7 @@ mod tests {
     use async_trait::async_trait;
     use bsmr_build_signals::env::EXCLUSIVE_COMMAND_WAIT;
     use bsmr_build_signals::env::FILE_WATCHER_WAIT;
-    use bsmr_common::legacy_configs::dice::SetLegacyConfigs;
+    use bsmr_common::config::dice::SetConfigs;
     use bsmr_core::fs::project::ProjectRootTemp;
     use bsmr_core::is_open_source;
     use bsmr_events::BsmrEvent;
@@ -918,7 +918,7 @@ mod tests {
     async fn make_default_dice() -> Arc<Dice> {
         let dice = Dice::builder().build(DetectCycles::Enabled);
         let mut updater = dice.updater();
-        drop(updater.set_none_legacy_config_external_data());
+        drop(updater.set_none_config_external_data());
         updater.commit().await;
         dice
     }

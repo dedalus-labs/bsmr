@@ -25,8 +25,8 @@ use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::legacy_configs::configs::LegacyBsmrConfig;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
+use crate::config::configs::BsmrConfig;
+use crate::config::key::BsmrconfigKeyRef;
 
 pub const DEFAULT_RETAINED_EVENT_LOGS: usize = 12;
 
@@ -71,7 +71,7 @@ pub struct HttpConfig {
 }
 
 impl HttpConfig {
-    pub fn from_config(config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn from_config(config: &BsmrConfig) -> bsmr_error::Result<Self> {
         let connect_timeout_ms = config.parse(BsmrconfigKeyRef {
             section: "http",
             property: "connect_timeout_ms",
@@ -171,7 +171,7 @@ pub struct SystemWarningConfig {
 }
 
 impl SystemWarningConfig {
-    pub fn from_config(config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn from_config(config: &BsmrConfig) -> bsmr_error::Result<Self> {
         let memory_pressure_threshold_percent = config.parse(BsmrconfigKeyRef {
             section: "bsmr_system_warning",
             property: "memory_pressure_threshold_percent",
@@ -260,7 +260,7 @@ pub struct ResourceControlConfig {
 
 impl ResourceControlConfig {
     pub fn testing_default() -> Self {
-        Self::from_config(&LegacyBsmrConfig::empty()).unwrap()
+        Self::from_config(&BsmrConfig::empty()).unwrap()
     }
 }
 
@@ -364,7 +364,7 @@ const RESOURCE_CONTROL_ALGO_VERSION: u32 = 6;
 const DAEMON_CGROUP_VERSION: u32 = 1;
 
 impl ResourceControlConfig {
-    pub fn from_config(config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn from_config(config: &BsmrConfig) -> bsmr_error::Result<Self> {
         if let Some(env_conf) =
             bsmr_env!("BSMR_TEST_RESOURCE_CONTROL_CONFIG", applicability = testing,)?
         {
@@ -488,7 +488,7 @@ pub struct HealthCheckConfig {
 }
 
 impl HealthCheckConfig {
-    pub fn from_config(config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn from_config(config: &BsmrConfig) -> bsmr_error::Result<Self> {
         let enable_health_checks = config.parse(BsmrconfigKeyRef {
             section: "bsmr_health_check",
             property: "enable_health_checks",
@@ -534,7 +534,7 @@ pub struct DaemonStartupConfig {
 }
 
 impl DaemonStartupConfig {
-    pub fn new(config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn new(config: &BsmrConfig) -> bsmr_error::Result<Self> {
         // Intepreted client side because we need the value here.
 
         let log_download_method = if let Some(log_url) = config.get(BsmrconfigKeyRef {
@@ -661,7 +661,7 @@ mod tests {
     use indoc::indoc;
 
     use super::*;
-    use crate::legacy_configs::configs::testing::parse;
+    use crate::config::configs::testing::parse;
 
     #[test]
     fn test_daemon_idle_timeout_s_default() -> bsmr_error::Result<()> {

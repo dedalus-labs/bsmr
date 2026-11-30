@@ -29,19 +29,19 @@ use pagable::Pagable;
 use starlark_map::sorted_map::SortedMap;
 
 use super::cells::ExternalPathBsmrconfigData;
-use crate::legacy_configs::args::ResolvedConfigFile;
-use crate::legacy_configs::args::ResolvedLegacyConfigArg;
-use crate::legacy_configs::file_ops::ConfigParserFileOps;
-use crate::legacy_configs::file_ops::ConfigPath;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
-use crate::legacy_configs::parser::LegacyConfigParser;
+use crate::config::args::ResolvedConfigArg;
+use crate::config::args::ResolvedConfigFile;
+use crate::config::file_ops::ConfigParserFileOps;
+use crate::config::file_ops::ConfigPath;
+use crate::config::key::BsmrconfigKeyRef;
+use crate::config::parser::ConfigParser;
 
 #[derive(Clone, Dupe, Debug, Allocative, Pagable)]
-pub struct LegacyBsmrConfig(pub(crate) Arc<ConfigData>);
+pub struct BsmrConfig(pub(crate) Arc<ConfigData>);
 
 #[derive(Debug, Allocative, Pagable)]
 pub(crate) struct ConfigData {
-    pub(crate) values: SortedMap<String, LegacyBsmrConfigSection>,
+    pub(crate) values: SortedMap<String, BsmrConfigSection>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Allocative, Pagable)]
@@ -73,10 +73,10 @@ pub(crate) enum Location {
 }
 
 impl Location {
-    pub(crate) fn as_legacy_bsmr_config_location(&self) -> LegacyBsmrConfigLocation<'_> {
+    pub(crate) fn as_bsmr_config_location(&self) -> BsmrConfigLocation<'_> {
         match self {
-            Self::File(x) => LegacyBsmrConfigLocation::File(&x.source_file.path, x.line),
-            Self::CommandLineArgument => LegacyBsmrConfigLocation::CommandLineArgument,
+            Self::File(x) => BsmrConfigLocation::File(&x.source_file.path, x.line),
+            Self::CommandLineArgument => BsmrConfigLocation::CommandLineArgument,
         }
     }
 }
@@ -144,7 +144,7 @@ pub(crate) struct ConfigValue {
 }
 
 #[derive(Debug, Default, Allocative, Pagable)]
-pub struct LegacyBsmrConfigSection {
+pub struct BsmrConfigSection {
     pub(crate) values: SortedMap<String, ConfigValue>,
 }
 
@@ -180,17 +180,17 @@ impl ConfigValue {
     }
 }
 
-pub struct LegacyBsmrConfigValue<'a> {
+pub struct BsmrConfigValue<'a> {
     pub(crate) value: &'a ConfigValue,
 }
 
 #[derive(PartialEq, Debug)]
-pub enum LegacyBsmrConfigLocation<'a> {
+pub enum BsmrConfigLocation<'a> {
     File(&'a str, usize),
     CommandLineArgument,
 }
 
-impl Display for LegacyBsmrConfigLocation<'_> {
+impl Display for BsmrConfigLocation<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::File(file, line) => {
@@ -203,7 +203,7 @@ impl Display for LegacyBsmrConfigLocation<'_> {
     }
 }
 
-impl<'a> LegacyBsmrConfigValue<'a> {
+impl<'a> BsmrConfigValue<'a> {
     pub fn as_str(&self) -> &'a str {
         self.value.as_str()
     }
@@ -212,26 +212,21 @@ impl<'a> LegacyBsmrConfigValue<'a> {
         self.value.raw_value()
     }
 
-    pub fn location(&self) -> LegacyBsmrConfigLocation<'_> {
+    pub fn location(&self) -> BsmrConfigLocation<'_> {
         match &self.value.source {
-            Location::File(file) => {
-                LegacyBsmrConfigLocation::File(&file.source_file.path, file.line)
-            }
-            Location::CommandLineArgument => LegacyBsmrConfigLocation::CommandLineArgument,
+            Location::File(file) => BsmrConfigLocation::File(&file.source_file.path, file.line),
+            Location::CommandLineArgument => BsmrConfigLocation::CommandLineArgument,
         }
     }
 
-    pub fn location_stack(&self) -> Vec<LegacyBsmrConfigLocation<'_>> {
+    pub fn location_stack(&self) -> Vec<BsmrConfigLocation<'_>> {
         let mut res = Vec::new();
         let mut location = Some(&self.value.source);
 
         while let Some(loc) = location.take() {
             match &loc {
                 Location::File(loc) => {
-                    res.push(LegacyBsmrConfigLocation::File(
-                        &loc.source_file.path,
-                        loc.line,
-                    ));
+                    res.push(BsmrConfigLocation::File(&loc.source_file.path, loc.line));
                     location = loc.source_file.include_source.as_ref();
                 }
                 Location::CommandLineArgument => {
@@ -243,7 +238,7 @@ impl<'a> LegacyBsmrConfigValue<'a> {
     }
 }
 
-impl LegacyBsmrConfig {
+impl BsmrConfig {
     pub fn empty() -> Self {
         Self(Arc::new(ConfigData {
             values: SortedMap::new(),
@@ -268,7 +263,7 @@ impl LegacyBsmrConfig {
                 if values.is_empty() {
                     None
                 } else {
-                    Some((section.clone(), LegacyBsmrConfigSection { values }))
+                    Some((section.clone(), BsmrConfigSection { values }))
                 }
             })
             .collect();
@@ -282,7 +277,7 @@ impl LegacyBsmrConfig {
     ) -> bsmr_error::Result<Vec<ExternalPathBsmrconfigData>> {
         let mut external_path_configs = Vec::new();
         for main_config_file in config_paths {
-            let mut parser = LegacyConfigParser::new();
+            let mut parser = ConfigParser::new();
             parser
                 .parse_file(main_config_file, None, follow_includes, file_ops)
                 .await?;
@@ -299,11 +294,11 @@ impl LegacyBsmrConfig {
         main_config_files: &[ConfigPath],
         current_cell: &CellRootPath,
         file_ops: &mut dyn ConfigParserFileOps,
-        config_args: &[ResolvedLegacyConfigArg],
+        config_args: &[ResolvedConfigArg],
         follow_includes: bool,
         apply_root_defaults: bool,
     ) -> bsmr_error::Result<Self> {
-        let mut parser = LegacyConfigParser::combine(external_path_configs);
+        let mut parser = ConfigParser::combine(external_path_configs);
         for main_config_file in main_config_files {
             parser
                 .parse_file(main_config_file, None, follow_includes, file_ops)
@@ -315,10 +310,10 @@ impl LegacyBsmrConfig {
 
         for config_arg in config_args {
             match config_arg {
-                ResolvedLegacyConfigArg::Flag(config_value) => {
+                ResolvedConfigArg::Flag(config_value) => {
                     parser.apply_config_arg(config_value, current_cell)?
                 }
-                ResolvedLegacyConfigArg::File(ResolvedConfigFile::Project(path)) => {
+                ResolvedConfigArg::File(ResolvedConfigFile::Project(path)) => {
                     parser
                         .parse_file(
                             &ConfigPath::Project(path.to_owned()),
@@ -328,7 +323,7 @@ impl LegacyBsmrConfig {
                         )
                         .await?
                 }
-                ResolvedLegacyConfigArg::File(ResolvedConfigFile::Global(other)) => {
+                ResolvedConfigArg::File(ResolvedConfigFile::Global(other)) => {
                     parser.join(&other.parser)
                 }
             };
@@ -344,9 +339,9 @@ pub mod testing {
     use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 
     use super::*;
-    use crate::legacy_configs::args::resolve_config_args;
+    use crate::config::args::resolve_config_args;
 
-    pub fn parse(data: &[(&str, &str)], path: &str) -> bsmr_error::Result<LegacyBsmrConfig> {
+    pub fn parse(data: &[(&str, &str)], path: &str) -> bsmr_error::Result<BsmrConfig> {
         parse_with_config_args(data, path, &[])
     }
 
@@ -354,13 +349,13 @@ pub mod testing {
         data: &[(&str, &str)],
         cell_path: &str,
         config_args: &[ConfigOverride],
-    ) -> bsmr_error::Result<LegacyBsmrConfig> {
+    ) -> bsmr_error::Result<BsmrConfig> {
         let mut file_ops = TestConfigParserFileOps::new(data)?;
         let path = ProjectRelativePath::new(cell_path)?;
         futures::executor::block_on(async {
             // As long as people don't pass config files, making up values here is ok
             let processed_config_args = resolve_config_args(config_args, &mut file_ops).await?;
-            LegacyBsmrConfig::finish_parse(
+            BsmrConfig::finish_parse(
                 Vec::new(),
                 &[ConfigPath::Project(path.to_owned())],
                 CellRootPath::new(ProjectRelativePath::empty()),
@@ -433,10 +428,10 @@ pub(crate) mod tests {
 
     use super::testing::*;
     use super::*;
-    use crate::legacy_configs::key::BsmrconfigKeyRef;
+    use crate::config::key::BsmrconfigKeyRef;
 
     pub(crate) fn assert_config_value(
-        config: &LegacyBsmrConfig,
+        config: &BsmrConfig,
         section: &str,
         key: &str,
         expected: &str,
@@ -470,7 +465,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn assert_config_value_is_empty(config: &LegacyBsmrConfig, section: &str, key: &str) {
+    fn assert_config_value_is_empty(config: &BsmrConfig, section: &str, key: &str) {
         if let Some(values) = config.get_section(section)
             && let Some(v) = values.get(key)
         {
@@ -768,7 +763,7 @@ pub(crate) mod tests {
         let key_value = apple_section.get("key").unwrap();
         assert_eq!(
             key_value.location(),
-            LegacyBsmrConfigLocation::CommandLineArgument
+            BsmrConfigLocation::CommandLineArgument
         );
 
         Ok(())
@@ -838,7 +833,7 @@ pub(crate) mod tests {
 
         let apple_section = config.get_section("apple").unwrap();
         let key_value = apple_section.get("key").unwrap();
-        let expected_path = LegacyBsmrConfigLocation::File("cli-config", 2);
+        let expected_path = BsmrConfigLocation::File("cli-config", 2);
         assert_eq!(key_value.location(), expected_path);
 
         Ok(())

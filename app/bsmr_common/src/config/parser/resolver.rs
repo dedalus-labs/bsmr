@@ -20,11 +20,11 @@ use std::sync::LazyLock;
 use regex::Regex;
 use starlark_map::sorted_map::SortedMap;
 
-use crate::legacy_configs::configs::LegacyBsmrConfigSection;
-use crate::legacy_configs::configs::ResolvedValue;
-use crate::legacy_configs::configs::parse_config_section_and_key;
-use crate::legacy_configs::parser::ConfigError;
-use crate::legacy_configs::parser::SectionBuilder;
+use crate::config::configs::BsmrConfigSection;
+use crate::config::configs::ResolvedValue;
+use crate::config::configs::parse_config_section_and_key;
+use crate::config::parser::ConfigError;
+use crate::config::parser::SectionBuilder;
 
 // Since we can't change other entries in values while we iterate over the configuration, we use
 // ResolvedItems to store information about recursive resolutions and the current resolution stack.
@@ -122,7 +122,7 @@ pub struct ConfigResolver {
 impl ConfigResolver {
     pub fn resolve(
         values: BTreeMap<String, SectionBuilder>,
-    ) -> bsmr_error::Result<SortedMap<String, LegacyBsmrConfigSection>> {
+    ) -> bsmr_error::Result<SortedMap<String, BsmrConfigSection>> {
         let mut resolver = Self { values };
         resolver.resolve_all()?;
         Ok(SortedMap::from_iter(

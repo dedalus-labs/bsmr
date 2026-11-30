@@ -59,10 +59,10 @@ use bsmr_build_api::interpreter::rule_defs::required_test_local_resource::Starla
 use bsmr_build_api::keep_going::KeepGoing;
 use bsmr_build_signals::env::NodeDuration;
 use bsmr_build_signals::env::WaitingData;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
 use bsmr_common::events::HasEvents;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::liveliness_observer::LivelinessObserver;
 use bsmr_common::local_resource_state::LocalResourceState;
 use bsmr_core::cells::cell_root_path::CellRootPathBuf;
@@ -726,7 +726,7 @@ impl Key for TestExecutionKey {
     ) -> Self::Value {
         let cell_resolver = ctx.get_cell_resolver().await.map_err(ExecuteError::Error)?;
         let config = InternalRunnerConfig::parse(
-            ctx.get_legacy_config_property(
+            ctx.get_config_property(
                 cell_resolver.root_cell(),
                 BsmrconfigKeyRef {
                     section: "test",

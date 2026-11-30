@@ -27,15 +27,15 @@ use bsmr_build_api::spawner::BsmrSpawner;
 use bsmr_cli_proto::unstable_dice_dump_request::DiceDumpFormat;
 use bsmr_common::cas_digest::DigestAlgorithm;
 use bsmr_common::cas_digest::DigestAlgorithmFamily;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
+use bsmr_common::config::key::BsmrconfigKeyRef;
+use bsmr_common::config::parse_bsmrconfig_metadata;
 use bsmr_common::ignores::ignore_set::IgnoreSet;
 use bsmr_common::init::DaemonStartupConfig;
 use bsmr_common::init::SystemWarningConfig;
 use bsmr_common::init::Timeout;
 use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_common::io::IoProvider;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
-use bsmr_common::legacy_configs::parse_bsmrconfig_metadata;
 use bsmr_common::sqlite::sqlite_db::SqliteDb;
 use bsmr_common::sqlite::sqlite_db::SqliteIdentity;
 use bsmr_core::bsmr_env;
@@ -344,7 +344,7 @@ impl DaemonState {
                     .bsmr_error_context("Error initializing DigestConfig")?;
 
             // TODO(rafaelc): merge configs from all cells once they are consistent
-            let static_metadata = Arc::new(RemoteExecutionStaticMetadata::from_legacy_config(
+            let static_metadata = Arc::new(RemoteExecutionStaticMetadata::from_bsmr_config(
                 root_config,
             )?);
 
@@ -965,7 +965,7 @@ async fn http_client_from_startup_config(
 #[cfg(test)]
 mod tests {
 
-    use bsmr_common::legacy_configs::configs::testing::parse;
+    use bsmr_common::config::configs::testing::parse;
     use indoc::indoc;
 
     use super::*;

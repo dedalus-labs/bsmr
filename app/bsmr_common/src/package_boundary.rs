@@ -38,8 +38,8 @@ use pagable::Pagable;
 use pagable::pagable_typetag;
 use ref_cast::RefCast;
 
-use crate::legacy_configs::dice::HasLegacyConfigs;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
+use crate::config::dice::HasConfigs;
+use crate::config::key::BsmrconfigKeyRef;
 
 #[derive(PartialEq, Allocative)]
 pub struct PackageBoundaryExceptions(StdBsmrHashMap<CellName, CellPackageBoundaryExceptions>);
@@ -120,7 +120,7 @@ impl Key for CellPackageBoundaryExceptionsKey {
         _cancellations: &CancellationContext,
     ) -> Self::Value {
         let s = ctx
-            .get_legacy_config_property(
+            .get_config_property(
                 self.0,
                 BsmrconfigKeyRef {
                     section: "project",

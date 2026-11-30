@@ -39,22 +39,22 @@ use dice::DiceComputations;
 use dupe::Dupe;
 use pagable::Pagable;
 
+use crate::config::aggregator::CellsAggregator;
+use crate::config::args::ResolvedConfigArg;
+use crate::config::args::resolve_config_args;
+use crate::config::args::to_proto_config_args;
+use crate::config::configs::BsmrConfig;
+use crate::config::dice::HasInjectedConfigs;
+use crate::config::file_ops::ConfigParserFileOps;
+use crate::config::file_ops::ConfigPath;
+use crate::config::file_ops::DefaultConfigParserFileOps;
+use crate::config::file_ops::DiceConfigFileOps;
+use crate::config::key::BsmrconfigKeyRef;
+use crate::config::parser::ConfigParser;
+use crate::config::path::DOT_BSMR;
 use crate::dice::cells::HasCellResolver;
 use crate::dice::data::HasIoProvider;
 use crate::external_cells::EXTERNAL_CELLS_IMPL;
-use crate::legacy_configs::aggregator::CellsAggregator;
-use crate::legacy_configs::args::ResolvedLegacyConfigArg;
-use crate::legacy_configs::args::resolve_config_args;
-use crate::legacy_configs::args::to_proto_config_args;
-use crate::legacy_configs::configs::LegacyBsmrConfig;
-use crate::legacy_configs::dice::HasInjectedLegacyConfigs;
-use crate::legacy_configs::file_ops::ConfigParserFileOps;
-use crate::legacy_configs::file_ops::ConfigPath;
-use crate::legacy_configs::file_ops::DefaultConfigParserFileOps;
-use crate::legacy_configs::file_ops::DiceConfigFileOps;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
-use crate::legacy_configs::parser::LegacyConfigParser;
-use crate::legacy_configs::path::DOT_BSMR;
 
 /// Bsmrconfigs can partially be loaded from within dice. However, some parts of what makes up the
 /// bsmrconfig comes from outside the buildgraph, and this type represents those parts.
@@ -63,12 +63,12 @@ pub struct ExternalBsmrconfigData {
     // The result of parsing external bsmrconfig files outside of the repo.
     external_path_configs: Vec<ExternalPathBsmrconfigData>,
     // The result of parsing the bsmrconfigs coming from command line args (e.g. --config or --config-file)
-    args: Vec<ResolvedLegacyConfigArg>,
+    args: Vec<ResolvedConfigArg>,
 }
 
 #[derive(PartialEq, Eq, Allocative, Clone, Pagable)]
 pub struct ExternalPathBsmrconfigData {
-    pub(crate) parse_state: LegacyConfigParser,
+    pub(crate) parse_state: ConfigParser,
     pub(crate) origin_path: ConfigPath,
 }
 
@@ -97,7 +97,7 @@ impl ExternalBsmrconfigData {
                 .args
                 .into_iter()
                 .filter(|arg| match arg {
-                    ResolvedLegacyConfigArg::Flag(flag) => {
+                    ResolvedConfigArg::Flag(flag) => {
                         flag.cell.is_some()
                             || filter(&BsmrconfigKeyRef {
                                 section: &flag.section,
@@ -146,7 +146,7 @@ impl ExternalBsmrconfigData {
 /// unlike v1, our cells implementation works just fine if that isn't the case.
 pub struct BsmrConfigBasedCells {
     pub cell_resolver: CellResolver,
-    pub root_config: LegacyBsmrConfig,
+    pub root_config: BsmrConfig,
     pub config_paths: StdBsmrHashSet<ConfigPath>,
     pub external_data: ExternalBsmrconfigData,
 }
@@ -182,7 +182,7 @@ impl BsmrConfigBasedCells {
         let follow_includes = false;
 
         let config_paths = get_project_bsmrconfig_paths(cell_path)?;
-        let config = LegacyBsmrConfig::finish_parse(
+        let config = BsmrConfig::finish_parse(
             self.external_data.external_path_configs.clone(),
             &config_paths,
             cell_path,
@@ -272,7 +272,7 @@ impl BsmrConfigBasedCells {
         let processed_config_args = resolve_config_args(config_args, &mut file_ops).await?;
 
         let external_paths = get_external_bsmrconfig_paths()?;
-        let started_parse = LegacyBsmrConfig::start_parse_for_external_files(
+        let started_parse = BsmrConfig::start_parse_for_external_files(
             &external_paths,
             &mut file_ops,
             follow_includes,
@@ -283,7 +283,7 @@ impl BsmrConfigBasedCells {
 
         let bsmrconfig_paths = get_project_bsmrconfig_paths(&root_path)?;
 
-        let root_config = LegacyBsmrConfig::finish_parse(
+        let root_config = BsmrConfig::finish_parse(
             started_parse.clone(),
             bsmrconfig_paths.as_slice(),
             &root_path,
@@ -361,7 +361,7 @@ impl BsmrConfigBasedCells {
     }
 
     pub(crate) fn get_cell_aliases_from_config(
-        config: &LegacyBsmrConfig,
+        config: &BsmrConfig,
     ) -> bsmr_error::Result<impl Iterator<Item = (NonEmptyCellAlias, NonEmptyCellAlias)> + use<>>
     {
         let mut aliases = Vec::new();
@@ -381,7 +381,7 @@ impl BsmrConfigBasedCells {
     pub(crate) async fn parse_single_cell_with_dice(
         ctx: &mut DiceComputations<'_>,
         cell_path: &CellRootPath,
-    ) -> bsmr_error::Result<LegacyBsmrConfig> {
+    ) -> bsmr_error::Result<BsmrConfig> {
         let resolver = ctx.get_cell_resolver().await?;
         let io_provider = ctx.global_data().get_io_provider();
         let project_fs = io_provider.project_root();
@@ -396,7 +396,7 @@ impl BsmrConfigBasedCells {
         &self,
         cell: CellName,
         project_fs: &ProjectRoot,
-    ) -> bsmr_error::Result<LegacyBsmrConfig> {
+    ) -> bsmr_error::Result<BsmrConfig> {
         self.parse_single_cell_with_file_ops(
             cell,
             &mut DefaultConfigParserFileOps {
@@ -410,7 +410,7 @@ impl BsmrConfigBasedCells {
         &self,
         cell: CellName,
         file_ops: &mut dyn ConfigParserFileOps,
-    ) -> bsmr_error::Result<LegacyBsmrConfig> {
+    ) -> bsmr_error::Result<BsmrConfig> {
         Self::parse_single_cell_with_file_ops_inner(
             &self.external_data,
             file_ops,
@@ -423,9 +423,9 @@ impl BsmrConfigBasedCells {
         external_data: &ExternalBsmrconfigData,
         file_ops: &mut dyn ConfigParserFileOps,
         cell_path: &CellRootPath,
-    ) -> bsmr_error::Result<LegacyBsmrConfig> {
+    ) -> bsmr_error::Result<BsmrConfig> {
         let config_paths = get_project_bsmrconfig_paths(cell_path)?;
-        LegacyBsmrConfig::finish_parse(
+        BsmrConfig::finish_parse(
             external_data.external_path_configs.clone(),
             &config_paths,
             cell_path,
@@ -440,7 +440,7 @@ impl BsmrConfigBasedCells {
     fn parse_external_cell_origin(
         cell: CellName,
         value: &str,
-        config: &LegacyBsmrConfig,
+        config: &BsmrConfig,
     ) -> bsmr_error::Result<ExternalCellOrigin> {
         #[derive(bsmr_error::Error, Debug)]
         #[bsmr(tag = Input)]
@@ -453,7 +453,7 @@ impl BsmrConfigBasedCells {
 
         let get_config = |section: &str, property: &str| {
             config
-                .get(crate::legacy_configs::key::BsmrconfigKeyRef { section, property })
+                .get(crate::config::key::BsmrconfigKeyRef { section, property })
                 .ok_or_else(|| {
                     ExternalCellOriginParseError::MissingConfiguration(
                         section.to_owned(),
@@ -524,13 +524,13 @@ mod tests {
     use dice::DiceComputations;
     use indoc::indoc;
 
+    use crate::config::cells::BsmrConfigBasedCells;
+    use crate::config::configs::testing::TestConfigParserFileOps;
+    use crate::config::configs::tests::assert_config_value;
+    use crate::config::key::BsmrconfigKeyRef;
     use crate::external_cells::EXTERNAL_CELLS_IMPL;
     use crate::external_cells::ExternalCellsImpl;
     use crate::file_ops::delegate::FileOpsDelegate;
-    use crate::legacy_configs::cells::BsmrConfigBasedCells;
-    use crate::legacy_configs::configs::testing::TestConfigParserFileOps;
-    use crate::legacy_configs::configs::tests::assert_config_value;
-    use crate::legacy_configs::key::BsmrconfigKeyRef;
 
     #[tokio::test]
     async fn test_cells() -> bsmr_error::Result<()> {

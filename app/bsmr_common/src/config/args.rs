@@ -23,17 +23,17 @@ use bsmr_fs::paths::abs_path::AbsPath;
 use bsmr_fs::paths::abs_path::AbsPathBuf;
 use pagable::Pagable;
 
-use crate::legacy_configs::configs::ConfigArgumentParseError;
-use crate::legacy_configs::configs::ConfigSectionAndKey;
-use crate::legacy_configs::configs::LegacyBsmrConfig;
-use crate::legacy_configs::configs::parse_config_section_and_key;
-use crate::legacy_configs::file_ops::ConfigParserFileOps;
-use crate::legacy_configs::file_ops::ConfigPath;
-use crate::legacy_configs::parser::LegacyConfigParser;
+use crate::config::configs::BsmrConfig;
+use crate::config::configs::ConfigArgumentParseError;
+use crate::config::configs::ConfigSectionAndKey;
+use crate::config::configs::parse_config_section_and_key;
+use crate::config::file_ops::ConfigParserFileOps;
+use crate::config::file_ops::ConfigPath;
+use crate::config::parser::ConfigParser;
 
 /// Representation of a processed config arg, namely after file path resolution has been performed.
 #[derive(Debug, Clone, PartialEq, Eq, allocative::Allocative, Pagable)]
-pub(crate) enum ResolvedLegacyConfigArg {
+pub(crate) enum ResolvedConfigArg {
     /// A single config key-value pair (in `a.b=c` format).
     Flag(ResolvedConfigFlag),
     /// A file containing additional config values (in `.bsmr` format).
@@ -50,7 +50,7 @@ pub(crate) enum ResolvedConfigFile {
 
 #[derive(Clone, Debug, PartialEq, Eq, allocative::Allocative, Pagable)]
 pub(crate) struct ExternalConfigFile {
-    pub(crate) parser: LegacyConfigParser,
+    pub(crate) parser: ConfigParser,
     // The origin path of the config file
     origin_path: AbsPathBuf,
 }
@@ -101,8 +101,8 @@ async fn resolve_config_file_arg(
     let path = AbsPath::new(arg).internal_error("Client always produces absolute paths")?;
     Ok(ResolvedConfigFile::Global(ExternalConfigFile {
         origin_path: AbsPathBuf::new(arg)?,
-        parser: LegacyConfigParser::combine(
-            LegacyBsmrConfig::start_parse_for_external_files(
+        parser: ConfigParser::combine(
+            BsmrConfig::start_parse_for_external_files(
                 &[ConfigPath::Global(path.to_owned())],
                 file_ops,
                 // Note that when reading immediate configs that don't follow includes, we don't apply
@@ -117,7 +117,7 @@ async fn resolve_config_file_arg(
 pub(crate) async fn resolve_config_args(
     args: &[ConfigOverride],
     file_ops: &mut dyn ConfigParserFileOps,
-) -> bsmr_error::Result<Vec<ResolvedLegacyConfigArg>> {
+) -> bsmr_error::Result<Vec<ResolvedConfigArg>> {
     let mut resolved_args = Vec::new();
 
     for u in args {
@@ -131,13 +131,13 @@ pub(crate) async fn resolve_config_args(
             ConfigType::Value => {
                 let cell = u.get_cell()?.map(|p| p.to_buf());
                 let resolved_flag = resolve_config_flag_arg(cell, &u.config_override)?;
-                ResolvedLegacyConfigArg::Flag(resolved_flag)
+                ResolvedConfigArg::Flag(resolved_flag)
             }
             ConfigType::File => {
                 let cell = u.get_cell()?.map(|p| p.to_buf());
                 let resolved_path =
                     resolve_config_file_arg(cell, &u.config_override, file_ops).await?;
-                ResolvedLegacyConfigArg::File(resolved_path)
+                ResolvedConfigArg::File(resolved_path)
             }
         };
         resolved_args.push(resolved);
@@ -147,7 +147,7 @@ pub(crate) async fn resolve_config_args(
 }
 
 pub(crate) fn to_proto_config_args(
-    args: &[ResolvedLegacyConfigArg],
+    args: &[ResolvedConfigArg],
 ) -> Vec<bsmr_data::BsmrconfigComponent> {
     use bsmr_data::bsmrconfig_component::Data::ConfigFile;
     use bsmr_data::bsmrconfig_component::Data::ConfigValue;
@@ -157,7 +157,7 @@ pub(crate) fn to_proto_config_args(
     args.iter()
         .map(|arg| {
             let data = match arg {
-                ResolvedLegacyConfigArg::Flag(resolved_config_flag) => {
+                ResolvedConfigArg::Flag(resolved_config_flag) => {
                     ConfigValue(bsmr_data::ConfigValue {
                         section: resolved_config_flag.section.to_owned(),
                         key: resolved_config_flag.key.to_owned(),
@@ -172,12 +172,12 @@ pub(crate) fn to_proto_config_args(
                         is_cli: true,
                     })
                 }
-                ResolvedLegacyConfigArg::File(ResolvedConfigFile::Project(p)) => {
+                ResolvedConfigArg::File(ResolvedConfigFile::Project(p)) => {
                     ConfigFile(bsmr_data::ConfigFile {
                         data: Some(ProjectRelativePath(p.to_string())),
                     })
                 }
-                ResolvedLegacyConfigArg::File(ResolvedConfigFile::Global(p)) => {
+                ResolvedConfigArg::File(ResolvedConfigFile::Global(p)) => {
                     ConfigFile(bsmr_data::ConfigFile {
                         data: Some(GlobalExternalConfig(bsmr_data::GlobalExternalConfig {
                             values: p.parser.to_proto_external_config_values(true),
