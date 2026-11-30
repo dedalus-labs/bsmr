@@ -277,30 +277,35 @@ jobs:
       - name: Install Cargo planner
         run: cp tools/cargo/target/debug/bsmr-cargo target/debug/bsmr-cargo
         shell: bash
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: 0.13.10
+          enable-cache: false
       - name: Verify materializer presence checks
         env:
           BSMR_BINARY: target/debug/bsmr
-        run: pipx run --spec uv==0.13.4 uv run --python 3.12 --with pytest==9.0.2 pytest -q test/materializer/test_presence.py
+        run: uv run --python 3.12 --with pytest==9.0.2 pytest -q test/materializer/test_presence.py
         shell: bash
       - name: Verify shared user stores
         env:
           BSMR_BINARY: target/debug/bsmr
-        run: pipx run --spec pytest==9.0.2 pytest -q test/stores/test_user.py
+        run: uvx pytest@9.0.2 -q test/stores/test_user.py
         shell: bash
       - name: Verify persistent worker logs
         env:
           BSMR_BINARY: target/debug/bsmr
-        run: pipx run --spec uv==0.13.4 uv run --python 3.12 --with pytest==9.0.2 --with grpcio==1.76.0 --with grpcio-tools==1.76.0 pytest -q test/stores/test_workers.py
+        run: uv run --python 3.12 --with pytest==9.0.2 --with grpcio==1.76.0 --with grpcio-tools==1.76.0 pytest -q test/stores/test_workers.py
         shell: bash
       - name: Verify Cargo user store
         env:
           BSMR_BINARY: target/debug/bsmr
-        run: pipx run --spec pytest==9.0.2 pytest -q test/stores/test_cargo.py
+        run: uvx pytest@9.0.2 -q test/stores/test_cargo.py
         shell: bash
       - name: Verify clean checkout outputs
         env:
           BSMR_BINARY: target/debug/bsmr
-        run: pipx run --spec pytest==9.0.2 pytest -q test/output/test_clean_checkout.py
+        run: uvx pytest@9.0.2 -q test/output/test_clean_checkout.py
         shell: bash
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -314,6 +319,11 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 26.5.1
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: 0.13.10
+          enable-cache: false
       - name: Verify native architecture
         run: node -e 'require('"'"'node:assert/strict'"'"').equal(process.arch, process.argv[1])' "$HOLLYWOOD_COMMAND_ARG_2"
         shell: bash
@@ -370,7 +380,7 @@ jobs:
       - name: Verify output root queries
         env:
           BSMR_BINARY: target/debug/bsmr
-        run: pipx run --spec pytest==9.0.2 pytest -q test/output/test_root.py
+        run: uvx pytest@9.0.2 -q test/output/test_root.py
         shell: bash
       - name: Verify external Rust dependencies
         run: node test/rust/dependencies.ts target/debug/bsmr 1.98.0
@@ -385,7 +395,7 @@ jobs:
       - name: Verify exact Go toolchain pins
         env:
           BSMR_BINARY: target/debug/bsmr
-        run: pipx run --spec pytest==9.0.2 pytest -q test/go/pin.py
+        run: uvx pytest@9.0.2 -q test/go/pin.py
         shell: bash
       - name: Verify native Go build
         run: node test/native-go-build.ts target/debug/bsmr

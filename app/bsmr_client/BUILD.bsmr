@@ -13,6 +13,7 @@ rust_library(
     name = "bsmr_client",
     srcs = glob([
         "src/**/*.go",
+        "src/**/*.py",
         "src/**/*.rs",
     ]),
     test_deps = [
@@ -29,6 +30,7 @@ rust_library(
         "bsmr_build//third-party/rust:libc",
         "bsmr_build//third-party/rust:lsp-server",
         "bsmr_build//third-party/rust:prost",
+        "bsmr_build//third-party/rust:semver",
         "bsmr_build//third-party/rust:serde",
         "bsmr_build//third-party/rust:serde_json",
         "bsmr_build//third-party/rust:shlex",
@@ -37,6 +39,7 @@ rust_library(
         "bsmr_build//third-party/rust:tokio",
         "bsmr_build//third-party/rust:tokio-stream",
         "bsmr_build//third-party/rust:tokio-util",
+        "bsmr_build//third-party/rust:toml_edit",
         "bsmr_build//third-party/rust:tonic",
         "bsmr_build//third-party/rust:tracing",
         "bsmr_build//third-party/rust:uuid",

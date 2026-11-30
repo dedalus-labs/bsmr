@@ -28,6 +28,7 @@ pub(crate) mod go_manifest;
 pub(crate) mod go_toolchain;
 pub mod help_env;
 pub mod init;
+mod init_pins;
 pub mod install;
 pub mod kill;
 pub mod killall;

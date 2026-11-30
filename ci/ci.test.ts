@@ -88,7 +88,7 @@ test("native qualification runs the output root CLI tests against the built engi
 	const step = steps[verify];
 	assert.ok(step && "run" in step && "env" in step);
 	assert.deepEqual(step.env, { BSMR_BINARY: "target/debug/bsmr" });
-	assert.deepEqual(step.run, command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_root.py"] }));
+	assert.deepEqual(step.run, command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/output/test_root.py"] }));
 	assert.equal(rustAffected(["test/output/test_root.py"]), true);
 });
 const rustLanes = [
