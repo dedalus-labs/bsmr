@@ -124,12 +124,32 @@ pub enum DependencySetError {
     DirInsideGit { name: String, parent: String },
 
     /// Two manifests name one dependency with different sources.
-    #[error("dependency `{name}` points at both `{first}` and `{second}`")]
+    #[error(
+        "dependency `{name}` points at `{first}` in `{first_by}` and at `{second}` in `{second_by}`"
+    )]
     ConflictingSource {
         name: String,
         first: String,
+        first_by: String,
         second: String,
+        second_by: String,
     },
+
+    /// A later requirement rejects the version an earlier one already chose.
+    #[error(
+        "dependency `{name}` resolved to {version} for `{chosen_by}`, but `{required_by}` requires {requirement}"
+    )]
+    ConflictingRequirements {
+        name: String,
+        version: String,
+        chosen_by: String,
+        requirement: String,
+        required_by: String,
+    },
+
+    /// A Git URL that git would read as an option.
+    #[error("dependency `{name}` has a `git` URL starting with `-`")]
+    OptionLikeUrl { name: String },
 
     /// No tag of a Git dependency is a version that satisfies its requirement.
     #[error("no tag of `{url}` satisfies `{name}` requirement {requirement}")]
@@ -141,13 +161,28 @@ pub enum DependencySetError {
 
     /// A fetched commit's tree differs from the tree `bsmr.lock` recorded.
     #[error(
-        "dependency `{name}` commit {revision} has tree {actual}, but `bsmr.lock` records {expected}"
+        "dependency `{name}` commit {revision} has tree {actual}, but `bsmr.lock` records \
+         {expected}; run `bsmr deps update` to lock the current tree, or delete `{cache}` to fetch again"
     )]
     TreeMismatch {
         name: String,
         revision: String,
         expected: String,
         actual: String,
+        cache: String,
+    },
+
+    /// A locked tag now names a different commit than `bsmr.lock` recorded.
+    #[error(
+        "tag `{tag}` of dependency `{name}` names commit {actual}, but `bsmr.lock` records \
+         {expected}; run `bsmr deps update` if the tag moved on purpose, or delete `{cache}` to fetch again"
+    )]
+    TagMoved {
+        name: String,
+        tag: String,
+        expected: String,
+        actual: String,
+        cache: String,
     },
 
     /// Git could not report a dependency's revision or status.
@@ -165,10 +200,6 @@ pub enum DependencySetError {
     /// `bsmr.lock` no longer matches the dependencies on disk.
     #[error("`bsmr.lock` is stale: {reason}; run `bsmr deps update`")]
     StaleLock { reason: String },
-
-    /// A dependency requested for update does not exist.
-    #[error("unknown dependency `{0}`")]
-    UnknownDependency(String),
 
     /// Certification needs every dependency fetched from Git, never a local directory.
     #[error(

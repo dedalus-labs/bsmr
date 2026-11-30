@@ -18,6 +18,7 @@ use super::DependencySetError;
 use super::SCHEMA_VERSION;
 use super::Source;
 use super::domain_digest;
+use super::git::tag_version;
 use super::sha256_prefixed;
 use super::validate_dependency_name;
 use super::validate_git_object;
@@ -34,6 +35,9 @@ pub struct LockedDependency {
     /// Git URL the commit is fetched from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<String>,
+    /// Tag the commit was fetched by. Present exactly for `git`, and its version is `version`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     /// The tag's version for `git`, the declared `version` for `dir`.
     pub version: semver::Version,
     /// Exact Git commit.
@@ -46,6 +50,28 @@ impl LockedDependency {
     /// Returns where this dependency was locked from.
     pub fn source(&self) -> Result<Source<'_>, DependencySetError> {
         Source::of(&self.name, self.dir.as_deref(), self.git.as_deref())
+    }
+
+    /// Requires a tag naming `version` for a Git source and none for a directory.
+    fn validate_tag(&self) -> Result<(), DependencySetError> {
+        let invalid = |reason: &str| {
+            Err(DependencySetError::InvalidLock(format!(
+                "dependency `{}` {reason}",
+                self.name
+            )))
+        };
+        match (self.source()?, self.tag.as_deref()) {
+            (Source::Dir(_), None) => Ok(()),
+            (Source::Dir(_), Some(_)) => invalid("has a `tag` but no `git` source"),
+            (Source::Git(_), None) => invalid("has a `git` source but no `tag`"),
+            (Source::Git(_), Some(tag)) if tag_version(tag).as_ref() == Some(&self.version) => {
+                Ok(())
+            }
+            (Source::Git(_), Some(tag)) => invalid(&format!(
+                "is locked at version {}, but its tag `{tag}` does not name that version",
+                self.version
+            )),
+        }
     }
 
     /// Names the source for humans: the directory or the URL.
@@ -105,7 +131,7 @@ impl DependencyLock {
         let mut seen = BTreeSet::new();
         for dep in &self.deps {
             validate_dependency_name(&dep.name)?;
-            dep.source()?;
+            dep.validate_tag()?;
             validate_git_object(&dep.revision)?;
             validate_git_object(&dep.tree)?;
             if !seen.insert(dep.name.as_str()) {

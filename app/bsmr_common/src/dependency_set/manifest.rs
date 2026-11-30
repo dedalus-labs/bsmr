@@ -51,6 +51,9 @@ impl<'a> Source<'a> {
         let present = |value: Option<&'a str>| value.filter(|v| !v.trim().is_empty());
         match (present(dir), present(git)) {
             (Some(dir), None) => Ok(Self::Dir(dir)),
+            (None, Some(url)) if url.starts_with('-') => Err(DependencySetError::OptionLikeUrl {
+                name: name.to_owned(),
+            }),
             (None, Some(url)) => Ok(Self::Git(url)),
             _ => Err(DependencySetError::SourceCount {
                 name: name.to_owned(),

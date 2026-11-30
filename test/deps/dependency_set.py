@@ -136,7 +136,16 @@ def verify_versions(cli: CliRunner, workspace: Path) -> None:
         'version = "1.4.0"\n\n[deps]\nkernel = { dir = "../kernel-fork", version = "^7" }\n',
     )
     conflict = cli.run("deps", "update", expect_ok=False)
-    assert "points at both" in conflict.stderr, conflict.stderr
+    assert "in `bsmr.toml` and at" in conflict.stderr, conflict.stderr
+    assert "in `../web/bsmr.toml`" in conflict.stderr, conflict.stderr
+    commit_change(
+        web,
+        "bsmr.toml",
+        'version = "1.4.0"\n\n[deps]\nkernel = { dir = "../kernel", version = "^7.3" }\n',
+    )
+    disagree = cli.run("deps", "update", expect_ok=False)
+    assert "resolved to 7.2.0 for `bsmr.toml`" in disagree.stderr, disagree.stderr
+    assert "`../web/bsmr.toml` requires ^7.3" in disagree.stderr, disagree.stderr
     commit_change(
         web,
         "bsmr.toml",
@@ -214,6 +223,9 @@ def verify_local_dependencies(cli: CliRunner, workspace: Path) -> None:
         manifest.write_text(declared + entry)
         rejected = cli.run("deps", "update", expect_ok=False)
         assert "exactly one of `dir` or `git`" in rejected.stderr, rejected.stderr
+    manifest.write_text(declared + 'extra = { git = "--upload-pack=touch", version = "*" }\n')
+    option = cli.run("deps", "update", expect_ok=False)
+    assert "starting with `-`" in option.stderr, option.stderr
     manifest.write_text(declared)
 
 
@@ -252,6 +264,7 @@ def verify_git_dependency(cli: CliRunner, workspace: Path) -> None:
         text=True,
     ).stdout.strip()
     assert locked[0]["revision"] == tagged
+    assert locked[0]["tag"] == "v6.19.1"
     assert "dir" not in locked[0]
 
     receipt = project / "release-receipt.json"
@@ -291,6 +304,10 @@ def verify_git_dependency(cli: CliRunner, workspace: Path) -> None:
         assert "has tree" in tampered.stderr, tampered.stderr
         clone.run("build", "//:ok", expect_ok=False)
         lock_path.write_text(original)
+
+        verify_git_environment_ignored(clone, workspace)
+        verify_parallel_first_use(clone, workspace)
+        verify_moved_tag(clone, workspace, remote)
     finally:
         for runner in (app, clone):
             subprocess.run(
@@ -301,6 +318,78 @@ def verify_git_dependency(cli: CliRunner, workspace: Path) -> None:
                 timeout=60,
                 check=False,
             )
+
+
+def git_output(repo: Path, *args: str) -> str:
+    """Return git's stdout in `repo`."""
+    return subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout
+
+
+def verify_git_environment_ignored(clone: CliRunner, workspace: Path) -> None:
+    """`GIT_DIR` and `GIT_INDEX_FILE` from a git hook never reach the user's repository."""
+    victim = workspace / "victim"
+    make_checkout(victim, 'version = "1.0.0"\n')
+    git(victim, "tag", "v1.0.0")
+    index = victim / ".git" / "index"
+    before = (git_output(victim, "for-each-ref"), index.read_bytes())
+    home = workspace / "hook-home"
+    home.mkdir()
+    hooked = CliRunner(
+        binary=clone.binary,
+        root=clone.root,
+        env=dict(
+            clone.env,
+            HOME=str(home),
+            GIT_DIR=str(victim / ".git"),
+            GIT_INDEX_FILE=str(index),
+        ),
+    )
+    lock = clone.root / "bsmr.lock"
+    locked = lock.read_text()
+    hooked.run("deps", "update")
+    hooked.run("deps", "verify")
+    lock.write_text(locked)
+    assert git_output(victim, "rev-parse", "--is-bare-repository").strip() == "false"
+    assert (git_output(victim, "for-each-ref"), index.read_bytes()) == before
+    assert (home / ".bsmr" / "git-v1").is_dir()
+
+
+def verify_parallel_first_use(clone: CliRunner, workspace: Path) -> None:
+    """Concurrent verifies on an empty cache all create or share one repository."""
+    home = workspace / "parallel-home"
+    home.mkdir()
+    env = dict(clone.env, HOME=str(home))
+    runs = [
+        subprocess.Popen(
+            [clone.binary, "deps", "verify"],
+            cwd=clone.root,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(8)
+    ]
+    for run in runs:
+        _, err = run.communicate(timeout=120)
+        assert run.returncode == 0, err
+    assert len(list((home / ".bsmr" / "git-v1").iterdir())) == 1
+
+
+def verify_moved_tag(clone: CliRunner, workspace: Path, remote: Path) -> None:
+    """A tag moved after locking fails a fresh fetch, while the checked cache stays usable."""
+    source = workspace / "lynx-src"
+    commit_change(source, "lib.txt", "retagged\n")
+    git(source, "tag", "-f", "v6.19.1")
+    git(source, "push", "-q", "-f", str(remote), "v6.19.1")
+    clone.run("deps", "verify")
+    home = workspace / "moved-home"
+    home.mkdir()
+    moved = CliRunner(binary=clone.binary, root=clone.root, env=dict(clone.env, HOME=str(home)))
+    failed = moved.run("deps", "verify", expect_ok=False)
+    assert "names commit" in failed.stderr, failed.stderr
 
 
 def main() -> None:
