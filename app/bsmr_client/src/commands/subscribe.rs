@@ -103,7 +103,7 @@ impl StreamingCommand for SubscribeCommand {
                     // NOTE: if stderr is gone there is not much we can do besides not write to
                     // stderr.
                     let reason = format!("Error parsing request: {e:#}");
-                    let _ignored = bsmr_client_ctx::eprintln!("{}", reason);
+                    drop(bsmr_client_ctx::eprintln!("{}", reason));
                     SubscriptionRequest {
                         request: Some(
                             bsmr_subscription_proto::Disconnect { reason, ok: false }.into(),

@@ -20,10 +20,10 @@ use async_trait::async_trait;
 use bsmr_core::cells::name::CellName;
 use dice::DiceComputations;
 
+use crate::config::dice::HasConfigs;
+use crate::config::key::BsmrconfigKeyRef;
 use crate::dice::cells::HasCellResolver;
 use crate::ignores::file_ignores::CellFileIgnores;
-use crate::legacy_configs::dice::HasLegacyConfigs;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
 
 #[async_trait]
 pub(crate) trait HasCellFileIgnores {
@@ -41,7 +41,7 @@ impl HasCellFileIgnores for DiceComputations<'_> {
     ) -> bsmr_error::Result<Arc<CellFileIgnores>> {
         let cells = self.get_cell_resolver().await?;
         let instance = cells.get(cell_name)?;
-        let config = self.get_legacy_config_on_dice(cell_name).await?;
+        let config = self.get_config_on_dice(cell_name).await?;
 
         let ignore_spec = config.lookup(
             self,

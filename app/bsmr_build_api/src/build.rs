@@ -162,7 +162,7 @@ impl AsyncBuildTargetResultBuilder {
 
         impl BuildEventConsumer for EventConsumer {
             fn consume(&self, ev: BuildEvent) {
-                let _ignored = self.event_tx.send(ev);
+                drop(self.event_tx.send(ev));
             }
         }
 
@@ -306,7 +306,7 @@ impl BuildTargetResultBuilder {
                             // update the streaming build result
                             if let Some(tx) = &self.streaming_build_result_tx.clone() {
                                 let result = self.build();
-                                let _ignored = tx.send(result);
+                                drop(tx.send(result));
                             }
 
                             is_err

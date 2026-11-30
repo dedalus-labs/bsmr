@@ -219,7 +219,7 @@ impl Uploader {
             } else {
                 tracing::debug!(digest=%digest, ttl=digest_ttl, "Not uploading");
                 let Some(ttl) = Duration::try_seconds(digest_ttl) else {
-                    let _ignored = soft_error!(
+                    drop(soft_error!(
                         "re_digest_ttl_out_of_bounds",
                         bsmr_error::bsmr_error!(
                             bsmr_error::ErrorTag::ReInvalidGetCasResponse,
@@ -228,7 +228,7 @@ impl Uploader {
                             digest_ttl
                         ),
                         quiet: true
-                    );
+                    ));
                     continue;
                 };
                 digest.update_expires(now + ttl);

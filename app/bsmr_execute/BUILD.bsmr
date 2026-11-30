@@ -19,14 +19,6 @@ rust_library(
     # the OSS rust_library directly for cargo's sake.
     autocargo = {
         "cargo_toml_config": {
-            "dependencies_override": {
-                "dependencies": {
-                    "fbinit": {
-                        "path": None,
-                        "version": "0.2",
-                    },
-                },
-            },
             "extra_bsmr_dependencies": {
                 "dependencies": [
                     "root//packages/rust/remote_execution/oss/re_grpc:remote_execution",
@@ -102,6 +94,5 @@ rust_library(
         "root//packages/rust/remote_execution:remote_execution",
         "root//packages/rust/static_interner:static_interner",
         "root//packages/rust/starlark/starlark_map:starlark_map",
-        "bsmr_build//third-party/rust:fbinit",
     ],
 )

@@ -386,7 +386,7 @@ enum ErrorTag {
 
   // Cert related tags
   CERTS = 22000;
-  // No valid internal or VPNless certs could be found
+  // No valid TLS certificates could be found
   NO_VALID_CERTS = 25;
   CERT_EXPIRED = 22001;
 

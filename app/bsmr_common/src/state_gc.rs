@@ -266,7 +266,11 @@ fn checkout_has_live_daemon(state_root: &Path, project_root: &Path) -> bsmr_erro
     };
     for entry in entries {
         let lock_path = entry?.path().join("bsmrd.lock");
-        let file = match fs::OpenOptions::new().read(true).write(true).open(&lock_path) {
+        let file = match fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+        {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error.into()),

@@ -14,14 +14,6 @@ rust_library(
     srcs = glob(["src/**/*.rs"]),
     autocargo = {
         "cargo_toml_config": {
-            "dependencies_override": {
-                "dependencies": {
-                    "fbinit": {
-                        "path": None,
-                        "version": "0.2",
-                    },
-                },
-            },
             "extra_bsmr_dependencies": {
                 "dependencies": [
                     (None, "//common/rust/shed/detect_eden:detect_eden"),
@@ -55,7 +47,6 @@ rust_library(
         "bsmr_build//third-party/rust:prost-types",
         "bsmr_build//third-party/rust:rand",
         "bsmr_build//third-party/rust:serde_json",
-        "bsmr_build//third-party/rust:shlex",
         "bsmr_build//third-party/rust:sync_wrapper",
         "bsmr_build//third-party/rust:tokio",
         "bsmr_build//third-party/rust:tokio-stream",
@@ -105,7 +96,6 @@ rust_library(
         "root//packages/rust/starlark/starlark:starlark",
         "root//packages/rust/starlark/starlark_lsp:starlark_lsp",
         # @oss-disable[end= ]: "//common/rust/shed/detect_eden:detect_eden",
-        "bsmr_build//third-party/rust:fbinit",
     ] + select({
         "DEFAULT": [],
         "ovr_config//os:linux": [

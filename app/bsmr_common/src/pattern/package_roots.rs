@@ -60,14 +60,15 @@ pub fn find_package_roots_stream(
         |_cancellations| {
             async move {
                 // ignore because the errors will be sent back via the stream
-                let _ignored = ctx
-                    .with_linear_recompute(|ctx| async move {
+                drop(
+                    ctx.with_linear_recompute(|ctx| async move {
                         collect_package_roots(&DiceFileOps(&ctx), paths, |res| {
                             packages_tx.unbounded_send(res)
                         })
                         .await
                     })
-                    .await;
+                    .await,
+                );
 
                 bsmr_error::Ok(())
             }

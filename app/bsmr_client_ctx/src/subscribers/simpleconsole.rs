@@ -466,14 +466,7 @@ where
         _command: &bsmr_data::CommandStart,
         event: &BsmrEvent,
     ) -> bsmr_error::Result<()> {
-        if cfg!(fbcode_build) {
-            echo!(
-                "Bsmr UI: https://www.internalfb.com/bsmr/{}",
-                event.trace_id()?
-            )?;
-        } else {
-            echo!("Build ID: {}", event.trace_id()?)?;
-        }
+        echo!("Build ID: {}", event.trace_id()?)?;
         self.notify_printed();
         Ok(())
     }

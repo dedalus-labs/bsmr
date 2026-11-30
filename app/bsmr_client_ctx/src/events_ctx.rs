@@ -433,11 +433,11 @@ impl<'a> DaemonEventsCtx<'a> {
 // impl<'a> Drop for DaemonEventsCtx<'a> {
 //     fn drop(&mut self) {
 //         if self.tailers.stream.is_some() {
-//             let _unused = soft_error!(
+//             drop(soft_error!(
 //                 "daemon_tailers_not_flushed",
 //                 internal_error!("DaemonEventsCtx should have been flushed before being dropped"),
 //                 quiet: true,
-//             );
+//             ));
 //         }
 //     }
 // }
@@ -723,12 +723,12 @@ impl EventsCtx {
                 });
 
             // Don't fail the command if command report fails to write. TODO(ctolliday) show a warning?
-            let _unused = result.write_command_report(
+            drop(result.write_command_report(
                 trace_id,
                 bsmr_log_dir,
                 command_report_path,
                 finalizing_errors,
-            );
+            ));
             result
         })
     }

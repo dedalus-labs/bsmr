@@ -16,14 +16,6 @@ rust_library(
     ),
     autocargo = {
         "cargo_toml_config": {
-            "dependencies_override": {
-                "dependencies": {
-                    "fbinit": {
-                        "path": None,
-                        "version": "0.2",
-                    },
-                },
-            },
             "extra_bsmr_dependencies": {
                 "dependencies": [
                     (None, "//common/rust/shed/hostcaps:hostcaps"),
@@ -55,6 +47,7 @@ rust_library(
         "bsmr_build//third-party/rust:futures",
         "bsmr_build//third-party/rust:globset",
         "bsmr_build//third-party/rust:hex",
+        "bsmr_build//third-party/rust:http",
         "bsmr_build//third-party/rust:hyper",
         "bsmr_build//third-party/rust:itertools",
         "bsmr_build//third-party/rust:node-semver",
@@ -80,6 +73,7 @@ rust_library(
         "bsmr_build//third-party/rust:uv-pep508",
         "bsmr_build//third-party/rust:uv-platform-tags",
         "bsmr_build//third-party/rust:yaml-rust2",
+        "bsmr_build//third-party/rust:zstd",
         # @oss-disable[end= ]: "//blake3:blake3-constants-rust-nothrift",
         "root//packages/rust/allocative/allocative:allocative",
         "root//app/bsmr_cli_proto:bsmr_cli_proto",
@@ -104,7 +98,6 @@ rust_library(
         # @oss-disable[end= ]: "//common/rust/folly/logging:logging",
         # @oss-disable[end= ]: "//common/rust/folly/memory:memory",
         # @oss-disable[end= ]: "//common/rust/gflags:gflags",
-        "bsmr_build//third-party/rust:fbinit",
         # @oss-disable[end= ]: "//common/rust/shed/hostcaps:hostcaps",
     ] + select({
         "DEFAULT": [],

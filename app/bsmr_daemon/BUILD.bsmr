@@ -20,7 +20,6 @@ rust_library(
     rustc_flags = ["--cfg=bsmr_memfrag"] if _memfrag else [],
     test_deps = [
         "root//app/bsmr_certs:bsmr_certs",
-        "bsmr_build//third-party/rust:fbinit",
     ],
     deps = (
         [

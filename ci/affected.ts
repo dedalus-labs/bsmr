@@ -23,6 +23,11 @@ const inputs = {
 
 type Inputs = ActionInputValues<typeof inputs>;
 
+const cliPaths = [
+	/^app\/(?:bsmr|bsmr_client|bsmr_client_ctx)\//,
+	/^docs\/reference\/cli\.md$/,
+];
+
 const rustNeutralPaths = [
 	/^(?:docs|\.agents|\.claude|\.vscode)\//,
 	/^[^/]+\.md$/,
@@ -32,11 +37,16 @@ const rustNeutralPaths = [
 
 export const rustAffected = (files: readonly string[]): boolean =>
 	files.length === 0 ||
-	files.some((file) => !rustNeutralPaths.some((pattern) => pattern.test(file)));
+	files.some(
+		(file) =>
+			cliPaths.some((pattern) => pattern.test(file)) ||
+			!rustNeutralPaths.some((pattern) => pattern.test(file)),
+	);
 
 const selfBuildPaths = [
 	/(?:^|\/)(?:Cargo\.toml|Cargo\.lock|BUILD\.bsmr|PACKAGE)$/,
 	/^(?:prelude|tools\/build|tools\/cargo)\//,
+	...cliPaths,
 	/^ci\/rust-build-dependencies/,
 	/^(?:\.github\/workflows\/ci\.yml|ci\/affected\.ts)$/,
 ];
