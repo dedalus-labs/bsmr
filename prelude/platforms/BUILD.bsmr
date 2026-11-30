@@ -7,7 +7,7 @@
 # Used by open source projects to provide a simple platform setting
 
 load("@prelude//utils:source_listing.bzl", "source_listing")
-load(":defs.bzl", "execution_platform", "host_configuration")
+load(":defs.bzl", "execution_platform", "has_re_client_address", "host_configuration")
 
 oncall("build_infra")
 
@@ -15,10 +15,14 @@ source_listing()
 
 prelude = native
 
+_remote_cache_enabled = has_re_client_address()
+
 execution_platform(
     name = "default",
+    allow_cache_uploads = _remote_cache_enabled,
     cpu_configuration = host_configuration.cpu,
     os_configuration = host_configuration.os,
+    remote_cache_enabled = _remote_cache_enabled,
     use_windows_path_separators = host_info().os.is_windows,
     visibility = ["PUBLIC"],
 )
