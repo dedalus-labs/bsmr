@@ -69,6 +69,11 @@ pub(crate) enum GoManifestError {
     Write { path: PathBuf, message: String },
     #[error("refusing to overwrite user-owned Go manifest `{0:?}`")]
     UserOwned(PathBuf),
+    #[error(
+        "generated Go manifests now live in the user state root, so these files in the project \
+         would override them as handwritten build files; delete them and run the command again: {0}"
+    )]
+    InTree(String),
     #[error("generated Go manifests are stale: {0}")]
     Stale(String),
     #[error("generated Go manifest index contains unsafe path `{0}`")]
@@ -94,6 +99,30 @@ pub(crate) fn render_manifest(
         render_external_test_target(&mut output, package, build_tags, cgo_enabled, target)?;
     }
     Ok(output)
+}
+
+/// Fails when a package's build file in the project is a generated Go manifest.
+///
+/// Manifests are generated into the state root, so one in the project was left by an
+/// earlier `bsmr go sync` and would silently override the current manifest.
+pub(crate) fn refuse_in_tree_manifests(
+    cell_root: &Path,
+    buildfile: &str,
+    graph: &GoGraph,
+) -> Result<(), GoManifestError> {
+    let mut found = Vec::new();
+    for package in graph.packages() {
+        let path = cell_root.join(package.relative_dir()).join(buildfile);
+        if read_optional(&path)?
+            .is_some_and(|content| content.lines().any(|line| line == GENERATED_MARKER))
+        {
+            found.push(path.display().to_string());
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(GoManifestError::InTree(found.join(", ")))
 }
 
 /// Synchronizes all generated manifests and their per-module index inside `state_dir`.
