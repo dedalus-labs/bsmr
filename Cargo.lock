@@ -1559,7 +1559,6 @@ dependencies = [
  "dirs",
  "dupe",
  "fbinit",
- "flate2",
  "fs4",
  "futures 0.3.34",
  "gazebo",

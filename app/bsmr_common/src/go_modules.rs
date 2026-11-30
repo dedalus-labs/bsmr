@@ -9,9 +9,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+use std::process::Command;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use serde::Deserialize;
 use sha2::Digest;
 use sha2::Sha256;
 /// Default Go module proxy used when `GOPROXY` is unset.
@@ -53,6 +55,11 @@ pub enum GoModuleError {
         "GOPROXY `{0}` provides no HTTP(S) or file module proxy URL; set GOPROXY (default `{DEFAULT_GOPROXY}`)"
     )]
     InvalidProxy(String),
+    #[error(
+        "failed to parse go.work at `{}` via `go work edit -json`: {message}",
+        path.display()
+    )]
+    InvalidGoWork { path: PathBuf, message: String },
     #[error("invalid Go module zip archive: {0}")]
     InvalidZip(String),
     #[error("unsafe Go module zip entry `{entry}`: {reason}")]
@@ -132,18 +139,20 @@ impl GoSum {
     }
 
     /// Loads `go.sum` (and workspace member `go.sum` plus `go.work.sum` when `go.work` exists).
-    pub fn load_from_root(root: &Path) -> Result<Self, GoModuleError> {
+    pub fn load_from_root(root: &Path, go_binary: &Path) -> Result<Self, GoModuleError> {
         let mut sum = Self::default();
         for name in ["go.sum", "go.work.sum"] {
             sum.load_optional_file(&root.join(name))?;
         }
         let go_work = root.join("go.work");
-        if go_work.is_file() {
-            let content =
-                fs::read_to_string(&go_work).map_err(|e| io_err("read go.work", &go_work, e))?;
-            for member in parse_go_work_uses(&content) {
-                sum.load_optional_file(&root.join(member).join("go.sum"))?;
+        match fs::metadata(&go_work) {
+            Ok(_) => {
+                for member in go_work_use_dirs(&go_work, go_binary)? {
+                    sum.load_optional_file(&root.join(member).join("go.sum"))?;
+                }
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_err("stat go.work", &go_work, error)),
         }
         Ok(sum)
     }
@@ -182,48 +191,59 @@ impl GoSum {
     }
 }
 
-/// Extracts `use` directory entries from a `go.work` file.
-fn parse_go_work_uses(content: &str) -> Vec<String> {
-    let mut uses = Vec::new();
-    let mut in_block = false;
-    for raw in content.lines() {
-        let line = raw.split("//").next().unwrap_or_default().trim();
-        if line.is_empty() {
-            continue;
-        }
-        if in_block {
-            if line == ")" {
-                in_block = false;
-            } else if let Some(dir) = unquote_token(line) {
-                uses.push(dir);
-            }
-        } else if let Some(rest) = line.strip_prefix("use")
-            && rest.starts_with(|c: char| c.is_whitespace() || c == '(')
-        {
-            let rest = rest.trim();
-            if rest == "(" {
-                in_block = true;
-            } else if let Some(dir) = unquote_token(rest) {
-                uses.push(dir);
-            }
-        }
-    }
-    uses
+/// JSON schema subset emitted by `go work edit -json`.
+#[derive(Deserialize)]
+struct GoWorkJson {
+    #[serde(rename = "Use")]
+    use_dirs: Option<Vec<GoWorkUse>>,
 }
 
-/// Strips optional Go modfile quotes from a single token.
-fn unquote_token(token: &str) -> Option<String> {
-    let token = token.trim();
-    if token.is_empty() {
-        return None;
+/// One `use` directive emitted by `go work edit -json`.
+#[derive(Deserialize)]
+struct GoWorkUse {
+    #[serde(rename = "DiskPath")]
+    disk_path: String,
+}
+
+/// Extracts `use` directory paths from `go_work` via the managed Go toolchain (`go work edit -json`).
+fn go_work_use_dirs(go_work: &Path, go_binary: &Path) -> Result<Vec<String>, GoModuleError> {
+    let output = Command::new(go_binary)
+        .args(["work", "edit", "-json"])
+        .arg(go_work)
+        .env_clear()
+        .env("GOENV", "off")
+        .env("GOFLAGS", "")
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off")
+        .env("GOTOOLCHAIN", "local")
+        .env("GOWORK", "off")
+        .output()
+        .map_err(|error| GoModuleError::InvalidGoWork {
+            path: go_work.to_owned(),
+            message: format!("failed to run `{}`: {error}", go_binary.display()),
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let message = if stderr.is_empty() {
+            format!("exited with status {}", output.status)
+        } else {
+            stderr
+        };
+        return Err(GoModuleError::InvalidGoWork {
+            path: go_work.to_owned(),
+            message,
+        });
     }
-    let quoted = (token.starts_with('"') && token.ends_with('"'))
-        || (token.starts_with('`') && token.ends_with('`'));
-    Some(if quoted && token.len() >= 2 {
-        token[1..token.len() - 1].to_owned()
-    } else {
-        token.to_owned()
-    })
+    let parsed: GoWorkJson =
+        serde_json::from_slice(&output.stdout).map_err(|error| GoModuleError::InvalidGoWork {
+            path: go_work.to_owned(),
+            message: format!("invalid `go work edit -json` output: {error}"),
+        })?;
+    // Domain default: `go work edit -json` emits `"Use": null` when no `use` directives exist.
+    match parsed.use_dirs {
+        Some(entries) => Ok(entries.into_iter().map(|entry| entry.disk_path).collect()),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// Validates a Go `h1:<base64>` checksum and returns its decoded 32-byte SHA-256 digest.
@@ -260,6 +280,42 @@ pub fn escape_module_path(input: &str) -> String {
         }
     }
     escaped
+}
+
+/// JSON schema subset emitted by `go env -json GOPROXY`.
+#[derive(Deserialize)]
+struct GoEnvJson {
+    #[serde(rename = "GOPROXY")]
+    goproxy: String,
+}
+
+/// Resolves ordered module proxy URLs from `go env -json GOPROXY` via the managed Go toolchain.
+pub fn go_proxy_from_toolchain(go_binary: &Path) -> Result<Vec<String>, GoModuleError> {
+    let output = Command::new(go_binary)
+        .args(["env", "-json", "GOPROXY"])
+        .env("GOTOOLCHAIN", "local")
+        .output()
+        .map_err(|error| {
+            GoModuleError::InvalidProxy(format!(
+                "failed to run `{}` env -json GOPROXY: {error}",
+                go_binary.display()
+            ))
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let message = if stderr.is_empty() {
+            format!("exited with status {}", output.status)
+        } else {
+            stderr
+        };
+        return Err(GoModuleError::InvalidProxy(format!(
+            "`go env -json GOPROXY` failed: {message}"
+        )));
+    }
+    let parsed: GoEnvJson = serde_json::from_slice(&output.stdout).map_err(|error| {
+        GoModuleError::InvalidProxy(format!("invalid `go env -json GOPROXY` output: {error}"))
+    })?;
+    proxy_urls(Some(&parsed.goproxy))
 }
 
 /// Parses `GOPROXY` into ordered proxy base URLs, defaulting to `https://proxy.golang.org`.
