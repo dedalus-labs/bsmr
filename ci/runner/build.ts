@@ -9,6 +9,7 @@ import { always, and, command, eq, expr, type GitHubExpression, github, input, j
 import { runnerAction } from "./action.ts";
 import { providers } from "./api.ts";
 import { installRust } from "./rust.ts";
+import { setupUv } from "../uv.ts";
 
 const checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
 const token = { GH_TOKEN: expr<string>("github.token") };
@@ -22,7 +23,9 @@ export const buildEnvironment = { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_INCREMENTA
 export const macRustPrelude = [
 		{ uses: "actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38", with: { "node-version": "26.5.1" } },
 		{ name: "Verify native Mac architecture", run: command({ file: "node", args: ["-e", "const a = require('node:assert/strict'); a.equal(process.platform, 'darwin'); a.equal(process.arch, 'arm64');"] }) },
-		uses(installRust, { with: {} }),] as const;
+		uses(installRust, { with: {} }),
+		setupUv,
+] as const;
 
 /**
  * Builds BSMR on macOS and runs the native Rust end-to-end checks against it.
