@@ -591,6 +591,91 @@ jobs:
         if: ${{ always() && steps.host_sentinel.outputs.created == 'true' }}
         run: sudo unlink /bsmr-host-sentinel
         shell: bash
+  rust_macos:
+    name: Rust / macOS
+    needs: affected
+    if: ${{ github.repository == 'dedalus-labs/bsmr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.affected.outputs.rust == 'true' }}
+    runs-on: blacksmith-12vcpu-macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26.5.1
+      - name: Verify native Mac architecture
+        run: node -e 'const a = require('"'"'node:assert/strict'"'"'); a.equal(process.platform, '"'"'darwin'"'"'); a.equal(process.arch, '"'"'arm64'"'"');'
+        shell: bash
+      - name: Install Rust tooling
+        uses: ./.github/actions/rust/install
+      - name: Install pinned Rust compiler
+        run: rustup toolchain install nightly-2026-04-11 --profile minimal --no-self-update
+        shell: bash
+      - name: Restore engine cache
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        with:
+          prefix-key: bsmr-v2
+          shared-key: rust
+          cache-bin: false
+          save-if: ${{ false }}
+      - name: Build BSMR
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: cargo build --locked --bin bsmr -j 2
+        shell: bash
+      - name: Install planner compiler
+        run: rustup toolchain install 1.98.0 --profile minimal --no-self-update
+        shell: bash
+      - name: Restore planner cache
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+          RUSTUP_TOOLCHAIN: 1.98.0
+        with:
+          prefix-key: bsmr-v1
+          shared-key: planner
+          cache-bin: false
+          workspaces: tools/cargo -> target
+          save-if: ${{ false }}
+      - name: Build Cargo planner
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: rustup run 1.98.0 cargo build --locked --manifest-path tools/cargo/Cargo.toml --target-dir tools/cargo/target -j 2
+        shell: bash
+      - name: Install Cargo planner
+        run: cp tools/cargo/target/debug/bsmr-cargo target/debug/bsmr-cargo
+        shell: bash
+      - name: Install qualification compiler
+        run: rustup toolchain install 1.97.1 --profile minimal --no-self-update
+        shell: bash
+      - name: Verify compiler archive metadata
+        run: python3 test/rust/catalog.py target/debug/bsmr
+        shell: bash
+      - name: Verify native Rust builds
+        run: node test/native-rust-build.ts target/debug/bsmr
+        shell: bash
+      - name: Verify configured Cargo builds
+        run: node test/rust/configured.ts target/debug/bsmr
+        shell: bash
+      - name: Verify joint Cargo selections
+        run: python3 test/rust/roots.py target/debug/bsmr
+        shell: bash
+      - name: Verify Rust library formats
+        run: node test/rust/libraries.ts target/debug/bsmr
+        shell: bash
+      - name: Verify Cargo integration tests
+        run: python3 test/rust/tests.py target/debug/bsmr
+        shell: bash
   golden_path:
     name: Golden path
     if: ${{ github.repository == 'dedalus-labs/bsmr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -658,6 +743,7 @@ jobs:
       - rust_tests
       - rust_self_host
       - rust_sandbox
+      - rust_macos
       - rust_self_build
     runs-on: ubuntu-24.04
     timeout-minutes: 5

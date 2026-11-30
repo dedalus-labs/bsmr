@@ -33,6 +33,8 @@ pub struct SeatbeltCache {
 
 struct SeatbeltRuntime {
     digest: String,
+    /// `PATH` inside the sandbox: the resolved developer tool directories, then `/usr/bin:/bin`.
+    path: OsString,
     developer_dir: PathBuf,
     xcode_root: PathBuf,
     sdk_root: PathBuf,
@@ -108,6 +110,24 @@ fn probe_seatbelt() -> bsmr_error::Result<SeatbeltRuntime> {
         fs::canonicalize(run_stdout("xcrun", &["--sdk", "macosx", "--show-sdk-path"])?.trim())
             .map_err(|e| SeatbeltError::Toolchain(e.to_string()))?;
 
+    // The `/usr/bin` developer tools are shims that run `xcrun`, which writes a cache in the
+    // per-user temp directory and may start Xcode's plug-in scan, both outside the sandbox.
+    // Resolving the real tools here, unsandboxed, keeps every shim off the sandboxed `PATH`.
+    let mut tools = Vec::new();
+    for tool in ["clang", "python3"] {
+        let found = fs::canonicalize(run_stdout("xcrun", &["--find", tool])?.trim())
+            .map_err(|e| SeatbeltError::Toolchain(e.to_string()))?;
+        tools.push(found);
+    }
+    let mut tool_dirs: Vec<&Path> = tools.iter().filter_map(|t| t.parent()).collect();
+    tool_dirs.dedup();
+    let mut path = OsString::new();
+    for dir in &tool_dirs {
+        path.push(dir);
+        path.push(":");
+    }
+    path.push("/usr/bin:/bin");
+
     let probe_dir = tempfile::Builder::new().prefix("bsmr-sb-").tempdir()?;
     let probe_write = probe_dir.path().join("escape");
     let prof = "(version 1)(deny default)(allow process* sysctl-read file-read-metadata file-map-executable)(allow file-read* (literal \"/\") (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/private/var/db\") (subpath \"/private/preboot\"))";
@@ -139,13 +159,11 @@ fn probe_seatbelt() -> bsmr_error::Result<SeatbeltRuntime> {
     hasher.update(b"bsmr-seatbelt-v1\0");
     hasher.update(std::env::consts::ARCH.as_bytes());
     hasher.update(&fs::read(launcher)?);
-    for (p, args) in [
-        ("/usr/bin/sw_vers", "-buildVersion"),
-        ("/usr/bin/cc", "--version"),
-        ("/usr/bin/python3", "--version"),
-    ] {
-        hasher.update(p.as_bytes());
-        hasher.update(run_stdout(p, &[args])?.as_bytes());
+    hasher.update(run_stdout("/usr/bin/sw_vers", &["-buildVersion"])?.as_bytes());
+    for tool in &tools {
+        let tool = tool.to_string_lossy();
+        hasher.update(tool.as_bytes());
+        hasher.update(run_stdout(&tool, &["--version"])?.as_bytes());
     }
     if let Ok(s) =
         fs::read(sdk.join("SDKSettings.json")).or_else(|_| fs::read(sdk.join("SDKSettings.plist")))
@@ -154,6 +172,7 @@ fn probe_seatbelt() -> bsmr_error::Result<SeatbeltRuntime> {
     }
     Ok(SeatbeltRuntime {
         digest: hasher.finalize().raw_digest().to_string(),
+        path,
         developer_dir: dev,
         xcode_root,
         sdk_root: sdk,
@@ -288,7 +307,11 @@ impl SeatbeltExecutor {
             s
         };
         arguments.extend([
-            OsString::from("PATH=/usr/bin:/bin"),
+            {
+                let mut path = OsString::from("PATH=");
+                path.push(&self.runtime.path);
+                path
+            },
             env("HOME", &real_tmp),
             env("TMPDIR", &real_tmp),
             env("BSMR_SCRATCH_PATH", &real_tmp),

@@ -16,7 +16,7 @@ import { cliReferenceAction } from "./cli-reference.ts";
 import { osvAuditAction } from "./osv-audit.ts";
 import { verifySha256Action } from "./verify-sha256.ts";
 import { typescriptCache } from "./typescript/cache.ts";
-import { buildEnvironment } from "./runner/build.ts";
+import { buildEnvironment, macRustPrelude, macRustSteps } from "./runner/build.ts";
 import ociTools from "../prelude/oci/tools.json" with { type: "json" };
 import { ociCache } from "./oci/cache.ts";
 
@@ -114,6 +114,7 @@ const rustLaneIds = [
 	"rust_tests",
 	"rust_self_host",
 	"rust_sandbox",
+	"rust_macos",
 ] as const;
 const rustAffected = eq(needsOutput("affected", "rust"), "true");
 const selfBuildAffected = eq(needsOutput("affected", "selfBuild"), "true");
@@ -700,6 +701,16 @@ export const ci = workflow({
 					run: command({ file: "sudo", args: ["unlink", "/bsmr-host-sentinel"] }),
 				},
 			],
+		}),
+		rust_macos: job({
+			name: "Rust / macOS",
+			needs: "affected",
+			if: and(trustedCiRun, rustAffected),
+			// An ephemeral hosted VM, never the self-hosted Mac fleet: pull requests run here.
+			"runs-on": "blacksmith-12vcpu-macos-15",
+			"timeout-minutes": 60,
+			permissions: rustPermissions,
+			steps: [checkout, ...macRustPrelude, ...macRustSteps(expr<boolean>("false"))],
 		}),
 		golden_path: job({
 			name: "Golden path",
