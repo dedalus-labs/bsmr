@@ -703,6 +703,11 @@ export const ci = workflow({
 			env: rustEnvironment,
 			steps: [
 				...buildEngine(false),
+				setupGo,
+				{
+					name: "Install uv",
+					run: command({ file: "pipx", args: ["install", "uv==0.13.4"] }),
+				},
 				setupNode,
 				{
 					name: "Run golden path verification",

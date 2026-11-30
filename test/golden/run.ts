@@ -449,7 +449,117 @@ async function stepE2eGoPin(): Promise<void> {
 	);
 }
 
+/**
+ * Run a bsmr command expected to exit non-zero and return its combined diagnostics.
+ *
+ * @param cwd - Project root.
+ * @param args - Subcommand and flags.
+ * @param env - Environment map.
+ * @returns Combined stderr and stdout from the failed command.
+ */
+async function bsmrExpectFailure(
+	cwd: string,
+	args: readonly string[],
+	env: NodeJS.ProcessEnv = baseEnv,
+): Promise<string> {
+	try {
+		const res = await execFileAsync(binary, args, { cwd, env, timeout: 120_000, maxBuffer: 8 * 1024 * 1024 });
+		throw new Error(`expected failure, got exit 0 for: bsmr ${args.join(" ")}\n${res.stdout}\n${res.stderr}`);
+	} catch (error) {
+		const failure = error as { code?: number | string; stdout?: string; stderr?: string; message?: string };
+		if (failure.message?.startsWith("expected failure, got exit 0")) throw error;
+		return [failure.stderr, failure.stdout].filter(Boolean).join("\n");
+	}
+}
+
+/** Exercise the first-hour polyglot walkthrough end to end: init auto-pinning, builds, runs, rebuilds, and errors. */
+async function stepWalkthrough(): Promise<void> {
+	const rustc198 = (await run("rustup", ["which", "--toolchain", "1.98.0", "rustc"], repoRoot, process.env)).stdout.trim();
+	const extraPath = [resolve(rustc198, ".."), join(homedir(), ".local/bin")].join(":");
+	const walkEnv: NodeJS.ProcessEnv = { ...baseEnv, PATH: `${extraPath}:${baseEnv["PATH"] ?? ""}` };
+
+	const missingDir = join(workRoot, "walkthrough-missing-tool");
+	writeFiles(missingDir, {
+		"rs/Cargo.toml": '[package]\nname="rs"\nversion="0.1.0"\nedition="2021"\n',
+		"rs/src/main.rs": "fn main() {}\n",
+	});
+	const missingOut = await bsmrExpectFailure(missingDir, ["init"], { ...baseEnv, PATH: "/nonexistent" });
+	assert.match(missingOut, /missing required toolchain `rustc`/);
+
+	const dir = join(workRoot, "walkthrough");
+	mkdirSync(dir, { recursive: true });
+	await run("git", ["init", "-q"], dir, walkEnv);
+	writeFiles(dir, {
+		"BUILD.bsmr": 'genrule(name="greet", out="greet.txt", cmd="echo hi > $OUT")\n',
+		"hello_rs/Cargo.toml": '[package]\nname="hello_rs"\nversion="0.1.0"\nedition="2021"\n',
+		"hello_rs/src/main.rs": 'fn main(){println!("rust ok");}\n',
+		"hello_go/go.mod": "module example.com/hello\n\ngo 1.26\n",
+		"hello_go/main.go": 'package main\nimport "fmt"\nfunc main(){fmt.Println("go ok")}\n',
+		"hello_py/pyproject.toml": '[project]\nname="hello-py"\nversion="0.1.0"\n',
+		"hello_py/hello_py/__init__.py": 'print("py ok")\n',
+	});
+
+	try {
+		const initOut = (await run(binary, ["init"], dir, walkEnv)).stdout;
+		const pinFiles = [
+			".bsmr", "rust-toolchain.toml", "hello_rs/Cargo.lock", "hello_go/go.mod",
+			"hello_py/pyproject.toml", "pylock.toml", "pylock.build.toml",
+		];
+		for (const file of pinFiles) {
+			assert.ok(initOut.includes(`wrote ${file}`), `bsmr init must report wrote ${file}:\n${initOut}`);
+			assert.ok(existsSync(join(dir, file)), `bsmr init must create ${file}`);
+		}
+		const snapshot = Object.fromEntries(pinFiles.map((file) => [file, readFileSync(join(dir, file), "utf8")]));
+		await run(binary, ["init"], dir, walkEnv);
+		for (const file of pinFiles) {
+			assert.equal(readFileSync(join(dir, file), "utf8"), snapshot[file], `second bsmr init modified ${file}`);
+		}
+
+		// Missing Cargo.lock must name the lockfile path and generating command, never a bare ENOENT.
+		rmSync(join(dir, "hello_rs/Cargo.lock"));
+		const missingLock = await bsmrExpectFailure(dir, ["build", "hello_rs"], walkEnv);
+		assert.match(missingLock, /hello_rs\/Cargo\.lock/);
+		assert.match(missingLock, /cargo generate-lockfile/);
+		writeFileSync(join(dir, "hello_rs/Cargo.lock"), snapshot["hello_rs/Cargo.lock"]!);
+
+		// Cold builds, warm rebuilds, and runs across genrule, Rust, Go, and Python.
+		await run(binary, ["build", "//:greet"], dir, walkEnv);
+		await run(binary, ["build", "//:greet"], dir, walkEnv);
+		await run(binary, ["build", "hello_rs"], dir, walkEnv);
+		await run(binary, ["build", "hello_rs"], dir, walkEnv);
+		assert.equal((await run(binary, ["run", "hello_rs", "--console=none"], dir, walkEnv)).stdout.trim(), "rust ok");
+		await run(binary, ["build", "hello_go"], dir, walkEnv);
+		await run(binary, ["build", "hello_go"], dir, walkEnv);
+		assert.equal((await run(binary, ["run", "//hello_go:bin", "--console=none"], dir, walkEnv)).stdout.trim(), "go ok");
+		await run(binary, ["build", "hello_py"], dir, walkEnv);
+		await run(binary, ["build", "hello_py"], dir, walkEnv);
+
+		const jsonOut = (await run(binary, ["build", "hello_rs", "--show-output=json", "--console=simple"], dir, walkEnv)).stdout.trim();
+		const outputs = JSON.parse(jsonOut) as Record<string, string>;
+		const rsBin = outputs["root//hello_rs:hello_rs"];
+		assert.ok(rsBin && isAbsolute(rsBin) && existsSync(rsBin) && !rsBin.includes("/bsmr-out/"), jsonOut);
+
+		const targets = (await run(binary, ["targets", "//..."], dir, walkEnv)).stdout;
+		for (const expected of ["root//:greet", "root//hello_rs:hello_rs", "root//hello_go:bin", "root//hello_py:hello-py"]) {
+			assert.ok(targets.includes(expected), `targets //... missing ${expected}:\n${targets}`);
+		}
+
+		// Three deliberate user mistakes must fail closed with actionable diagnostics.
+		assert.match(await bsmrExpectFailure(dir, ["build", "//:gret"], walkEnv), /greet/);
+		assert.match(await bsmrExpectFailure(dir, ["build", "hello_rs", "--show-full-json-output"], walkEnv), /--show-output/);
+		assert.match(await bsmrExpectFailure(dir, ["deps", "verify"], walkEnv), /bsmr\.lock/);
+
+		assertCleanTree(dir, [
+			"hello_rs/BUILD.bsmr", "hello_go/BUILD.bsmr", "hello_py/BUILD.bsmr",
+			".bsmr-go-manifests", ".bsmr-go-sdk", ".bsmr-go-tools", "uv.lock", "hello_py/uv.lock",
+		]);
+	} finally {
+		await killQuietly(dir);
+	}
+}
+
 const steps: readonly Readonly<{ name: string; fn: () => Promise<void>; note?: string }>[] = [
+	{ name: "first-hour walkthrough (bsmr init)", fn: stepWalkthrough },
 	{ name: "genrule (bsmr init)", fn: stepGenrule },
 	{ name: "rust (bsmr init)", fn: stepRust },
 	{ name: "go (bsmr init)", fn: stepGo },
