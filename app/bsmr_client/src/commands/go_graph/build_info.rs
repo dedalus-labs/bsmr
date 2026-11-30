@@ -40,7 +40,10 @@ fn push_module(lines: &mut Vec<String>, word: &str, module: &ListedModule) {
         &module.version
     };
     match &module.replace {
-        None => lines.push(format!("{word}\t{}\t{version}\t", module.path)),
+        None => lines.push(format!(
+            "{word}\t{}\t{version}\t{}",
+            module.path, module.sum
+        )),
         Some(replacement) => {
             lines.push(format!("{word}\t{}\t{version}", module.path));
             push_module(lines, "=>", replacement);

@@ -238,7 +238,7 @@ impl StreamingCommand for BuildCommand {
         ctx: &mut ClientCommandContext<'_>,
         events_ctx: &mut EventsCtx,
     ) -> ExitResult {
-        crate::commands::go::ensure_synced_for_patterns(&self.patterns, ctx)?;
+        crate::commands::go::ensure_synced_for_patterns(&self.patterns, ctx).await?;
         let context = ctx.client_context(matches, &self)?;
 
         let result = bsmrd

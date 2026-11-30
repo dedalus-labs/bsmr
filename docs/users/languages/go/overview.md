@@ -24,7 +24,6 @@ build constraints, and `go:embed`; they do not maintain a second dependency
 graph by hand.
 
 ```shell
-go mod vendor
 bsmr go toolchain
 bsmr go sync
 bsmr build //cmd/server:bin
@@ -45,9 +44,10 @@ compile the bootstrap wrapper with the locked archive as a cached action;
 synchronization and builds do not depend on an ambient `go` executable.
 
 Synchronization invokes that SDK's `go list -deps -json -test` with module
-writes, network-backed dependency resolution, ambient `go env -w` state, and
-automatic toolchain switching disabled. It fails if a required dependency is
-neither in the repository nor the standard library. Pass build tags with
+writes, ambient `go env -w` state, and automatic toolchain switching disabled.
+Vendored modules use `-mod=vendor`. Non-vendored modules fetch each `go.sum`
+entry into user state, verify its `h1:` hash, and lower external packages into
+cached `go_module_archive` actions. Pass build tags with
 `--tags`, and opt into host-native cgo file selection with `--cgo`. Tags must
 also be declared in the root configuration so Bessemer can represent them as
 configuration transitions:

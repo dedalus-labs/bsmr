@@ -127,7 +127,8 @@ impl StreamingCommand for RunCommand {
             // and if not print a warning.
             !self.extra_run_args.is_empty() && !ctx.expanded_argv_has_separator();
 
-        crate::commands::go::ensure_synced_for_patterns(std::slice::from_ref(&self.target), ctx)?;
+        crate::commands::go::ensure_synced_for_patterns(std::slice::from_ref(&self.target), ctx)
+            .await?;
         let context = ctx.client_context(matches, &self)?;
         let has_target_universe = !self.target_cfg.target_universe.is_empty();
         // TODO(rafaelc): fail fast on the daemon if the target doesn't have RunInfo

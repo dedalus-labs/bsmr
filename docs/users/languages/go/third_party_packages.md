@@ -12,33 +12,29 @@ title: Third-Party Packages
 # Third-Party Packages
 
 Bessemer treats third-party packages as ordinary graph nodes and action inputs.
-The native frontend currently requires a checked-in vendor tree so frozen graph
-discovery and builds cannot read a mutable module cache or contact a proxy.
+Both vendored and non-vendored Go modules are supported without writing
+generated files into the project tree.
 
-Use the ordinary Go workflow at the explicit dependency-update boundary:
+For non-vendored modules, update `go.mod` and `go.sum` with standard Go
+tooling:
 
 ```shell
 go get example.com/module@v1.2.3
 go mod tidy
-go mod vendor
 bsmr go toolchain
-bsmr go sync
+bsmr build //cmd/server:bin
 ```
 
-Commit `go.mod`, `go.sum`, `vendor/modules.txt`, the selected vendor sources,
-`.bsmr-go-manifests`, and generated Bessemer manifests. CI should run:
+During synchronization, Bessemer checks whether `vendor/modules.txt` exists:
 
-```shell
-bsmr go toolchain --check
-bsmr go sync --check
-```
+- **Vendored modules**: Bessemer runs `go list -mod=vendor` with `GOPROXY=off`
+  and compiles packages from the checked-in `vendor/` tree.
+- **Non-vendored modules**: Bessemer fetches each module recorded in `go.sum`
+  from `GOPROXY` (default `https://proxy.golang.org`) into user state
+  (`~/.bsmr/http-v1/go-h1/` and `~/.bsmr/go-mod-v1/`), verifies every `.mod`
+  and `.zip` archive against its `go.sum` `h1:` digest, runs
+  `go list -mod=readonly` offline against that verified cache, and lowers each
+  external module into a cached, `h1:`-verified `go_module_archive` action.
 
-During synchronization Bessemer selects `-mod=vendor` when
-`vendor/modules.txt` exists. It otherwise uses read-only module mode, disables
-the proxy and checksum database, and rejects any package returned outside the
-repository root. A missing vendored package is therefore a precise error, not a
-network request or an implicit fallback.
-
-Verified module acquisition directly into the CAS is a later RFC 0003
-milestone. Until that lands, vendoring is the only supported third-party source
-boundary for native synchronization.
+A missing `go.sum` entry or `h1:` checksum mismatch fails closed with an error
+naming the affected module and version. Run `go mod tidy` to update `go.sum`.

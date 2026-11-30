@@ -37,6 +37,7 @@ pub mod external_symlink;
 pub mod file_ops;
 pub mod find_buildfile;
 pub mod go_manifests;
+pub mod go_modules;
 pub mod http;
 pub mod ignores;
 pub mod init;

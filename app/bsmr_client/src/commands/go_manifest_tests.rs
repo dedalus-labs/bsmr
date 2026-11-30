@@ -136,6 +136,7 @@ fn synchronizes_into_state_root_without_touching_project_tree() {
         &[],
         false,
         GoTarget::LinuxAmd64,
+        None,
         SyncMode::Check,
     )
     .expect("clean tree passes check");
@@ -149,6 +150,7 @@ fn synchronizes_into_state_root_without_touching_project_tree() {
         &[],
         false,
         GoTarget::LinuxAmd64,
+        None,
         SyncMode::Write,
     )
     .expect("initial sync");
@@ -166,6 +168,7 @@ fn synchronizes_into_state_root_without_touching_project_tree() {
         &[],
         false,
         GoTarget::LinuxAmd64,
+        None,
         SyncMode::Check,
     )
     .expect("generated files are current");
@@ -189,6 +192,7 @@ fn rejects_corrupt_manifest_index() {
         &[],
         false,
         GoTarget::LinuxAmd64,
+        None,
         SyncMode::Write,
     )
     .expect_err("corrupt index must fail closed");
@@ -215,6 +219,7 @@ fn invariant_empty_graph_retires_owned_manifests() {
             &[],
             false,
             GoTarget::LinuxAmd64,
+            None,
             mode,
         )
     };
@@ -266,6 +271,7 @@ fn synchronization_check_binds_the_selected_target() {
         &[],
         false,
         GoTarget::LinuxArm64,
+        None,
         SyncMode::Write,
     )
     .expect("arm64 synchronization");
@@ -277,6 +283,7 @@ fn synchronization_check_binds_the_selected_target() {
         &[],
         false,
         GoTarget::LinuxArm64,
+        None,
         SyncMode::Check,
     )
     .expect("same target is current");
@@ -288,6 +295,7 @@ fn synchronization_check_binds_the_selected_target() {
         &[],
         false,
         GoTarget::LinuxAmd64,
+        None,
         SyncMode::Check,
     )
     .expect_err("another target requires synchronization");

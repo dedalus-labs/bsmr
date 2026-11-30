@@ -55,14 +55,16 @@ fn invariant_labels_start_at_the_cell_package() {
     assert_eq!(graph.packages()[1].dependencies(), ["//tools/lib:lib"]);
 }
 
-/// Confirms module-cache dependencies fail instead of silently escaping the repository.
+/// Confirms unverified external dependencies fail closed without suggesting `go mod vendor`.
 #[test]
-fn rejects_non_vendored_dependencies() {
+fn rejects_unverified_external_dependencies() {
     let error = GoGraph::from_go_list(EXTERNAL_GRAPH.as_bytes(), Path::new("/repo"), "")
-        .expect_err("external package must be vendored");
+        .expect_err("unverified external package must fail closed");
 
-    assert!(error.to_string().contains("go mod vendor"));
-    assert!(error.to_string().contains("example.com/external/pkg"));
+    let message = error.to_string();
+    assert!(!message.contains("go mod vendor"), "{message}");
+    assert!(message.contains("go mod tidy"), "{message}");
+    assert!(message.contains("example.com/external/pkg"), "{message}");
 }
 
 /// Confirms an impossible package cycle fails at the graph boundary.

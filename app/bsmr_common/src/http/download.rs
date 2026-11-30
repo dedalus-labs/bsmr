@@ -170,6 +170,30 @@ pub async fn http_download(
             )
             .await?;
 
+            if let Some(expected_h1) = checksum.go_h1() {
+                let bytes = std::fs::read(destination.as_path())
+                    .map_err(|error| HttpDownloadError::IoError(error.into()))?;
+                let obtained = crate::go_modules::hash_zip(&bytes).map_err(|error| {
+                    drop(std::fs::remove_file(destination.as_path()));
+                    HttpDownloadError::IoError(error.into())
+                })?;
+                if obtained != expected_h1 {
+                    drop(std::fs::remove_file(destination.as_path()));
+                    return Err(HttpDownloadError::InvalidChecksum {
+                        digest_kind: "go_h1",
+                        expected: expected_h1.to_owned(),
+                        obtained,
+                        url: url.to_owned(),
+                        debug: MaybeResponseDebugInfo {
+                            bytes_seen: bytes.len() as u64,
+                            buff: None,
+                            head: None,
+                            is_final: false,
+                        },
+                    });
+                }
+            }
+
             Result::<_, HttpDownloadError>::Ok(digest)
         },
         vec![2, 4, 8].into_iter().map(Duration::from_secs).collect(),

@@ -21,6 +21,7 @@ use bsmr_common::http::checksum::Checksum;
 use bsmr_common::http::download as common_http_download;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
+use bsmr_fs::paths::abs_path::AbsPathBuf;
 use bsmr_http::HttpClient;
 use bsmr_http::retries::HttpError;
 use bsmr_http::retries::HttpErrorForRetry;
@@ -93,4 +94,34 @@ pub async fn http_download(
         fs.set_executable(path)?;
     }
     Ok(digest)
+}
+
+/// Downloads or restores a verified zip archive and extracts `expected_prefix` into `dest_dir`.
+pub async fn http_download_and_extract_zip(
+    client: &HttpClient,
+    fs: &ProjectRoot,
+    digest_config: DigestConfig,
+    dest_dir: &ProjectRelativePath,
+    url: &str,
+    checksum: &Checksum,
+    expected_prefix: &str,
+) -> bsmr_error::Result<()> {
+    let abs_dir = fs.resolve(dest_dir);
+    let temp_zip = AbsPathBuf::try_from(abs_dir.as_path().with_extension("bsmr-zip.tmp"))?;
+    let result = async {
+        common_http_download::http_download(
+            client,
+            &temp_zip,
+            digest_config.cas_digest_config(),
+            url,
+            checksum,
+        )
+        .await?;
+        let bytes = std::fs::read(temp_zip.as_path()).map_err(bsmr_error::Error::from)?;
+        bsmr_common::go_modules::extract_zip_to(&bytes, expected_prefix, abs_dir.as_path())?;
+        Ok(())
+    }
+    .await;
+    drop(std::fs::remove_file(temp_zip.as_path()));
+    result
 }
