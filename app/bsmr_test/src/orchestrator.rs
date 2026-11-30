@@ -481,9 +481,11 @@ impl<'a> BsmrTestOrchestrator<'a> {
                 (true, Some(CommandExecutionKind::Remote { .. }), Some(remote_object)) => {
                     let re_client = self.re_client.clone();
                     let future = async move {
-                        let _unused = re_client
-                            .apply_config(&artifact, &remote_storage_config)
-                            .await;
+                        drop(
+                            re_client
+                                .apply_config(&artifact, &remote_storage_config)
+                                .await,
+                        );
                         (output_name, remote_object)
                     };
                     remote_storage_config_update_futures.push(future);
@@ -2077,11 +2079,12 @@ impl Drop for BsmrTestOrchestrator<'_> {
     fn drop(&mut self) {
         // If we didn't close the sender yet, then notify the receiver that our stream is
         // incomplete.
-        let _ignored = self
-            .results_channel
-            .unbounded_send(Err(bsmr_error::internal_error!(
-                "BsmrTestOrchestrator exited before end-of-tests was received",
-            )));
+        drop(
+            self.results_channel
+                .unbounded_send(Err(bsmr_error::internal_error!(
+                    "BsmrTestOrchestrator exited before end-of-tests was received",
+                ))),
+        );
     }
 }
 

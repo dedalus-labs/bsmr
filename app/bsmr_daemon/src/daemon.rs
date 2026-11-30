@@ -546,14 +546,16 @@ impl DaemonCommand {
                 Err(e) => {
                     // This bit of code cannot relay errors, ignoring that we can't log
                     // a warning is reasonable.
-                    let _ignored = bsmr_client_ctx::eprintln!(
+                    drop(bsmr_client_ctx::eprintln!(
                         "daemon verification failed, forcing shutdown: {:#}",
                         e
-                    );
+                    ));
 
                     // If this is already shutting down, we don't need to do it again.
-                    let _ignored = hard_shutdown_sender
-                        .unbounded_send("Daemon verification failed".to_owned());
+                    drop(
+                        hard_shutdown_sender
+                            .unbounded_send("Daemon verification failed".to_owned()),
+                    );
                 }
             };
 
@@ -566,9 +568,9 @@ impl DaemonCommand {
                     project_root.display(),
                     e
                 );
-                let _ignored = bsmr_client_ctx::eprintln!("{}", msg);
+                drop(bsmr_client_ctx::eprintln!("{}", msg));
 
-                let _ignored = soft_error!(
+                drop(soft_error!(
                     "daemon_project_root_unavailable",
                     bsmr_error!(
                         ErrorTag::MissingProjectRoot,
@@ -578,9 +580,9 @@ impl DaemonCommand {
                     ),
                     quiet: true,
                     task: false,
-                );
+                ));
 
-                let _ignored = hard_shutdown_sender.unbounded_send(msg);
+                drop(hard_shutdown_sender.unbounded_send(msg));
             }
         }
     }

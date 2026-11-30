@@ -1100,18 +1100,6 @@ fn collect_config_metadata_into(config: &BsmrConfig, data: &mut UserComputationD
         }
     }
 
-    fn extract_scuba_defaults(
-        config: &BsmrConfig,
-    ) -> Option<serde_json::Map<String, serde_json::Value>> {
-        let config = config.get(BsmrconfigKeyRef {
-            section: "scuba",
-            property: "defaults",
-        })?;
-        let unescaped_config = shlex::split(config)?.join("");
-        let sample_json: serde_json::Value = serde_json::from_str(&unescaped_config).ok()?;
-        sample_json.get("normals")?.as_object().cloned()
-    }
-
     let mut metadata = StdBsmrHashMap::default();
 
     add_config(
@@ -1124,17 +1112,6 @@ fn collect_config_metadata_into(config: &BsmrConfig, data: &mut UserComputationD
         "repository",
     );
 
-    // Forward string entries from `scuba.defaults.normals` into event metadata. Non-string fields
-    // (such as `ints`) are skipped because the event protocol stores metadata values as strings.
-    if let Some(normals_obj) = extract_scuba_defaults(config) {
-        for (key, value) in normals_obj.iter() {
-            if let Some(value) = value.as_str() {
-                metadata.insert(key.clone(), value.to_owned());
-            }
-        }
-    }
-
-    // Preserve `client.id` metadata while the deprecation check below remains active.
     add_config(
         &mut metadata,
         config,

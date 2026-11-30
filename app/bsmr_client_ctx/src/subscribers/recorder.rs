@@ -575,7 +575,7 @@ impl InvocationRecorder {
         let build_count = paths.and_then(|p| match BuildCountManager::new(p.build_count_dir()) {
             Ok(manager) => Some(manager),
             Err(e) => {
-                let _unused = soft_error!("build_count_init_failed", e);
+                drop(soft_error!("build_count_init_failed", e));
                 None
             }
         });
@@ -1346,7 +1346,7 @@ impl InvocationRecorder {
                     Ok(Some(build_count)) => build_count,
                     Ok(None) => Default::default(),
                     Err(e) => {
-                        let _ignored = soft_error!("build_count_error", e);
+                        drop(soft_error!("build_count_error", e));
                         Default::default()
                     }
                 }
@@ -2429,7 +2429,7 @@ fn process_error_report(error: bsmr_data::ErrorReport) -> bsmr_data::ProcessedEr
     let best_tag = best_tag
         .map_or(
             // If we don't have tags on the errors,
-            // we still want to add a tag to Scuba column.
+            // we still want to emit a fallback telemetry tag.
             ERROR_TAG_UNCLASSIFIED,
             |tag| tag.as_str_name(),
         )

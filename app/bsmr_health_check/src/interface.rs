@@ -38,7 +38,7 @@ pub trait HealthCheck: Send + Sync {
     /// Return value is interpreted as follows:
     /// `None`: Health check cannot run. e.g. not applicable for this command/target
     /// `tag: None and health_issue: None`: Health check ran but nothing to report (all healthy)
-    /// `tag: Some/None and health_issue: Some/None`: The issue could either be reported to user on console, logged to scuba or both.
+    /// `tag: Some/None and health_issue: Some/None`: The issue could either be reported to user on console, recorded in telemetry, or both.
     fn run_check(
         &mut self,
         snapshot: HealthCheckSnapshotData,
@@ -90,7 +90,7 @@ pub struct HealthCheckContext {
     pub experiment_configurations: Option<bsmr_data::SystemInfo>,
 
     /// Test override for slow build threshold (seconds). When set, bypasses
-    /// the normal p99 Scuba lookup and uses this value instead.
+    /// the normal p99 threshold lookup and uses this value instead.
     pub test_slow_build_threshold_secs: Option<u64>,
 }
 

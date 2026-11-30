@@ -47,7 +47,7 @@ pub(crate) async fn check_daemon_oom_killed(
         match cgroup_path_of_bsmr_daemon.strip_prefix("/sys/fs/cgroup/") {
             Some(rel) => rel,
             None => {
-                let _unused = soft_error!(
+                drop(soft_error!(
                     "oom_cgroup_path_unexpected_prefix",
                     bsmr_error::bsmr_error!(
                         bsmr_error::ErrorTag::Environment,
@@ -55,7 +55,7 @@ pub(crate) async fn check_daemon_oom_killed(
                         cgroup_path_of_bsmr_daemon
                     ),
                     quiet: true
-                );
+                ));
                 return Ok(false);
             }
         };
@@ -76,7 +76,7 @@ pub(crate) async fn check_daemon_oom_killed(
     {
         Ok(c) => c,
         Err(e) => {
-            let _unused = soft_error!(
+            drop(soft_error!(
                 "dmesg_oom_detection_failed",
                 bsmr_error::bsmr_error!(
                     bsmr_error::ErrorTag::Environment,
@@ -84,7 +84,7 @@ pub(crate) async fn check_daemon_oom_killed(
                     e
                 ),
                 quiet: true
-            );
+            ));
             return Ok(false);
         }
     };
@@ -93,7 +93,7 @@ pub(crate) async fn check_daemon_oom_killed(
     {
         Ok(Ok(output)) => output,
         Ok(Err(e)) => {
-            let _unused = soft_error!(
+            drop(soft_error!(
                 "dmesg_timeout",
                 bsmr_error::bsmr_error!(
                     bsmr_error::ErrorTag::Environment,
@@ -101,18 +101,18 @@ pub(crate) async fn check_daemon_oom_killed(
                     e
                 ),
                 quiet: true
-            );
+            ));
             return Ok(false);
         }
         Err(_elapsed) => {
-            let _unused = soft_error!(
+            drop(soft_error!(
                 "dmesg_oom_detection_failed",
                 bsmr_error::bsmr_error!(
                     bsmr_error::ErrorTag::Environment,
                     "dmesg timed out after 5 seconds for OOM detection"
                 ),
                 quiet: true
-            );
+            ));
             return Ok(false);
         }
     };

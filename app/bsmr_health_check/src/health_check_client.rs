@@ -69,7 +69,7 @@ impl Drop for StreamingHealthCheckClient {
 
 struct HealthCheckClientInner {
     health_check_service: Box<dyn HealthCheckService>,
-    // Writer to send tags to be logged to scuba.
+    // Writer to send tags to event telemetry.
     tags_sender: Option<Sender<Vec<String>>>,
     // Writer to send health check reports to be displayed to the user.
     display_reports_sender: Option<Sender<Vec<DisplayReport>>>,

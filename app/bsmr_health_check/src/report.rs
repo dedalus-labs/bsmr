@@ -55,7 +55,7 @@ pub struct Report {
     /// Display report to be shown to the user. Some health checks may only log tags.
     pub display_report: Option<DisplayReport>,
 
-    /// Tags to be logged to scuba.
+    /// Tags to be recorded in telemetry.
     pub tag: Option<String>,
 }
 

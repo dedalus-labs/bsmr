@@ -1059,7 +1059,7 @@ impl LocalExecutor {
                 timing.execution_stats = execution_stats;
                 if let Some(cgroup_result) = cgroup_result {
                     if let Some(e) = cgroup_result.error {
-                        let _unused = soft_error!("action_cgroup_error", e);
+                        drop(soft_error!("action_cgroup_error", e));
                     }
                     timing.suspend_duration = cgroup_result.suspend_duration;
                     timing.suspend_count = Some(cgroup_result.suspend_count);
@@ -1818,13 +1818,13 @@ async fn check_inputs(
                                 // We ignore the result here because while we want to tag it, we'd
                                 // prefer to just show the normal error to the user, so we don't
                                 // want to propagate it.
-                                let _ignored = tag_result!(
+                                drop(tag_result!(
                                     "missing_local_inputs",
                                     fs_util::symlink_metadata(&abs_path).categorize_internal().bsmr_error_context("Missing input"),
                                     quiet: true,
                                     task: false,
                                     daemon_materializer_state_is_corrupted: true
-                                );
+                                ));
                             }
                         }
                     }

@@ -182,11 +182,11 @@ impl HasDetailedAggregatedMetrics for DiceComputations<'_> {
                     {
                         Ok(sketches) => Ok((label, sketches)),
                         Err(e) => {
-                            let _ignored = bsmr_core::soft_error!(
+                            drop(bsmr_core::soft_error!(
                                 "artifact_path_sketch_computation_error",
                                 e,
                                 quiet: true
-                            );
+                            ));
                             Ok((label, ArtifactPathSketches::empty()))
                         }
                     }

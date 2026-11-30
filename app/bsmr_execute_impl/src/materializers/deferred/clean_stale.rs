@@ -177,7 +177,7 @@ impl<T: IoHandler> ExtensionCommand<T> for CleanStaleArtifactsExtensionCommand {
         let fut = self
             .cmd
             .create_clean_fut(processor, Some(trace_id), daemon_id);
-        let _ignored = self.sender.send(fut);
+        drop(self.sender.send(fut));
     }
 }
 
@@ -305,7 +305,7 @@ impl CleanStaleArtifactsCommand {
                     params.min_access_time,
                 ),
                 Err(e) => {
-                    let _unused = soft_error!("disk_space_stats", e);
+                    drop(soft_error!("disk_space_stats", e));
                 }
             }
         }

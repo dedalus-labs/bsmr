@@ -2815,7 +2815,6 @@ dependencies = [
  "rand 0.10.3",
  "remote_execution",
  "serde_json",
- "shlex 1.3.0",
  "starlark",
  "starlark_lsp",
  "sync_wrapper",

@@ -673,14 +673,14 @@ impl IoRequest for WriteIoRequest {
         let res = self.execute_inner(project_fs);
 
         // If the materializer has shut down, we ignore this.
-        let _ignored = self.command_sender.send_low_priority(
+        drop(self.command_sender.send_low_priority(
             LowPriorityMaterializerCommand::MaterializationFinished {
                 path: self.path,
                 timestamp: Utc::now(),
                 version: self.version,
                 result: res.dupe().map_err(SharedMaterializingError::Error),
             },
-        );
+        ));
 
         res
     }
@@ -699,13 +699,13 @@ impl IoRequest for CleanIoRequest {
         let res = cleanup_path(project_fs, &self.path);
 
         // If the materializer has shut down, we ignore this.
-        let _ignored = self.command_sender.send_low_priority(
+        drop(self.command_sender.send_low_priority(
             LowPriorityMaterializerCommand::CleanupFinished {
                 path: self.path,
                 version: self.version,
                 result: res.dupe().map_err(SharedMaterializingError::Error),
             },
-        );
+        ));
 
         res
     }

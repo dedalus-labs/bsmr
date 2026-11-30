@@ -1269,7 +1269,7 @@ impl PartitionedInputs<ActionDirectoryBuilder> {
             // - We hit an external symlink, and we can't traverse through those.
             // - The directory structure changed and was a dir is now a leaf, in which case we'll
             // select the leaf but when comparing this to the dir it'll conflict.
-            let _ignored = matching_selector.filter(builder);
+            drop(matching_selector.filter(builder));
 
             Ok(())
         }

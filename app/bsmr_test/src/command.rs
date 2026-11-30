@@ -829,10 +829,12 @@ async fn test_targets(
     // - The executor had not reported end-of-tests. Assuming we didn't crash on our end (in which
     // case we're about to get this Err out of test_statuses), then this will ensure we don't wait
     // forever on the executor to notify us!
-    let _ignored = test_status_sender.unbounded_send(Err(bsmr_error::bsmr_error!(
-        ErrorTag::TestExecutor,
-        "Executor exited without reporting end-of-tests",
-    )));
+    drop(
+        test_status_sender.unbounded_send(Err(bsmr_error::bsmr_error!(
+            ErrorTag::TestExecutor,
+            "Executor exited without reporting end-of-tests",
+        ))),
+    );
 
     // TODO(bobyf, torozco) we can use cancellation handle here instead of liveliness observer
     let (build_target_result, executor_report) = test_server

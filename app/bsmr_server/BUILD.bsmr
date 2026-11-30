@@ -47,7 +47,6 @@ rust_library(
         "bsmr_build//third-party/rust:prost-types",
         "bsmr_build//third-party/rust:rand",
         "bsmr_build//third-party/rust:serde_json",
-        "bsmr_build//third-party/rust:shlex",
         "bsmr_build//third-party/rust:sync_wrapper",
         "bsmr_build//third-party/rust:tokio",
         "bsmr_build//third-party/rust:tokio-stream",
