@@ -12,9 +12,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Stdio;
 
-use bsmr_common::native_toolchains::GoPinParseError;
 use bsmr_common::native_toolchains::go_sdk_metadata_directory;
-use bsmr_common::native_toolchains::parse_go_pin;
 use bsmr_common::python_project::python_init_metadata;
 use bsmr_util::process::background_command;
 use walkdir::WalkDir;
@@ -32,8 +30,6 @@ const SKIP_DIRS: &[&str] = &[
     "target",
     "vendor",
 ];
-const BUILD_SYSTEM: &str =
-    "\n[build-system]\nrequires = [\"setuptools\"]\nbuild-backend = \"setuptools.build_meta\"\n";
 
 /// Fail-closed errors raised while pinning discovered native frontends in `bsmr init`.
 #[derive(Debug, bsmr_error::Error)]
@@ -53,6 +49,8 @@ pub(crate) enum InitPinError {
     InvalidManifest(String, String),
     #[error("failed to access `{}`: {1}", .0.display())]
     Io(PathBuf, String),
+    #[error("`{}` is outside the project root `{}`", .0.display(), .1.display())]
+    OutsideRoot(PathBuf, PathBuf),
 }
 
 /// Scans `repo_root` for native frontends and writes any missing exact pins.
@@ -60,17 +58,27 @@ pub(crate) async fn pin_project(
     repo_root: &Path,
     written: &mut Vec<String>,
 ) -> bsmr_error::Result<()> {
-    let (cargo, go, python) = discover_frontends(repo_root)?;
-    pin_rust(repo_root, &cargo, written)?;
-    pin_go(repo_root, &go, written).await?;
-    pin_python(repo_root, &python, written)?;
+    let frontends = discover_frontends(repo_root)?;
+    pin_rust(repo_root, &frontends.cargo, written)?;
+    pin_go(repo_root, &frontends.go, written).await?;
+    pin_python(repo_root, &frontends.python, written)?;
     Ok(())
+}
+
+/// Project-relative directories that hold each native frontend's root manifest.
+struct Frontends {
+    /// Cargo workspace roots, outermost only.
+    cargo: Vec<PathBuf>,
+    /// Go modules not covered by a `go.work`.
+    go: Vec<PathBuf>,
+    /// Directories holding a `pyproject.toml`.
+    python: Vec<PathBuf>,
 }
 
 /// Walks `repo_root` deterministically to find Cargo, Go, and Python manifests.
 fn discover_frontends(
     repo_root: &Path,
-) -> Result<(Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>), InitPinError> {
+) -> Result<Frontends, InitPinError> {
     let (mut cargo, mut go, mut go_work, mut python) = (
         BTreeSet::new(),
         BTreeSet::new(),
@@ -99,7 +107,7 @@ fn discover_frontends(
         };
         let rel = parent
             .strip_prefix(repo_root)
-            .unwrap_or(Path::new(""))
+            .map_err(|_| InitPinError::OutsideRoot(parent.to_owned(), repo_root.to_owned()))?
             .to_owned();
         match entry.file_name().to_str() {
             Some("Cargo.toml") if !parent.join("reindeer.toml").is_file() => {
@@ -128,7 +136,11 @@ fn discover_frontends(
         .into_iter()
         .filter(|d| !go_work.iter().any(|w| covers(w, d)))
         .collect();
-    Ok((cargo_roots, go_roots, python.into_iter().collect()))
+    Ok(Frontends {
+        cargo: cargo_roots,
+        go: go_roots,
+        python: python.into_iter().collect(),
+    })
 }
 
 /// Writes `rust-toolchain.toml` and missing `Cargo.lock` files for discovered Cargo workspaces.
@@ -142,11 +154,7 @@ fn pin_rust(
         .find(|ws| !has_ancestor_file(repo_root, ws, "rust-toolchain.toml"))
     {
         let needed = display_rel(ws, "Cargo.toml");
-        let channel = parse_rustc_channel(
-            &run_tool("rustc", &["--version"], repo_root, None, &needed)?,
-            repo_root,
-            &needed,
-        )?;
+        let channel = rustc_channel(repo_root, &needed)?;
         let path = repo_root.join("rust-toolchain.toml");
         std::fs::write(&path, format!("[toolchain]\nchannel = \"{channel}\"\n"))
             .map_err(|e| InitPinError::Io(path, e.to_string()))?;
@@ -188,28 +196,19 @@ async fn pin_go(
         let version = match &detected {
             Some(v) => v.clone(),
             None => {
-                let parsed =
-                    parse_go_version(&run_tool("go", &["version"], repo_root, None, &needed)?)?;
-                detected = Some(parsed.clone());
-                parsed
+                let found = go_version(repo_root, &needed)?;
+                detected = Some(found.clone());
+                found
             }
         };
-        let path = dir.join("go.mod");
-        let source = std::fs::read_to_string(&path)
-            .map_err(|e| InitPinError::Io(path.clone(), e.to_string()))?;
-        let updated = insert_after(&source, &format!("toolchain go{version}"), true, |l| {
-            l.trim_start().starts_with("go ") || l.trim_start().starts_with("go\t")
-        });
-        match parse_go_pin(&updated) {
-            Ok(Some(p)) if p == version => {}
-            Ok(_) | Err(GoPinParseError::InvalidPin) => {
+        run_tool("go", &["mod", "edit", &format!("-toolchain=go{version}")], &dir, None, &needed)?;
+        match go_toolchain::module_pin(&dir) {
+            Ok(_) => {}
+            Err(GoToolchainError::ModulePin(_)) => {
                 return Err(InitPinError::GoVersionTooOld(needed, version).into());
             }
-            Err(GoPinParseError::Syntax(msg)) => {
-                return Err(InitPinError::InvalidManifest(needed, msg).into());
-            }
+            Err(error) => return Err(error.into()),
         }
-        std::fs::write(&path, &updated).map_err(|e| InitPinError::Io(path, e.to_string()))?;
         written.push(needed);
         go_toolchain::select_metadata(&go_sdk_metadata_directory()?, &version).await?;
     }
@@ -230,7 +229,7 @@ fn pin_python(
     for pkg in packages {
         let path = join_rel(repo_root, pkg).join("pyproject.toml");
         let rel = display_rel(pkg, "pyproject.toml");
-        let mut source = std::fs::read_to_string(&path)
+        let source = std::fs::read_to_string(&path)
             .map_err(|e| InitPinError::Io(path.clone(), e.to_string()))?;
         let meta = python_init_metadata(&source)
             .map_err(|e| InitPinError::InvalidManifest(rel.clone(), e.to_string()))?;
@@ -238,37 +237,30 @@ fn pin_python(
         if meta.has_project {
             project_paths.push(path.to_string_lossy().into_owned());
         }
+        let mut doc: toml_edit::DocumentMut = source
+            .parse()
+            .map_err(|e: toml_edit::TomlError| InitPinError::InvalidManifest(rel.clone(), e.to_string()))?;
         let mut changed = false;
         if meta.needs_requires_python {
             let series = match &detected {
                 Some(s) => s.clone(),
                 None => {
-                    let parsed = parse_python_series(&run_tool(
-                        "python3",
-                        &["--version"],
-                        repo_root,
-                        None,
-                        &rel,
-                    )?)?;
-                    detected = Some(parsed.clone());
-                    parsed
+                    let found = python_series(repo_root, &rel)?;
+                    detected = Some(found.clone());
+                    found
                 }
             };
-            source = insert_after(
-                &source,
-                &format!("requires-python = \">={series}\""),
-                false,
-                |l| l.trim() == "[project]",
-            );
+            doc["project"]["requires-python"] = toml_edit::value(format!(">={series}"));
             changed = true;
         }
         if meta.needs_build_system {
-            if !source.ends_with('\n') {
-                source.push('\n');
-            }
-            source.push_str(BUILD_SYSTEM);
+            let mut build_system = toml_edit::Table::new();
+            build_system["requires"] = toml_edit::value(toml_edit::Array::from_iter(["setuptools"]));
+            build_system["build-backend"] = toml_edit::value("setuptools.build_meta");
+            doc["build-system"] = toml_edit::Item::Table(build_system);
             changed = true;
         }
+        let source = doc.to_string();
         if changed {
             std::fs::write(&path, &source).map_err(|e| InitPinError::Io(path, e.to_string()))?;
             written.push(rel);
@@ -341,92 +333,69 @@ fn pin_python(
     Ok(())
 }
 
-/// Parses an exact rustup channel from `rustc --version` output.
-fn parse_rustc_channel(output: &str, cwd: &Path, needed: &str) -> Result<String, InitPinError> {
-    let mut parts = output.split_whitespace();
-    if let (Some("rustc"), Some(ver)) = (parts.next(), parts.next()) {
-        if is_three_part(ver) {
-            return Ok(ver.to_owned());
-        }
-        if ver.ends_with("-nightly") {
-            let active = run_tool("rustup", &["show", "active-toolchain"], cwd, None, needed)?;
-            let date: String = active
-                .split_whitespace()
-                .next()
-                .and_then(|t| t.strip_prefix("nightly-"))
-                .map(|s| s.chars().take(10).collect())
-                .unwrap_or_default();
-            if date.len() == 10 && date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-' {
-                return Ok(format!("nightly-{date}"));
-            }
-        }
+/// Reads the exact channel of the `rustc` on PATH for `rust-toolchain.toml`.
+fn rustc_channel(cwd: &Path, needed: &str) -> Result<String, InitPinError> {
+    let verbose = run_tool("rustc", &["-vV"], cwd, None, needed)?;
+    let release = verbose
+        .lines()
+        .find_map(|line| line.strip_prefix("release: "))
+        .ok_or_else(|| InitPinError::InvalidVersion("rustc", verbose.trim().to_owned()))?;
+    let version = semver::Version::parse(release.trim())
+        .map_err(|_| InitPinError::InvalidVersion("rustc", release.to_owned()))?;
+    if version.pre.is_empty() {
+        return Ok(version.to_string());
     }
-    Err(InitPinError::InvalidVersion(
-        "rustc",
-        output.trim().to_owned(),
-    ))
-}
-
-/// Parses an exact `1.X.Y` Go release from `go version` output.
-fn parse_go_version(output: &str) -> Result<String, InitPinError> {
-    output
+    // A nightly's channel is a date that only rustup reports.
+    let active = run_tool("rustup", &["show", "active-toolchain"], cwd, None, needed)?;
+    active
         .split_whitespace()
-        .find_map(|p| {
-            p.strip_prefix("go")
-                .filter(|v| v.starts_with("1.") && is_three_part(v))
-        })
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| InitPinError::InvalidVersion("go", output.trim().to_owned()))
+        .next()
+        .and_then(nightly_channel)
+        .ok_or_else(|| InitPinError::InvalidVersion("rustup", active.trim().to_owned()))
 }
 
-/// Parses `major.minor` from `python3 --version` output.
-fn parse_python_series(output: &str) -> Result<String, InitPinError> {
-    let mut nums = output
-        .split_whitespace()
-        .nth(1)
-        .unwrap_or_default()
-        .split('.');
-    if let (Some(maj), Some(min)) = (nums.next(), nums.next())
-        && maj.parse::<u64>().is_ok()
-        && min.parse::<u64>().is_ok()
-    {
-        return Ok(format!("{maj}.{min}"));
-    }
-    Err(InitPinError::InvalidVersion(
-        "python3",
-        output.trim().to_owned(),
-    ))
+/// Returns `nightly-YYYY-MM-DD` from a rustup toolchain name such as `nightly-2026-04-11-x86_64-unknown-linux-gnu`.
+fn nightly_channel(toolchain: &str) -> Option<String> {
+    let date = toolchain.strip_prefix("nightly-")?.get(..10)?;
+    let mut parts = date.split('-');
+    let is_date = matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(y), Some(m), Some(d)) if y.len() == 4 && m.len() == 2 && d.len() == 2
+            && [y, m, d].iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
+    );
+    is_date.then(|| format!("nightly-{date}"))
 }
 
-/// Returns whether `version` is three canonical dot-separated decimal integers.
-fn is_three_part(version: &str) -> bool {
-    let mut p = version.split('.');
-    matches!((p.next(), p.next(), p.next(), p.next()), (Some(a), Some(b), Some(c), None) if [a, b, c].into_iter().all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())))
+/// Reads the exact `X.Y.Z` release of the `go` on PATH.
+fn go_version(cwd: &Path, needed: &str) -> Result<String, InitPinError> {
+    let reported = run_tool("go", &["env", "GOVERSION"], cwd, None, needed)?;
+    let version = reported
+        .trim()
+        .strip_prefix("go")
+        .and_then(|v| semver::Version::parse(v).ok())
+        .ok_or_else(|| InitPinError::InvalidVersion("go", reported.trim().to_owned()))?;
+    Ok(version.to_string())
 }
 
-/// Inserts `addition` right after the first line matching `anchor`, optionally appending at EOF.
-fn insert_after(
-    source: &str,
-    addition: &str,
-    append: bool,
-    anchor: impl Fn(&str) -> bool,
-) -> String {
-    let mut out = String::with_capacity(source.len() + addition.len() + 2);
-    let mut inserted = false;
-    for line in source.lines() {
-        out.push_str(line);
-        out.push('\n');
-        if !inserted && anchor(line) {
-            out.push_str(addition);
-            out.push('\n');
-            inserted = true;
-        }
-    }
-    if !inserted && append {
-        out.push_str(addition);
-        out.push('\n');
-    }
-    out
+/// Reports the interpreter's version as JSON, so no version text is parsed here.
+const PYTHON_VERSION_SCRIPT: &str = include_str!("init_pins/python_version.py");
+
+/// The version `init_pins/python_version.py` prints.
+#[derive(serde::Deserialize)]
+struct PythonVersion {
+    /// `sys.version_info.major`.
+    major: u32,
+    /// `sys.version_info.minor`.
+    minor: u32,
+}
+
+/// Reads the `major.minor` series of the `python3` on PATH.
+fn python_series(cwd: &Path, needed: &str) -> Result<String, InitPinError> {
+    let script = PYTHON_VERSION_SCRIPT.as_bytes();
+    let output = run_tool("python3", &["-I", "-"], cwd, Some(script), needed)?;
+    let version: PythonVersion = serde_json::from_str(&output)
+        .map_err(|e| InitPinError::InvalidVersion("python3", e.to_string()))?;
+    Ok(format!("{}.{}", version.major, version.minor))
 }
 
 /// Returns whether `file_name` exists in `rel` or any ancestor up to `repo_root`.

@@ -195,6 +195,7 @@ rustls-pki-types = { version = "1.14.0", features = ["alloc", "std"] }
 rustix = { version = "1.1.4", features = ["fs", "net", "process"] }
 rustyline = { version = "18.0.0", features = ["derive"] }
 scopeguard = "1.2.0"
+semver = "1.0.28"
 sequence_trie = { version = "0.3.6", features = ["serde"] }
 serde = { version = "1.0.219", features = ["derive", "rc"] }
 serde_json = { version = "1.0.140", features = ["raw_value"] }
@@ -234,6 +235,7 @@ tokio-rustls = { version = "0.26.4", default-features = false, features = ["logg
 tokio-stream = { version = "0.1.18", features = ["fs", "io-util", "net", "signal", "sync", "time"] }
 tokio-util = { version = "0.7.18", features = ["full"] }
 toml = { version = "0.9.12", features = ["preserve_order"] }
+toml_edit = "0.25.13"
 tonic = { version = "0.14.5", features = ["codegen", "gzip", "tls-native-roots", "tls-ring", "tls-webpki-roots", "transport"] }
 tonic-build = "0.14.5"
 tonic-prost = "0.14.5"

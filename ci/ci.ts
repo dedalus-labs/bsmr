@@ -66,6 +66,11 @@ const setupGo = {
 	uses: "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
 	with: { "go-version": "1.26.7", cache: false },
 } as const;
+const setupUv = {
+	name: "Set up uv",
+	uses: "astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d",
+	with: { version: "0.13.10", "enable-cache": false },
+} as const;
 const rustToolchain = "nightly-2026-04-11";
 const installRust = {
 	name: "Install pinned Rust toolchain",
@@ -427,6 +432,7 @@ export const ci = workflow({
 					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_clean_checkout.py"] }),
 				},
 				setupGo,
+				setupUv,
 				{
 					name: "Verify first-run init builds",
 					run: command({ file: "python3", args: ["test/init/first_run.py", "target/debug/bsmr"] }),
