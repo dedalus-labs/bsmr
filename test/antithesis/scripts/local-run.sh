@@ -51,7 +51,7 @@ echo "==> Testing eventually rule directly"
 docker compose down -v >/dev/null 2>&1 || true
 DISABLE_EVENTUALLY=0 EVENTUALLY_AFTER_SECS=25 docker compose up -d
 docker compose exec -T driver /opt/antithesis/test/v1/main/first_start_workload
-timeout 300 sh -c 'until [ "$(docker inspect -f "{{.State.Running}}" driver 2>/dev/null)" = "false" ]; do sleep 2; done'
+timeout 420 sh -c 'until [ "$(docker inspect -f "{{.State.Running}}" driver 2>/dev/null)" = "false" ]; do sleep 2; done'
 exit_code="$(docker inspect -f '{{.State.ExitCode}}' driver)"
 docker compose cp driver:/tmp/sdk.jsonl "${OUT_DIR}/sdk-eventually.jsonl"
 echo "Eventually driver exit code: ${exit_code}"

@@ -15,7 +15,7 @@ REPO_ROOT="$(cd "${HARNESS_DIR}/../.." && pwd)"
 FAULT_TOLERANCE="${1:?usage: launch.sh <resilient|high_availability> <max-compute-hours> [run-name]}"
 MAX_COMPUTE_HOURS="${2:?usage: launch.sh <resilient|high_availability> <max-compute-hours> [run-name]}"
 RUN_NAME="${3:-bsmr-reapi-${FAULT_TOLERANCE}}"
-COMMIT_SHA="$(git -C "${REPO_ROOT}" rev-parse --short HEAD)"
+COMMIT_SHA="${COMMIT_SHA:-$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo unknown)}"
 
 snouty validate "${HARNESS_DIR}/config" --timeout 5m
 

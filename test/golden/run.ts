@@ -37,9 +37,9 @@ const baseEnv: NodeJS.ProcessEnv = {
 	HOME: isolatedHome,
 	RUSTUP_HOME: process.env["RUSTUP_HOME"] ?? join(homedir(), ".rustup"),
 	CARGO_HOME: process.env["CARGO_HOME"] ?? join(homedir(), ".cargo"),
-	BSMR_LOCAL_CACHE_DIR: actionCacheDir,
-	BSMR_HTTP_CACHE_DIR: httpCacheDir,
-	XDG_CACHE_HOME: xdgCacheDir,
+	BSMR_LOCAL_CACHE_DIR: process.env["BSMR_LOCAL_CACHE_DIR"] ?? actionCacheDir,
+	BSMR_HTTP_CACHE_DIR: process.env["BSMR_HTTP_CACHE_DIR"] ?? httpCacheDir,
+	XDG_CACHE_HOME: process.env["XDG_CACHE_HOME"] ?? xdgCacheDir,
 };
 delete baseEnv["BSMR_ISOLATION_DIR"];
 delete baseEnv["RUSTFLAGS"];

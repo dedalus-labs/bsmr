@@ -48,7 +48,7 @@ echo "==> Building Antithesis-instrumented client image"
 docker build --platform linux/amd64 \
 	-f "${HARNESS_DIR}/client/Dockerfile" \
 	-t bsmr-antithesis-client:latest \
-	"${HARNESS_DIR}"
+	"${REPO_ROOT}"
 
 echo "==> Building Antithesis-instrumented driver image"
 docker build --platform linux/amd64 \

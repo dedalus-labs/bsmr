@@ -8,7 +8,7 @@
 #[cfg(all(target_os = "linux", feature = "antithesis"))]
 use antithesis_instrumentation as _;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -38,10 +38,11 @@ const ALL_TARGETS: &[&str] = &[
     "//genrule:stage3",
 ];
 const REMOTE_ONLY_TARGETS: &[&str] = &["//rust:app", "//go:app", "//genrule:stage1"];
-const MAX_IN_FLIGHT_PER_CLIENT: usize = 6;
+const MAX_IN_FLIGHT_PER_CLIENT: usize = 8;
 const RULE_BUILD_WAIT: Duration = Duration::from_secs(20);
 const RULE_SHORT_WAIT: Duration = Duration::from_secs(5);
-const EVENTUALLY_DEADLINE: Duration = Duration::from_secs(180);
+const GOLDEN_CALL_WAIT: Duration = Duration::from_secs(210);
+const EVENTUALLY_DEADLINE: Duration = Duration::from_secs(240);
 
 /// Reference digest and size computed by a local-only build of a commit and target.
 #[derive(Clone, Debug)]
@@ -65,6 +66,9 @@ enum OpMeta {
     },
     Clean,
     SigkillDaemon {
+        client: String,
+    },
+    Golden {
         client: String,
     },
     Health,
@@ -121,6 +125,7 @@ impl WaitSlot {
 /// Shared model judging all responses asynchronously as they arrive on client reader threads.
 struct Model {
     references: HashMap<(String, String), ExpectedArtifact>,
+    baseline_golden_steps: Mutex<BTreeSet<String>>,
     active_ops: Mutex<HashMap<u64, OpMeta>>,
     pending_post_kill: Mutex<HashMap<String, String>>,
     last_kill_at: Mutex<HashMap<String, Instant>>,
@@ -131,11 +136,27 @@ impl Model {
     fn new(references: HashMap<(String, String), ExpectedArtifact>) -> Self {
         Self {
             references,
+            baseline_golden_steps: Mutex::new(BTreeSet::new()),
             active_ops: Mutex::new(HashMap::new()),
             pending_post_kill: Mutex::new(HashMap::new()),
             last_kill_at: Mutex::new(HashMap::new()),
             workload_active: AtomicBool::new(false),
         }
+    }
+
+    fn set_baseline_golden_steps(&self, steps: BTreeSet<String>) {
+        let mut guard = self
+            .baseline_golden_steps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = steps;
+    }
+
+    fn get_baseline_golden_steps(&self) -> BTreeSet<String> {
+        self.baseline_golden_steps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Registers an operation before dispatch and marks overlapping builds of the same commit.
@@ -255,7 +276,121 @@ impl Model {
                     }
                 }
             }
+            OpMeta::Golden { client } => {
+                self.judge_golden(&client, outcome);
+            }
             OpMeta::Clean | OpMeta::Health => {}
+        }
+    }
+
+    /// Evaluates Property 7 on one completed `test/golden/run.ts` iteration under faults.
+    fn judge_golden(&self, client: &str, outcome: ClientOutcome) {
+        let baseline = self.get_baseline_golden_steps();
+        if baseline.is_empty() {
+            return;
+        }
+        match outcome {
+            ClientOutcome::Ok(val) => {
+                let top_panicked = val
+                    .get("panicked")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let top_signal = val.get("signal").and_then(Value::as_i64);
+                let steps = val
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+
+                if steps.is_empty() {
+                    assert_always!(
+                        !top_panicked && top_signal.is_none(),
+                        "failed golden-path step under faults exits without panic or crash signal",
+                        &json!({ "client": client, "val": val })
+                    );
+                    return;
+                }
+
+                let mut seen_baseline = 0usize;
+                let mut passed_baseline = 0usize;
+                for step in &steps {
+                    let name = step.get("name").and_then(Value::as_str).unwrap_or("");
+                    if !baseline.contains(name) {
+                        continue;
+                    }
+                    seen_baseline += 1;
+                    let ok = step.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                    let seconds = step.get("seconds").and_then(Value::as_f64).unwrap_or(0.0);
+                    if ok {
+                        passed_baseline += 1;
+                        assert_sometimes!(
+                            true,
+                            "a baseline-passing golden-path step succeeds under faults",
+                            &json!({ "client": client, "step": name, "seconds": seconds })
+                        );
+                    } else {
+                        let wrong_output = step
+                            .get("wrong_output")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true);
+                        let panicked = step
+                            .get("panicked")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true)
+                            || top_panicked;
+                        let has_clear_error = step
+                            .get("has_clear_error")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let error = step.get("error").and_then(Value::as_str).unwrap_or("");
+
+                        assert_always!(
+                            !wrong_output,
+                            "golden-path step never produces wrong outputs under faults",
+                            &json!({ "client": client, "step": name, "error": error })
+                        );
+                        assert_always!(
+                            !panicked,
+                            "failed golden-path step under faults exits without panic or crash signal",
+                            &json!({ "client": client, "step": name, "error": error })
+                        );
+                        assert_always!(
+                            has_clear_error,
+                            "failed golden-path step under faults reports a clear error message",
+                            &json!({ "client": client, "step": name })
+                        );
+                        assert_sometimes!(
+                            true,
+                            "a baseline-passing golden-path step fails cleanly under faults",
+                            &json!({ "client": client, "step": name })
+                        );
+                    }
+                }
+
+                if seen_baseline == baseline.len() && passed_baseline == baseline.len() {
+                    assert_sometimes!(
+                        true,
+                        "a full golden-path iteration passes all baseline steps under faults",
+                        &json!({ "client": client, "passed": passed_baseline })
+                    );
+                }
+            }
+            ClientOutcome::Failed(val) => {
+                let panicked = val
+                    .get("panicked")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let signal = val.get("signal").and_then(Value::as_i64);
+                let stderr = val.get("stderr").and_then(Value::as_str).unwrap_or("");
+                assert_always!(
+                    !panicked && signal.is_none(),
+                    "failed golden-path step under faults exits without panic or crash signal",
+                    &json!({ "client": client, "signal": signal, "stderr": stderr })
+                );
+            }
+            ClientOutcome::Unknown(_err) => {
+                // Timeouts / container pauses are allowed under faults.
+            }
         }
     }
 
@@ -313,8 +448,23 @@ impl Model {
                     return;
                 };
 
-                let mut all_match_reference = !outputs.is_empty();
+                let report_error = val.get("report_error").and_then(Value::as_str);
+                let mut all_match_reference = outputs.len() >= targets.len() && !outputs.is_empty();
                 let mut all_match_declared = true;
+
+                if outputs.len() < targets.len() {
+                    assert_always!(
+                        false,
+                        "successful build outputs match reference local build bytes",
+                        &json!({
+                            "client": client,
+                            "commit": commit,
+                            "reason": "fewer outputs than requested targets",
+                            "requested_targets": targets,
+                            "output_keys": outputs.keys().collect::<Vec<_>>(),
+                        })
+                    );
+                }
 
                 for (raw_target, art_val) in outputs {
                     let norm_target = normalize_target(raw_target);
@@ -328,51 +478,50 @@ impl Model {
                         .unwrap_or(0);
                     let declared_digest = art_val.get("declared_digest").and_then(Value::as_str);
 
-                    if let Some(expected) = self
+                    let expected = self
                         .references
-                        .get(&(commit.to_owned(), norm_target.clone()))
-                    {
-                        let matches_ref =
-                            actual_sha256 == expected.sha256 && actual_size == expected.size;
-                        if !matches_ref {
-                            all_match_reference = false;
-                        }
-                        assert_always!(
-                            matches_ref,
-                            "successful build outputs match reference local build bytes",
-                            &json!({
-                                "client": client,
-                                "commit": commit,
-                                "target": norm_target,
-                                "mode": mode,
-                                "remote_cache_hits": remote_cache_hits,
-                                "expected_sha256": expected.sha256,
-                                "expected_size": expected.size,
-                                "actual_sha256": actual_sha256,
-                                "actual_size": actual_size,
-                            })
-                        );
+                        .get(&(commit.to_owned(), norm_target.clone()));
+                    let matches_ref = expected
+                        .is_some_and(|exp| actual_sha256 == exp.sha256 && actual_size == exp.size);
+                    if !matches_ref {
+                        all_match_reference = false;
                     }
+                    assert_always!(
+                        matches_ref,
+                        "successful build outputs match reference local build bytes",
+                        &json!({
+                            "client": client,
+                            "commit": commit,
+                            "target": norm_target,
+                            "mode": mode,
+                            "remote_cache_hits": remote_cache_hits,
+                            "expected_sha256": expected.map(|e| e.sha256.as_str()),
+                            "expected_size": expected.map(|e| e.size),
+                            "actual_sha256": actual_sha256,
+                            "actual_size": actual_size,
+                        })
+                    );
 
-                    if let Some(declared) = declared_digest {
-                        let actual_digest = format!("{actual_sha256}:{actual_size}");
-                        let matches_decl = declared == actual_digest;
-                        if !matches_decl {
-                            all_match_declared = false;
-                        }
-                        assert_always!(
-                            matches_decl,
-                            "materialized output bytes match action declared output digest",
-                            &json!({
-                                "client": client,
-                                "commit": commit,
-                                "target": norm_target,
-                                "declared_digest": declared,
-                                "actual_digest": actual_digest,
-                                "remote_cache_hits": remote_cache_hits,
-                            })
-                        );
+                    // Every built target must appear in --build-report with a matching declared digest.
+                    let actual_digest = format!("{actual_sha256}:{actual_size}");
+                    let matches_decl = declared_digest == Some(actual_digest.as_str());
+                    if !matches_decl {
+                        all_match_declared = false;
+                        all_match_reference = false;
                     }
+                    assert_always!(
+                        matches_decl,
+                        "materialized output bytes match action declared output digest",
+                        &json!({
+                            "client": client,
+                            "commit": commit,
+                            "target": norm_target,
+                            "declared_digest": declared_digest,
+                            "actual_digest": actual_digest,
+                            "report_error": report_error,
+                            "remote_cache_hits": remote_cache_hits,
+                        })
+                    );
                 }
 
                 // Property 2: remote cache hit integrity.
@@ -905,7 +1054,7 @@ struct BsmrWorkload {
     started_at: Instant,
     disable_eventually: bool,
     eventually_after_secs: Option<u64>,
-    eventually_started: AtomicBool,
+    eventually_started: Arc<AtomicBool>,
 }
 
 impl BsmrWorkload {
@@ -1029,6 +1178,50 @@ impl BsmrWorkload {
                 "with faults paused a build completes with correct outputs",
                 &json!({ "clients": details })
             );
+
+            // Verify every baseline golden-path step completes cleanly once faults stop.
+            let baseline = self.model.get_baseline_golden_steps();
+            if !baseline.is_empty() {
+                let client = self.pool.clients[0].clone();
+                let res = self.pool.call(
+                    &client,
+                    "run_golden",
+                    json!({}),
+                    OpMeta::Golden { client: client.clone() },
+                    Duration::from_secs(240),
+                );
+                let (golden_ok, observed) = match res {
+                    CallResult::Done(ClientOutcome::Ok(val)) => {
+                        let mut map = BTreeMap::new();
+                        if let Some(steps) = val.get("steps").and_then(Value::as_array) {
+                            for step in steps {
+                                if let Some(name) = step.get("name").and_then(Value::as_str) {
+                                    let ok = step.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                                    map.insert(name.to_owned(), ok);
+                                }
+                            }
+                        }
+                        let all_pass = baseline
+                            .iter()
+                            .all(|name| map.get(name).copied().unwrap_or(false));
+                        (all_pass, json!(map))
+                    }
+                    other => (
+                        false,
+                        json!({ "status": format!("{:?}", matches!(other, CallResult::Done(_))) }),
+                    ),
+                };
+                let baseline_vec: Vec<String> = baseline.into_iter().collect();
+                assert_always!(
+                    golden_ok,
+                    "with faults paused all baseline golden-path steps complete cleanly",
+                    &json!({
+                        "client": client,
+                        "baseline": baseline_vec,
+                        "observed": observed,
+                    })
+                );
+            }
         }
 
         eprintln!("[driver] eventually: ending timeline");
@@ -1051,7 +1244,7 @@ fn verify_outputs_against_ref(
     for (raw_target, art_val) in outputs {
         let norm = normalize_target(raw_target);
         let Some(expected) = references.get(&(commit.to_owned(), norm)) else {
-            continue;
+            return false;
         };
         let sha = art_val
             .get("actual_sha256")
@@ -1061,7 +1254,10 @@ fn verify_outputs_against_ref(
             .get("actual_size")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        if sha != expected.sha256 || size != expected.size {
+        let declared = art_val.get("declared_digest").and_then(Value::as_str);
+        let actual_digest = format!("{sha}:{size}");
+        if sha != expected.sha256 || size != expected.size || declared != Some(actual_digest.as_str())
+        {
             return false;
         }
     }
@@ -1431,11 +1627,61 @@ fn main(tc: TestCase) {
         }
     }
 
+    // 4b. Establish the fault-free golden-path baseline by running test/golden/run.ts once on client1.
+    let mut baseline_golden_steps = BTreeSet::new();
+    let mut baseline_failed_steps = Vec::new();
+    for attempt in 1..=3 {
+        let res = pool.call(
+            &clients[0],
+            "run_golden",
+            json!({}),
+            OpMeta::Golden {
+                client: clients[0].clone(),
+            },
+            Duration::from_secs(240),
+        );
+        if let CallResult::Done(ClientOutcome::Ok(val)) = res {
+            if let Some(steps) = val.get("steps").and_then(Value::as_array) {
+                baseline_golden_steps.clear();
+                baseline_failed_steps.clear();
+                for step in steps {
+                    let Some(name) = step.get("name").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if step.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+                        baseline_golden_steps.insert(name.to_owned());
+                    } else {
+                        baseline_failed_steps.push(name.to_owned());
+                    }
+                }
+                if !baseline_golden_steps.is_empty() {
+                    break;
+                }
+            }
+        }
+        eprintln!("[driver] golden baseline attempt {attempt} did not yield passing steps; retrying");
+        thread::sleep(Duration::from_secs(2));
+    }
+    assert!(
+        !baseline_golden_steps.is_empty(),
+        "golden-path baseline with faults paused produced zero passing steps"
+    );
+    eprintln!(
+        "[driver] golden-path baseline: {} passing ({:?}), {} non-passing ({:?})",
+        baseline_golden_steps.len(),
+        baseline_golden_steps,
+        baseline_failed_steps.len(),
+        baseline_failed_steps
+    );
+    model.set_baseline_golden_steps(baseline_golden_steps.clone());
+    let baseline_vec: Vec<String> = baseline_golden_steps.into_iter().collect();
+
     // 5. Report setup complete so Antithesis snapshots the ready cluster.
     antithesis_sdk::lifecycle::setup_complete(&json!({
         "clients": clients,
         "commits": COMMITS,
         "targets": ALL_TARGETS,
+        "golden_baseline_steps": baseline_vec,
     }));
 
     // 6. Wait for `/workload-active` created by `first_start_workload` when fuzzing begins.
@@ -1445,6 +1691,34 @@ fn main(tc: TestCase) {
     model.workload_active.store(true, Ordering::Release);
     assert_reachable!("the workload starts", &json!({ "clients": clients }));
 
+    let eventually_started = Arc::new(AtomicBool::new(false));
+
+    // 6b. Run test/golden/run.ts in a continuous loop on every client container under faults.
+    for client in &clients {
+        let pool_clone = Arc::clone(&pool);
+        let client_name = client.clone();
+        let stop_flag = Arc::clone(&eventually_started);
+        thread::spawn(move || {
+            while !stop_flag.load(Ordering::Acquire) {
+                let res = pool_clone.call(
+                    &client_name,
+                    "run_golden",
+                    json!({}),
+                    OpMeta::Golden {
+                        client: client_name.clone(),
+                    },
+                    GOLDEN_CALL_WAIT,
+                );
+                match res {
+                    CallResult::Done(_) => thread::sleep(Duration::from_millis(200)),
+                    CallResult::Pending | CallResult::Lost | CallResult::NotSent => {
+                        thread::sleep(Duration::from_millis(500));
+                    }
+                }
+            }
+        });
+    }
+
     // 7. Run the concurrent state machine forever (ended by an eventually rule).
     let workload = BsmrWorkload {
         pool,
@@ -1453,7 +1727,7 @@ fn main(tc: TestCase) {
         started_at: Instant::now(),
         disable_eventually,
         eventually_after_secs,
-        eventually_started: AtomicBool::new(false),
+        eventually_started,
     };
 
     machine(workload)

@@ -19,14 +19,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --features antithesis \
       --config 'build.target = "x86_64-unknown-linux-gnu"' \
       --config 'profile.release.debug = true' \
-      --config 'target.x86_64-unknown-linux-gnu.rustflags = [
-        "-Ccodegen-units=1",
-        "-Cpasses=sancov-module",
-        "-Cllvm-args=-sanitizer-coverage-level=3",
-        "-Cllvm-args=-sanitizer-coverage-trace-pc-guard",
-        "-Cllvm-args=-sanitizer-coverage-pc-table",
-        "-Clink-args=-Wl,--build-id",
-      ]' \
+      --config 'target.x86_64-unknown-linux-gnu.rustflags = ["-Ccodegen-units=1", "-Cpasses=sancov-module", "-Cllvm-args=-sanitizer-coverage-level=3", "-Cllvm-args=-sanitizer-coverage-trace-pc-guard", "-Cllvm-args=-sanitizer-coverage-pc-table", "-Clink-args=-Wl,--build-id"]' \
     && mkdir -p /out /symbols \
     && cp target/x86_64-unknown-linux-gnu/release/bsmr-antithesis-driver /out/bsmr-driver \
     && nm /out/bsmr-driver | grep ' T antithesis_load_libvoidstar' >/dev/null \
