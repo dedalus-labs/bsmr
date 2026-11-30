@@ -52,10 +52,8 @@ use bsmr_cli_proto::client_context::HostArchOverride;
 use bsmr_cli_proto::client_context::HostPlatformOverride;
 use bsmr_cli_proto::client_context::PreemptibleWhen;
 use bsmr_cli_proto::common_build_options::ExecutionStrategy;
-use bsmr_cli_proto::config_override::ConfigType;
 use bsmr_common::config::cells::BsmrConfigBasedCells;
 use bsmr_common::config::configs::BsmrConfig;
-use bsmr_common::config::dice::HasInjectedConfigs;
 use bsmr_common::config::file_ops::ConfigPath;
 use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cycles::CycleDetectorAdapter;
@@ -127,7 +125,6 @@ use bsmr_server_starlark_debug::BsmrStarlarkDebuggerHandle;
 use bsmr_server_starlark_debug::create_debugger_handle;
 use bsmr_test::local_resource_registry::InitLocalResourceRegistry;
 use bsmr_util::arc_str::ArcS;
-use bsmr_util::truncate::truncate_container;
 use bsmr_validation::enabled_optional_validations_key::SetEnabledOptionalValidations;
 use dice::DiceComputations;
 use dice::DiceData;
@@ -139,7 +136,6 @@ use dupe::Dupe;
 use gazebo::prelude::SliceExt;
 use host_sharing::HostSharingBroker;
 use host_sharing::HostSharingStrategy;
-use tracing::warn;
 
 use crate::active_commands::ActiveCommandDropGuard;
 use crate::agent_context_validation::AgentContextSchema;
@@ -209,7 +205,6 @@ pub struct ServerCommandContext<'a> {
     host_arch_override: HostArchOverride,
     host_xcode_version_override: Option<String>,
 
-    reuse_current_config: bool,
     config_overrides: Vec<ConfigOverride>,
 
     // This ensures that there's only one RE connection during the lifetime of this context. It's possible
@@ -359,7 +354,6 @@ impl<'a> ServerCommandContext<'a> {
             host_platform_override: client_context.host_platform(),
             host_arch_override: client_context.host_arch(),
             host_xcode_version_override: client_context.host_xcode_version.clone(),
-            reuse_current_config: client_context.reuse_current_config,
             config_overrides: client_context.config_overrides.clone(),
             oncall,
             client_id_from_client_metadata,
@@ -507,10 +501,7 @@ impl<'a> ServerCommandContext<'a> {
 }
 
 impl ServerCommandContext<'_> {
-    async fn load_new_configs(
-        &self,
-        dice_ctx: &mut DiceComputations<'_>,
-    ) -> bsmr_error::Result<BsmrConfigBasedCells> {
+    async fn load_new_configs(&self) -> bsmr_error::Result<BsmrConfigBasedCells> {
         let new_configs = BsmrConfigBasedCells::parse_with_config_args(
             &self.base_context.project_root,
             &self.config_overrides,
@@ -518,47 +509,7 @@ impl ServerCommandContext<'_> {
         .await?;
 
         self.report_traced_config_paths(&new_configs.config_paths)?;
-        if self.reuse_current_config {
-            if dice_ctx
-                .is_injected_external_bsmrconfig_data_key_set()
-                .await?
-            {
-                if !self.config_overrides.is_empty() {
-                    let config_type_str = |c| match ConfigType::try_from(c) {
-                        Ok(ConfigType::Value) => "--config",
-                        Ok(ConfigType::File) => "--config-file",
-                        Err(_) => "",
-                    };
-                    warn!(
-                        "Found config overrides while using --reuse-current-config flag. Ignoring overrides [{}] and using current config instead",
-                        truncate_container(
-                            self.config_overrides.iter().map(|o| {
-                                format!("{} {}", config_type_str(o.config_type), o.config_override)
-                            }),
-                            200
-                        ),
-                    );
-                }
-                // If `--reuse-current-config` is set, use the external config data from the
-                // previous command.
-                Ok(BsmrConfigBasedCells {
-                    cell_resolver: new_configs.cell_resolver,
-                    root_config: new_configs.root_config,
-                    config_paths: StdBsmrHashSet::default(),
-                    external_data: (*dice_ctx.get_injected_external_bsmrconfig_data().await?)
-                        .clone(),
-                })
-            } else {
-                // If there is no previous command but the flag was set, then the flag is ignored,
-                // the command behaves as if there isn't the reuse config flag.
-                warn!(
-                    "--reuse-current-config flag was set, but there was no previous invocation detected. Ignoring --reuse-current-config flag"
-                );
-                Ok(new_configs)
-            }
-        } else {
-            Ok(new_configs)
-        }
+        Ok(new_configs)
     }
 
     fn report_traced_config_paths(
@@ -620,7 +571,7 @@ impl DiceUpdater for DiceCommandUpdater<'_, '_> {
         early_timings: &mut EarlyCommandTimingBuilder,
     ) -> bsmr_error::Result<(DiceTransactionUpdater, UserComputationData)> {
         let existing_state = &mut ctx.existing_state().await.clone();
-        let cells_and_configs = self.cmd_ctx.load_new_configs(existing_state).await?;
+        let cells_and_configs = self.cmd_ctx.load_new_configs().await?;
 
         // Validate agent context against bsmrconfig schema if entries were provided.
         if !self.cmd_ctx.agent_context.is_empty() {

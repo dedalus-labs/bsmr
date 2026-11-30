@@ -191,7 +191,7 @@ impl Display for AllTargetsDisplay {
         if self.total_count > self.targets.len() {
             writeln!(
                 f,
-                "\n\nTo see all {} targets, run:\n  bsmr query --reuse-current-config {}:\n",
+                "\n\nTo see all {} targets, run:\n  bsmr query {}:\n",
                 self.total_count, self.package
             )?;
         }

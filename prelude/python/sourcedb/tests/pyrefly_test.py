@@ -144,7 +144,6 @@ def query_bsmr(test_target: str) -> Any:
         [
             "bsmr",
             "bxl",
-            "--reuse-current-config",
             "prelude//python/sourcedb/pyrefly.bxl:main",
             "--",
             "--target",

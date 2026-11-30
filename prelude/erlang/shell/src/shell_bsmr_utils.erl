@@ -84,7 +84,6 @@ bsmr_build_targets(Targets) ->
         run_command([
             ~"bsmr",
             ~"build",
-            ~"--reuse-current-config",
             ~"--console=super",
             get_bsmr_args_from_env()
             | Targets
@@ -114,7 +113,6 @@ bsmr_query(Query, BsmrArgs, Args) ->
         no_stderr([
             ~"bsmr",
             ~"uquery",
-            ~"--reuse-current-config",
             get_bsmr_args_from_env(),
             BsmrArgs,
             Query,
@@ -188,7 +186,6 @@ get_additional_paths(Path) ->
         run_command([
             ~"bsmr",
             ~"bxl",
-            ~"--reuse-current-config",
             ~"--console=super",
             get_bsmr_args_from_env(),
             ~"prelude//erlang/shell/shell.bxl:ebin_paths",
