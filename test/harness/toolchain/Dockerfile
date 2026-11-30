@@ -53,8 +53,10 @@ RUN curl --proto =https --tlsv1.2 --fail --location --silent --show-error \
     && for tool in rustc cargo rustup; do \
          printf '#!/bin/sh\nexport RUSTUP_HOME=/usr/local/rustup\nexport CARGO_HOME=/usr/local/cargo\nexec /usr/local/cargo/bin/%s "$@"\n' "${tool}" > "/usr/local/bin/${tool}"; \
          chmod 755 "/usr/local/bin/${tool}"; \
+         ln -sf "/usr/local/bin/${tool}" "/usr/bin/${tool}"; \
        done \
-    && env -i PATH=/usr/local/bin:/usr/bin:/bin rustc --version
+    && ln -sf /usr/local/bin/node /usr/bin/node \
+    && env -i PATH=/usr/bin:/bin rustc --version
 
 ENV SOURCE_DATE_EPOCH=1700000000
 ENV TZ=UTC
