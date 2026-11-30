@@ -16,14 +16,6 @@ rust_library(
     ),
     autocargo = {
         "cargo_toml_config": {
-            "dependencies_override": {
-                "dependencies": {
-                    "fbinit": {
-                        "path": None,
-                        "version": "0.2",
-                    },
-                },
-            },
             "extra_bsmr_dependencies": {
                 "dependencies": [
                     (None, "//common/rust/shed/hostcaps:hostcaps"),
@@ -103,7 +95,6 @@ rust_library(
         # @oss-disable[end= ]: "//common/rust/folly/logging:logging",
         # @oss-disable[end= ]: "//common/rust/folly/memory:memory",
         # @oss-disable[end= ]: "//common/rust/gflags:gflags",
-        "bsmr_build//third-party/rust:fbinit",
         # @oss-disable[end= ]: "//common/rust/shed/hostcaps:hostcaps",
     ] + select({
         "DEFAULT": [],

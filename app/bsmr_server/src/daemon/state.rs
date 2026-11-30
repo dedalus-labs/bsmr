@@ -106,9 +106,6 @@ use crate::daemon::tenting_provider::create_tenting_acl_provider;
 /// For a bsmrd process there is a single DaemonState created at startup and never destroyed.
 #[derive(Allocative)]
 pub struct DaemonState {
-    #[allocative(skip)]
-    fb: fbinit::FacebookInit,
-
     pub paths: InvocationPaths,
 
     /// This holds the main data shared across different commands.
@@ -237,7 +234,6 @@ impl DaemonStateData {
 
 impl DaemonState {
     pub(crate) async fn new(
-        fb: fbinit::FacebookInit,
         paths: InvocationPaths,
         init_ctx: BsmrdServerInitPreferences,
         rt: &Handle,
@@ -247,7 +243,6 @@ impl DaemonState {
         daemon_id: DaemonId,
     ) -> Result<Self, bsmr_error::Error> {
         let data = Self::init_data(
-            fb,
             paths.clone(),
             init_ctx,
             rt,
@@ -264,7 +259,6 @@ impl DaemonState {
         tracing::info!("Daemon state is ready.");
 
         let state = DaemonState {
-            fb,
             paths,
             data,
             working_directory,
@@ -275,7 +269,6 @@ impl DaemonState {
     // Creates the initial DaemonStateData.
     // Starts up the watchman query.
     async fn init_data(
-        fb: fbinit::FacebookInit,
         paths: InvocationPaths,
         init_ctx: BsmrdServerInitPreferences,
         rt: &Handle,
@@ -466,23 +459,13 @@ impl DaemonState {
             let eager_materialization_enabled =
                 deferred_materializer_configs.eager_materialization_enabled;
 
-            let use_eden_thrift_read = root_config
-                .parse(BsmrconfigKeyRef {
-                    section: "bsmr",
-                    property: "use_eden_thrift_read",
-                })?
-                .unwrap_or(cfg!(any(target_os = "macos", target_os = "windows")));
-
             tracing::info!("Creating materializer...");
             let (io, _, (materializer_db, materializer_state), incremental_db_state) =
                 futures::future::try_join4(
                     create_io_provider(
-                        fb,
                         fs.dupe(),
-                        root_config,
                         digest_config.cas_digest_config(),
                         init_ctx.enable_trace_io,
-                        use_eden_thrift_read,
                     ),
                     (blocking_executor.dupe() as Arc<dyn BlockingExecutor>).execute_io_inline(
                         || {
@@ -534,7 +517,6 @@ impl DaemonState {
                 materializer_db.as_ref().map(|d| d.identity().clone());
 
             let re_client_manager = Arc::new(ReConnectionManager::new(
-                fb,
                 false,
                 10,
                 static_metadata.dupe(),
@@ -576,7 +558,7 @@ impl DaemonState {
             .await?;
 
             tracing::info!("Creating tenting ACL provider...");
-            let tenting_acl_provider = create_tenting_acl_provider(fb, paths.project_root());
+            let tenting_acl_provider = create_tenting_acl_provider(paths.project_root());
 
             tracing::info!("Constructing DICE...");
             let dice = init_ctx
@@ -585,7 +567,6 @@ impl DaemonState {
 
             tracing::info!("Creating file watcher...");
             let file_watcher = <dyn FileWatcher>::new(
-                fb,
                 paths.project_root(),
                 root_config,
                 cells.dupe(),
@@ -652,7 +633,6 @@ impl DaemonState {
                     "disable-eager-write-dispatch-v2:{}",
                     disable_eager_write_dispatch,
                 ),
-                format!("use-eden-thrift-read:{}", use_eden_thrift_read),
                 format!("memory_tracker-enabled:{}", memory_tracker.is_some()),
                 format!("action-freezing-enabled:{}", action_freezing_enabled),
                 format!("has-cgroup:{}", memory_tracker.is_some()),
@@ -794,7 +774,6 @@ impl DaemonState {
         dispatcher.instant_event(bsmr_data::IoProviderInfo { eden_version });
 
         Ok(BaseServerCommandContext {
-            _fb: self.fb,
             project_root: self.paths.project_root().clone(),
             events: dispatcher,
             daemon: data.dupe(), // FIXME: Remove the duplicative fields.
@@ -842,13 +821,6 @@ fn convert_algorithm_kind(kind: DigestAlgorithmFamily) -> bsmr_error::Result<Dig
         DigestAlgorithmFamily::Sha1 => DigestAlgorithm::Sha1,
         DigestAlgorithmFamily::Sha256 => DigestAlgorithm::Sha256,
         DigestAlgorithmFamily::Blake3 => DigestAlgorithm::Blake3,
-        DigestAlgorithmFamily::Blake3Keyed => {
-            return Err(bsmr_error::bsmr_error!(
-                bsmr_error::ErrorTag::Input,
-                "{} is not supported in the open source build",
-                kind
-            ));
-        }
     })
 }
 
@@ -912,7 +884,6 @@ mod tests {
         let builder =
             http_client_from_startup_config(&DaemonStartupConfig::testing_empty()).await?;
         assert_eq!(DEFAULT_MAX_REDIRECTS, builder.max_redirects().unwrap());
-        assert!(!builder.supports_vpnless());
         assert_eq!(
             Some(Duration::from_millis(DEFAULT_CONNECT_TIMEOUT_MS)),
             builder.connect_timeout()

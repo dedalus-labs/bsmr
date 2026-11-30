@@ -33,7 +33,6 @@ pub mod events;
 pub mod execution;
 pub mod external_cells;
 pub mod external_symlink;
-pub mod fbinit;
 pub mod file_ops;
 pub mod find_buildfile;
 pub mod go_manifests;

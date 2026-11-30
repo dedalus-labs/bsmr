@@ -173,8 +173,6 @@ fn parse_concurrency(requested: u32) -> Option<usize> {
 /// BaseCommandContext provides access to the global daemon state and information specific to a command (like the
 /// EventDispatcher). Most commands use a ServerCommandContext which has more command/client-specific information.
 pub struct BaseServerCommandContext {
-    /// An fbinit token for using things that require fbinit. fbinit is initialized on daemon startup.
-    pub _fb: fbinit::FacebookInit,
     /// Absolute path to the project root.
     pub project_root: ProjectRoot,
     /// The event dispatcher for this command context.
@@ -1373,15 +1371,6 @@ impl ServerCommandContextTrait for ServerCommandContext<'_> {
         if let Some(client_id_from_client_metadata) = &self.client_id_from_client_metadata {
             metadata.insert("client".to_owned(), client_id_from_client_metadata.clone());
         }
-
-        metadata.insert(
-            "vpnless".to_owned(),
-            self.base_context
-                .daemon
-                .http_client
-                .supports_vpnless()
-                .to_string(),
-        );
 
         metadata.insert(
             "http_versions".to_owned(),

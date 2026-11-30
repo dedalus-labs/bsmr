@@ -82,7 +82,7 @@ message StatusResponse {
   string project_root = 9;
   string isolation_dir = 10;
   optional uint32 forkserver_pid = 11;
-  optional bool supports_vpnless = 12;
+  reserved 12;
   optional bool http2 = 13;
   optional bool valid_working_directory = 14;
   optional bool valid_output_mount = 15;

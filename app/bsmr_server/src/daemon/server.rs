@@ -298,7 +298,6 @@ impl BsmrdServerData {
 impl BsmrdServer {
     #[tracing::instrument(name = "daemon_listener", skip_all)]
     pub async fn run(
-        fb: fbinit::FacebookInit,
         log_reload_handle: Arc<dyn LogConfigurationReloadHandle>,
         paths: InvocationPaths,
         delegate: Box<dyn BsmrdServerDelegate>,
@@ -350,7 +349,6 @@ impl BsmrdServer {
 
         let daemon_state = Arc::new(
             DaemonState::new(
-                fb,
                 paths,
                 init_ctx,
                 &rt,
@@ -1093,7 +1091,6 @@ impl DaemonApi for BsmrdServer {
                     ForkserverAccess::Client(f) => Some(f.pid()),
                     ForkserverAccess::None => None,
                 },
-                supports_vpnless: Some(daemon_state.data().http_client.supports_vpnless()),
                 http2: Some(daemon_state.data().http_client.http2()),
                 valid_working_directory: Some(valid_working_directory),
                 valid_output_mount: Some(valid_output_mount),

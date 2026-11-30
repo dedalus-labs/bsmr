@@ -55,7 +55,6 @@ use crate::restarter::Restarter;
 use crate::streaming::StreamingCommand;
 
 pub struct ClientCommandContext<'a> {
-    init: fbinit::FacebookInit,
     pub immediate_config: &'a ImmediateConfigContext<'a>,
     paths: InvocationPathsResult,
     pub working_dir: AbsWorkingDir,
@@ -79,7 +78,6 @@ pub struct ClientCommandContext<'a> {
 
 impl<'a> ClientCommandContext<'a> {
     pub fn new(
-        init: fbinit::FacebookInit,
         immediate_config: &'a ImmediateConfigContext<'a>,
         paths: InvocationPathsResult,
         working_dir: AbsWorkingDir,
@@ -97,7 +95,6 @@ impl<'a> ClientCommandContext<'a> {
         agent_context: Vec<AgentContextEntry>,
     ) -> Self {
         ClientCommandContext {
-            init,
             immediate_config,
             paths,
             working_dir,
@@ -119,10 +116,6 @@ impl<'a> ClientCommandContext<'a> {
     /// Check whether the expanded argv (after flagfile expansion) contains a `--` separator.
     pub fn expanded_argv_has_separator(&self) -> bool {
         self.argv.expanded_argv.args().any(|arg| arg == "--")
-    }
-
-    pub fn fbinit(&self) -> fbinit::FacebookInit {
-        self.init
     }
 
     /// Returns the selected isolation even when invoked outside a project.

@@ -50,7 +50,6 @@ crossbeam-channel.workspace = true
 dice.workspace = true
 dice_futures.workspace = true
 dupe.workspace = true
-fbinit.workspace = true
 flate2.workspace = true
 futures.workspace = true
 gazebo.workspace = true

@@ -88,17 +88,6 @@ enum HttpDownloadError {
         debug: MaybeResponseDebugInfo,
     },
 
-    #[error(
-        "Received invalid {kind} digest from {url}; perhaps this is not allowed on vpnless?. Expected {want}, got {got}. {debug}"
-    )]
-    MaybeNotAllowedOnVpnless {
-        kind: &'static str,
-        want: String,
-        got: String,
-        url: String,
-        debug: MaybeResponseDebugInfo,
-    },
-
     #[error(transparent)]
     IoError(bsmr_error::Error),
 }
@@ -107,7 +96,7 @@ impl HttpDownloadError {
     fn into_final(mut self) -> Self {
         match &mut self {
             Self::Client(..) | Self::IoError(..) => {}
-            Self::InvalidChecksum { debug, .. } | Self::MaybeNotAllowedOnVpnless { debug, .. } => {
+            Self::InvalidChecksum { debug, .. } => {
                 debug.is_final = true;
             }
         }
@@ -134,9 +123,7 @@ impl HttpErrorForRetry for HttpDownloadError {
     fn is_retryable(&self) -> bool {
         match self {
             Self::Client(e) => e.is_retryable(),
-            Self::InvalidChecksum { .. }
-            | Self::IoError(..)
-            | Self::MaybeNotAllowedOnVpnless { .. } => false,
+            Self::InvalidChecksum { .. } | Self::IoError(..) => false,
         }
     }
 }
@@ -238,7 +225,6 @@ pub async fn http_download(
                 buf_writer,
                 digest_config.cas_digest_config(),
                 checksum,
-                client.supports_vpnless(),
             )
             .await?;
 
@@ -272,7 +258,6 @@ async fn copy_and_hash(
     mut writer: impl Write,
     digest_config: CasDigestConfig,
     checksum: &Checksum,
-    is_vpnless: bool,
 ) -> Result<FileDigest, HttpDownloadError> {
     let mut digester = FileDigest::digester(digest_config);
 
@@ -351,15 +336,6 @@ async fn copy_and_hash(
                 is_final: false,
             };
 
-            if is_vpnless {
-                return Err(HttpDownloadError::MaybeNotAllowedOnVpnless {
-                    kind,
-                    want: expected.to_owned(),
-                    got: obtained,
-                    url: url.to_owned(),
-                    debug,
-                });
-            }
             return Err(HttpDownloadError::InvalidChecksum {
                 digest_kind: kind,
                 expected: expected.to_owned(),
@@ -491,7 +467,6 @@ mod tests {
             &mut out,
             digest_config,
             checksum,
-            false,
         )
         .await?;
 

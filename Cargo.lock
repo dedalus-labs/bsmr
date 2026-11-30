@@ -612,7 +612,6 @@ dependencies = [
  "clap",
  "dirs",
  "dupe",
- "fbinit",
  "libc",
  "mimalloc",
  "nix 0.30.1",
@@ -1203,7 +1202,6 @@ dependencies = [
  "derivative",
  "derive_more 1.0.0",
  "dupe",
- "fbinit",
  "fs4",
  "futures 0.3.34",
  "gazebo",
@@ -1557,7 +1555,6 @@ dependencies = [
  "digest 0.10.7",
  "dirs",
  "dupe",
- "fbinit",
  "fs4",
  "futures 0.3.34",
  "gazebo",
@@ -1708,7 +1705,6 @@ dependencies = [
  "clap",
  "dice",
  "dupe",
- "fbinit",
  "futures 0.3.34",
  "libc",
  "nix 0.30.1",
@@ -1947,7 +1943,6 @@ dependencies = [
  "crossbeam-channel",
  "derive_more 1.0.0",
  "dupe",
- "fbinit",
  "futures 0.3.34",
  "gazebo",
  "hostname",
@@ -2002,7 +1997,6 @@ dependencies = [
  "dupe",
  "either",
  "faccess",
- "fbinit",
  "futures 0.3.34",
  "gazebo",
  "hex",
@@ -2177,7 +2171,6 @@ dependencies = [
  "compact_str",
  "dice",
  "dupe",
- "fbinit",
  "futures 0.3.34",
  "gazebo",
  "hex",
@@ -2802,7 +2795,6 @@ dependencies = [
  "dice",
  "dice_futures",
  "dupe",
- "fbinit",
  "flate2",
  "futures 0.3.34",
  "gazebo",
@@ -4398,27 +4390,6 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
-
-[[package]]
-name = "fbinit"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9fab2ce1c23354acaba3e8f75bd00c52b4cc8ed91da7c02c8324b874320a298"
-dependencies = [
- "fbinit_macros",
- "quickcheck",
-]
-
-[[package]]
-name = "fbinit_macros"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e1b8281b24c3488f292c860b4a6608425bac12a69ce5b16e8f3b1582b5c7083"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 1.0.109",
-]
 
 [[package]]
 name = "filedescriptor"

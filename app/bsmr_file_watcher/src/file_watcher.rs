@@ -69,7 +69,6 @@ impl dyn FileWatcher {
     /// Create a new FileWatcher. Note that this is not async, since it's called during daemon
     /// startup and shouldn't be doing any work that could warrant suspending.
     pub fn new(
-        fb: fbinit::FacebookInit,
         project_root: &ProjectRoot,
         root_config: &LegacyBsmrConfig,
         cells: CellResolver,
@@ -85,8 +84,6 @@ impl dyn FileWatcher {
         }
 
         let default = "notify";
-
-        let _allow_unused = fb;
 
         let watcher_conf = root_config
             .get(BsmrconfigKeyRef {

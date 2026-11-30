@@ -20,7 +20,6 @@ use bsmr_common::tenting::TentingAclProvider;
 use bsmr_core::fs::project::ProjectRoot;
 
 pub fn create_tenting_acl_provider(
-    _fb: fbinit::FacebookInit,
     _project_root: &ProjectRoot,
 ) -> Option<Arc<dyn TentingAclProvider>> {
     None
