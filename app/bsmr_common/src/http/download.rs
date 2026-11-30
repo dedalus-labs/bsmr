@@ -1,0 +1,527 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is dual-licensed under either the MIT license found in the
+ * LICENSE-MIT file in the root directory of this source tree or the Apache
+ * License, Version 2.0 found in the LICENSE-APACHE file in the root directory
+ * of this source tree. You may select, at your option, one of the
+ * above-listed licenses.
+ */
+
+// Downloads and verifies immutable HTTP blobs through the shared cache.
+
+use std::fmt;
+use std::io::Write;
+use std::time::Duration;
+
+use bsmr_error::BsmrErrorContext;
+use bsmr_fs::error::IoResultExt;
+use bsmr_fs::fs_util;
+use bsmr_fs::paths::abs_path::AbsPath;
+use bsmr_http::HttpClient;
+use bsmr_http::retries::HttpError;
+use bsmr_http::retries::HttpErrorForRetry;
+use bsmr_http::retries::IntoBsmrError;
+use bsmr_http::retries::http_retry;
+use bytes::Bytes;
+use digest::DynDigest;
+use futures::StreamExt;
+use futures::stream::Stream;
+use sha1::Digest;
+use sha1::Sha1;
+use sha2::Sha256;
+use smallvec::SmallVec;
+
+use super::cache as http_cache;
+use super::checksum::Checksum;
+use crate::cas_digest::CasDigestConfig;
+use crate::cas_digest::DigestAlgorithmFamily;
+use crate::file_ops::metadata::FileDigest;
+use crate::file_ops::metadata::TrackedFileDigest;
+
+#[derive(Debug, bsmr_error::Error)]
+#[bsmr(tag = Input)]
+enum LocalSourceError {
+    #[error("invalid local source URL: {0}")]
+    Url(#[source] bsmr_error::Error),
+    #[error("local source URL must name an absolute file")]
+    Path,
+    #[error("imported source archive disappeared")]
+    Missing,
+}
+
+#[derive(Debug, bsmr_error::Error)]
+#[bsmr(tag = Http)]
+enum HttpDownloadError {
+    #[error("Error performing http_download request")]
+    Client(#[source] HttpError),
+
+    #[error(
+        "Invalid {digest_kind} digest. Expected {expected}, got {obtained}. URL: {url}. {debug}"
+    )]
+    #[bsmr(input)]
+    InvalidChecksum {
+        digest_kind: &'static str,
+        expected: String,
+        obtained: String,
+        url: String,
+        debug: MaybeResponseDebugInfo,
+    },
+
+    #[error(
+        "Received invalid {kind} digest from {url}; perhaps this is not allowed on vpnless?. Expected {want}, got {got}. {debug}"
+    )]
+    MaybeNotAllowedOnVpnless {
+        kind: &'static str,
+        want: String,
+        got: String,
+        url: String,
+        debug: MaybeResponseDebugInfo,
+    },
+
+    #[error(transparent)]
+    IoError(bsmr_error::Error),
+}
+
+impl HttpDownloadError {
+    fn into_final(mut self) -> Self {
+        match &mut self {
+            Self::Client(..) | Self::IoError(..) => {}
+            Self::InvalidChecksum { debug, .. } | Self::MaybeNotAllowedOnVpnless { debug, .. } => {
+                debug.is_final = true;
+            }
+        }
+
+        self
+    }
+}
+
+impl From<HttpError> for HttpDownloadError {
+    fn from(e: HttpError) -> Self {
+        Self::Client(e)
+    }
+}
+
+impl HttpErrorForRetry for HttpDownloadError {
+    fn is_retryable(&self) -> bool {
+        match self {
+            Self::Client(e) => e.is_retryable(),
+            Self::InvalidChecksum { .. } => {
+                // Normally, invalid checksums don't make sense to retry, but the HTTP servers we
+                // talk to internally tend to happily return 200s and give you the error in the
+                // message body... so it's a good idea to retry those.
+                cfg!(fbcode_build)
+            }
+            Self::IoError(..) | Self::MaybeNotAllowedOnVpnless { .. } => false,
+        }
+    }
+}
+
+impl IntoBsmrError for HttpDownloadError {
+    fn into_bsmr_error(self) -> bsmr_error::Error {
+        bsmr_error::Error::from(self)
+    }
+}
+
+/// Restores a verified blob from the shared HTTP cache, or downloads and imports it once.
+pub async fn http_download(
+    client: &HttpClient,
+    destination: &AbsPath,
+    digest_config: CasDigestConfig,
+    url: &str,
+    checksum: &Checksum,
+) -> bsmr_error::Result<TrackedFileDigest> {
+    if let Some(dir) = destination.parent() {
+        fs_util::create_dir_all(dir)?;
+    }
+    let cache = http_cache::path(checksum)?;
+    if let Some(digest) =
+        http_cache::restore(&cache, destination.as_path(), checksum, digest_config)?
+    {
+        return Ok(digest);
+    }
+
+    if url.starts_with("file:") {
+        let source = url::Url::parse(url)
+            .map_err(|error| {
+                LocalSourceError::Url(bsmr_error::conversion::from_any_with_tag(
+                    error,
+                    bsmr_error::ErrorTag::Input,
+                ))
+            })?
+            .to_file_path()
+            .map_err(|()| LocalSourceError::Path)?;
+        http_cache::import(&cache, &source, checksum, digest_config)?;
+        let digest = http_cache::restore(&cache, destination.as_path(), checksum, digest_config)?
+            .ok_or(LocalSourceError::Missing)?;
+        return Ok(digest);
+    }
+
+    let digest = http_retry(
+        || async {
+            let response = client
+                .get(url)
+                .await
+                .map_err(|e| HttpDownloadError::Client(HttpError::Client(e)))?;
+
+            let (head, stream) = response.into_parts();
+            let file = fs_util::create_file(destination)
+                .categorize_internal()
+                .map_err(HttpDownloadError::IoError)?;
+            let buf_writer = std::io::BufWriter::new(file);
+
+            let digest = copy_and_hash(
+                url,
+                Some(head),
+                &destination.display(),
+                stream,
+                buf_writer,
+                digest_config,
+                checksum,
+                client.supports_vpnless(),
+            )
+            .await?;
+
+            Result::<_, HttpDownloadError>::Ok(digest)
+        },
+        vec![2, 4, 8].into_iter().map(Duration::from_secs).collect(),
+    )
+    .await
+    .map_err(|e| e.into_final())?;
+    http_cache::import(&cache, destination.as_path(), checksum, digest_config)?;
+    Ok(TrackedFileDigest::new(digest, digest_config))
+}
+
+/// Copy a stream into a writer while producing its digest and checksumming it.
+async fn copy_and_hash(
+    url: &str,
+    head: Option<http::response::Parts>,
+    abs_path: &(impl std::fmt::Display + ?Sized),
+    mut stream: impl Stream<Item = Result<Bytes, hyper::Error>> + Unpin,
+    mut writer: impl Write,
+    digest_config: CasDigestConfig,
+    checksum: &Checksum,
+    is_vpnless: bool,
+) -> Result<FileDigest, HttpDownloadError> {
+    let mut digester = FileDigest::digester(digest_config);
+
+    // For each checksum entry we have, we're going to add a validator. We might have to create
+    // a new hasher, or reuse the `FileDigest::digester` if it matches.
+
+    enum Validator {
+        PrimaryDigest,
+        ExtraDigest(Box<dyn DynDigest + Send>),
+    }
+
+    let mut validators = SmallVec::<[_; 2]>::new();
+
+    if let Some(sha1) = checksum.sha1() {
+        let validator = if digester.algorithm() == DigestAlgorithmFamily::Sha1 {
+            Validator::PrimaryDigest
+        } else {
+            Validator::ExtraDigest(Box::new(Sha1::new()) as _)
+        };
+
+        validators.push((validator, sha1, "sha1"));
+    }
+
+    if let Some(sha256) = checksum.sha256() {
+        let validator = if digester.algorithm() == DigestAlgorithmFamily::Sha256 {
+            Validator::PrimaryDigest
+        } else {
+            Validator::ExtraDigest(Box::new(Sha256::new()) as _)
+        };
+
+        validators.push((validator, sha256, "sha256"));
+    }
+
+    let mut buff = DebugBuffer::new(512);
+
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|source| HttpError::Transfer {
+            received: digester.bytes_read(),
+            url: url.to_owned(),
+            source,
+        })?;
+
+        buff.peek(&chunk);
+
+        writer
+            .write_all(&chunk)
+            .with_bsmr_error_context(|| format!("write({abs_path})"))
+            .map_err(HttpDownloadError::IoError)?;
+
+        digester.update(&chunk);
+        for (validator, _expected, _kind) in validators.iter_mut() {
+            if let Validator::ExtraDigest(hasher) = validator {
+                hasher.update(&chunk);
+            }
+        }
+    }
+    writer
+        .flush()
+        .with_bsmr_error_context(|| format!("flush({abs_path})"))
+        .map_err(HttpDownloadError::IoError)?;
+
+    let digest = digester.finalize();
+
+    // Validate
+    for (validator, expected, kind) in validators {
+        let obtained = match validator {
+            Validator::PrimaryDigest => digest.raw_digest().to_string(),
+            Validator::ExtraDigest(hasher) => hex::encode(hasher.finalize()),
+        };
+
+        if expected != obtained {
+            let debug = MaybeResponseDebugInfo {
+                bytes_seen: buff.bytes_seen,
+                buff: buff.to_utf8().map(ToOwned::to_owned),
+                head,
+                is_final: false,
+            };
+
+            if is_vpnless {
+                return Err(HttpDownloadError::MaybeNotAllowedOnVpnless {
+                    kind,
+                    want: expected.to_owned(),
+                    got: obtained,
+                    url: url.to_owned(),
+                    debug,
+                });
+            }
+            return Err(HttpDownloadError::InvalidChecksum {
+                digest_kind: kind,
+                expected: expected.to_owned(),
+                obtained,
+                url: url.to_owned(),
+                debug,
+            });
+        }
+    }
+
+    Ok(digest)
+}
+
+struct DebugBuffer {
+    bytes_seen: u64,
+    max_size: usize,
+    buff: Vec<u8>,
+}
+
+impl DebugBuffer {
+    fn new(max_size: usize) -> Self {
+        Self {
+            bytes_seen: 0,
+            max_size,
+            buff: Vec::new(),
+        }
+    }
+
+    fn peek(&mut self, chunk: &[u8]) {
+        // unwrap safety: we can't possibly have a chunk whose length can't be represented with 64
+        // bits.
+        self.bytes_seen += u64::try_from(chunk.len()).unwrap();
+
+        if self.buff.len() < self.max_size {
+            let want_bytes = std::cmp::min(chunk.len(), self.max_size - self.buff.len());
+            self.buff.extend(&chunk[..want_bytes]);
+        }
+    }
+
+    fn to_utf8(&self) -> Option<&str> {
+        match std::str::from_utf8(&self.buff) {
+            Ok(utf8) => Some(utf8),
+            Err(e) => {
+                let valid_up_to = e.valid_up_to();
+
+                // If at least 50% of the buffer is valid UTF8, let's show it.
+                if valid_up_to >= (self.max_size / 2) {
+                    std::str::from_utf8(&self.buff[..valid_up_to]).ok()
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// A little helper to avoid showing the debug data in http_retry because that's really verbose.
+#[derive(Debug)]
+struct MaybeResponseDebugInfo {
+    bytes_seen: u64,
+    buff: Option<String>,
+    head: Option<http::response::Parts>,
+    is_final: bool,
+}
+
+impl fmt::Display for MaybeResponseDebugInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Received {} bytes.", self.bytes_seen)?;
+
+        if !self.is_final {
+            return Ok(());
+        }
+
+        if let Some(head) = &self.head {
+            let interesting_headers = ["error-mid", "x-fb-debug"]
+                .into_iter()
+                .filter_map(|header| {
+                    head.headers
+                        .get(header)
+                        .and_then(|h| h.to_str().ok())
+                        .map(|header_value| (header, header_value))
+                })
+                .collect::<Vec<_>>();
+
+            write!(f, "\n\nRelevant debug headers:\n")?;
+            if interesting_headers.is_empty() {
+                write!(f, "<none>")?;
+            } else {
+                for (header, header_value) in interesting_headers {
+                    writeln!(f, "{header}: {header_value}")?;
+                }
+            }
+        }
+
+        match &self.buff {
+            Some(text) => {
+                write!(f, "\n\nResponse started with:\n\n{text}")?;
+            }
+            None => {
+                write!(f, "Response is not UTF-8")?;
+            }
+        }
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use assert_matches::assert_matches;
+    use futures::stream;
+
+    use super::*;
+    use crate::cas_digest::testing;
+
+    async fn do_test(
+        digest_config: CasDigestConfig,
+        checksum: &Checksum,
+    ) -> Result<(FileDigest, Vec<u8>), HttpDownloadError> {
+        let mut out = Vec::new();
+
+        let digest = copy_and_hash(
+            "test",
+            None,
+            "test",
+            stream::iter(vec![Ok(Bytes::from("foo")), Ok(Bytes::from("bar"))]),
+            &mut out,
+            digest_config,
+            checksum,
+            false,
+        )
+        .await?;
+
+        Ok((digest, out))
+    }
+
+    #[tokio::test]
+    async fn test_copy_and_hash_ok() -> bsmr_error::Result<()> {
+        let (digest, bytes) = do_test(
+            testing::blake3(),
+            &Checksum::Both {
+                sha1: Arc::from("8843d7f92416211de9ebb963ff4ce28125932878"),
+                sha256: Arc::from(
+                    "c3ab8ff13720e8ad9047dd39466b3c8974e592c2fa383d4a3960714caef0c4f2",
+                ),
+            },
+        )
+        .await?;
+
+        assert_eq!(
+            digest.to_string(),
+            "aa51dcd43d5c6c5203ee16906fd6b35db298b9b2e1de3fce81811d4806b76b7d:6"
+        );
+
+        assert_eq!(std::str::from_utf8(&bytes).unwrap(), "foobar");
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_copy_and_hash_invalid_primary_hash() -> bsmr_error::Result<()> {
+        assert_matches!(
+            do_test(testing::sha1(), &Checksum::Sha1(Arc::from("oops"))).await,
+            Err(HttpDownloadError::InvalidChecksum { .. })
+        );
+
+        assert_matches!(
+            do_test(testing::sha256(), &Checksum::Sha256(Arc::from("oops"))).await,
+            Err(HttpDownloadError::InvalidChecksum { .. })
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_copy_and_hash_invalid_secondary_hash() -> bsmr_error::Result<()> {
+        assert_matches!(
+            do_test(testing::blake3(), &Checksum::Sha1(Arc::from("oops"))).await,
+            Err(HttpDownloadError::InvalidChecksum { .. })
+        );
+
+        assert_matches!(
+            do_test(testing::blake3(), &Checksum::Sha256(Arc::from("oops"))).await,
+            Err(HttpDownloadError::InvalidChecksum { .. })
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_debug_buffer() {
+        let mut buff = DebugBuffer::new(10);
+        buff.peek(b"foo");
+        assert_eq!(buff.to_utf8(), Some("foo"));
+
+        let mut buff = DebugBuffer::new(2);
+        buff.peek(b"foo");
+        assert_eq!(buff.to_utf8(), Some("fo"));
+
+        let mut buff = DebugBuffer::new(4);
+        buff.peek(b"foo");
+        buff.peek(b"foo");
+        assert_eq!(buff.to_utf8(), Some("foof"));
+
+        // 75% fine.
+        let mut buff = DebugBuffer::new(4);
+        buff.peek(b"foo");
+        buff.peek(&[0xff]);
+        assert_eq!(buff.to_utf8(), Some("foo"));
+
+        // 50% fine.
+        let mut buff = DebugBuffer::new(4);
+        buff.peek(b"fo");
+        buff.peek(&[0xff]);
+        assert_eq!(buff.to_utf8(), Some("fo"));
+
+        // 25% fine.
+        let mut buff = DebugBuffer::new(4);
+        buff.peek(b"f");
+        buff.peek(&[0xff]);
+        assert_eq!(buff.to_utf8(), None);
+
+        // 0% fine.
+        let mut buff = DebugBuffer::new(4);
+        buff.peek(&[0xff]);
+        assert_eq!(buff.to_utf8(), None);
+    }
+}

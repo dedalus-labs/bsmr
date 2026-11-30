@@ -1563,6 +1563,7 @@ dependencies = [
  "gazebo",
  "globset",
  "hex",
+ "http",
  "hyper",
  "hyper-util",
  "indoc",
@@ -1599,6 +1600,7 @@ dependencies = [
  "uv-platform-tags",
  "xattr",
  "yaml-rust2",
+ "zstd 0.13.4",
 ]
 
 [[package]]

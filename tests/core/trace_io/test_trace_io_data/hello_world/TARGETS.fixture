@@ -1,8 +1,0 @@
-load("//:defs.bzl", "my_binary")
-
-oncall("bsmr")
-
-my_binary(
-    name = "welcome",
-    srcs = ["main.cpp"],
-)
