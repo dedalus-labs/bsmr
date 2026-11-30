@@ -391,6 +391,37 @@ async function stepDepsCreateLock(): Promise<void> {
 	}
 }
 
+/** `~/.bsmr/config` supplies settings to every project, and a project's `.bsmr` overrides them. */
+async function stepUserConfig(): Promise<void> {
+	const home = mkdtempSync(join(tmpdir(), "bsmr-home-"));
+	const env = { ...baseEnv, HOME: home };
+	const dir = await initProject("user-config");
+	try {
+		writeFiles(home, { ".bsmr/config": "[user_probe]\nkey = from-user\nshadowed = from-user\n" });
+		writeFiles(dir, {
+			".bsmr": "[user_probe]\nshadowed = from-repo\n",
+			"BUILD.bsmr": [
+				"genrule(",
+				'    name = "probe",',
+				'    out = "probe.txt",',
+				'    cmd = "echo {} {} > $OUT".format(',
+				'        read_root_config("user_probe", "key"),',
+				'        read_root_config("user_probe", "shadowed"),',
+				"    ),",
+				")",
+				"",
+			].join("\n"),
+		});
+		const { stdout } = await run(binary, ["build", "//:probe", "--show-output=json", "--console=simple"], dir, env);
+		const outputs = Object.values(JSON.parse(stdout.trim()) as Record<string, string>);
+		assert.equal(outputs.length, 1, `expected one output, got: ${stdout}`);
+		assert.equal(readFileSync(outputs[0]!, "utf8").trim(), "from-user from-repo");
+	} finally {
+		await execFileAsync(binary, ["kill"], { cwd: dir, env, timeout: 60_000 }).catch(() => undefined);
+		rmSync(home, { recursive: true, force: true });
+	}
+}
+
 /** A cell outside the project root is rejected with a message that names the cell and the rule. */
 async function stepCellOutsideProject(): Promise<void> {
 	const dir = await initProject("cells-outside");
@@ -452,6 +483,7 @@ const steps: readonly Readonly<{ name: string; fn: () => Promise<void>; note?: s
 	{ name: "typescript (bsmr init)", fn: stepTypeScript },
 	{ name: "deps create lock (bsmr init)", fn: stepDepsCreateLock },
 	{ name: "cell outside project (bsmr init)", fn: stepCellOutsideProject },
+	{ name: "user config (bsmr init)", fn: stepUserConfig },
 	{ name: "e2e test/deps/dependency_set.py", fn: stepE2eDeps },
 	{ name: "e2e test/rust/version.py", fn: stepE2eRustVersion },
 	{ name: "e2e test/go/pin.py", fn: stepE2eGoPin },

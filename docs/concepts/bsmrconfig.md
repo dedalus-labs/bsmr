@@ -141,6 +141,16 @@ list.
    `--config-file` and `--flagfile`. Configuration specified later on the
    command line overrides configuration specified earlier.
 1. `.bsmr` in the repo.
+1. `~/.bsmr/config`, the user's own settings for every project, such as a
+   remote cache. It uses the same format as `.bsmr` and is optional.
+
+A remote cache that only one developer uses belongs in `~/.bsmr/config`, so
+the repo's `.bsmr` stays unchanged:
+
+```ini
+[bsmr_re_client]
+address = grpcs://cache.example.com
+```
 
 ## Configuration files can include other files
 

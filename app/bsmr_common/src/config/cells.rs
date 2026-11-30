@@ -493,8 +493,14 @@ impl BsmrConfigBasedCells {
     }
 }
 
+/// Name of the user config file inside `~/.bsmr`.
+const USER_CONFIG_FILE: &str = "config";
+
 fn get_external_bsmrconfig_paths() -> bsmr_error::Result<Vec<ConfigPath>> {
-    let mut bsmrconfig_paths: Vec<ConfigPath> = Vec::new();
+    // The user's own settings, such as a remote cache, apply to every project and lose to
+    // each project's `.bsmr`. A missing file is skipped like any other config file.
+    let user_config = crate::invocation_roots::home_bsmr_dir()?.as_path().join(USER_CONFIG_FILE);
+    let mut bsmrconfig_paths = vec![ConfigPath::Global(AbsPath::new(&user_config)?.to_owned())];
 
     let extra_external_config =
         bsmr_env!("BSMR_TEST_EXTRA_EXTERNAL_CONFIG", applicability = testing)?;
