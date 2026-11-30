@@ -17,14 +17,15 @@
 use std::str::FromStr;
 
 use allocative::Allocative;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use allocative::Allocative;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 
 static BSMR_RE_CLIENT_CFG_SECTION: &str = "bsmr_re_client";
 
-/// Static remote execution configuration parsed from legacy config.
+/// Static remote execution configuration parsed from config.
 pub trait RemoteExecutionStaticMetadataImpl: Sized {
-    fn from_legacy_config(legacy_config: &LegacyBsmrConfig) -> bsmr_error::Result<Self>;
+    fn from_bsmr_config(bsmr_config: &BsmrConfig) -> bsmr_error::Result<Self>;
     fn cas_semaphore_size(&self) -> usize;
     fn exec_semaphore_size(&self) -> usize;
 }
@@ -34,10 +35,8 @@ pub trait RemoteExecutionStaticMetadataImpl: Sized {
 pub struct RemoteExecutionStaticMetadata(pub BsmrOssReConfiguration);
 
 impl RemoteExecutionStaticMetadataImpl for RemoteExecutionStaticMetadata {
-    fn from_legacy_config(legacy_config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
-        Ok(Self(BsmrOssReConfiguration::from_legacy_config(
-            legacy_config,
-        )?))
+    fn from_bsmr_config(bsmr_config: &BsmrConfig) -> bsmr_error::Result<Self> {
+        Ok(Self(BsmrOssReConfiguration::from_bsmr_config(bsmr_config)?))
     }
 
     fn cas_semaphore_size(&self) -> usize {
@@ -142,112 +141,112 @@ impl FromStr for HttpHeader {
 }
 
 impl BsmrOssReConfiguration {
-    pub fn from_legacy_config(legacy_config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn from_bsmr_config(bsmr_config: &BsmrConfig) -> bsmr_error::Result<Self> {
         // this is used for all three services by default, if given; if one of
         // them has an explicit address given as well though, use that instead
-        let default_address: Option<String> = legacy_config.parse(BsmrconfigKeyRef {
+        let default_address: Option<String> = bsmr_config.parse(BsmrconfigKeyRef {
             section: BSMR_RE_CLIENT_CFG_SECTION,
             property: "address",
         })?;
 
         Ok(Self {
-            cas_address: legacy_config
+            cas_address: bsmr_config
                 .parse(BsmrconfigKeyRef {
                     section: BSMR_RE_CLIENT_CFG_SECTION,
                     property: "cas_address",
                 })?
                 .or(default_address.clone()),
-            engine_address: legacy_config
+            engine_address: bsmr_config
                 .parse(BsmrconfigKeyRef {
                     section: BSMR_RE_CLIENT_CFG_SECTION,
                     property: "engine_address",
                 })?
                 .or(default_address.clone()),
-            action_cache_address: legacy_config
+            action_cache_address: bsmr_config
                 .parse(BsmrconfigKeyRef {
                     section: BSMR_RE_CLIENT_CFG_SECTION,
                     property: "action_cache_address",
                 })?
                 .or(default_address),
-            tls: legacy_config
+            tls: bsmr_config
                 .parse(BsmrconfigKeyRef {
                     section: BSMR_RE_CLIENT_CFG_SECTION,
                     property: "tls",
                 })?
                 .unwrap_or(true),
-            tls_ca_certs: legacy_config.parse(BsmrconfigKeyRef {
+            tls_ca_certs: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "tls_ca_certs",
             })?,
-            tls_client_cert: legacy_config.parse(BsmrconfigKeyRef {
+            tls_client_cert: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "tls_client_cert",
             })?,
-            http_headers: legacy_config
+            http_headers: bsmr_config
                 .parse_list(BsmrconfigKeyRef {
                     section: BSMR_RE_CLIENT_CFG_SECTION,
                     property: "http_headers",
                 })?
                 .unwrap_or_default(), // Empty list is as good None.
-            capabilities: legacy_config.parse(BsmrconfigKeyRef {
+            capabilities: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "capabilities",
             })?,
-            instance_name: legacy_config.parse(BsmrconfigKeyRef {
+            instance_name: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "instance_name",
             })?,
-            use_fbcode_metadata: legacy_config
+            use_fbcode_metadata: bsmr_config
                 .parse(BsmrconfigKeyRef {
                     section: BSMR_RE_CLIENT_CFG_SECTION,
                     property: "use_fbcode_metadata",
                 })?
                 .unwrap_or(false),
-            max_decoding_message_size: legacy_config.parse(BsmrconfigKeyRef {
+            max_decoding_message_size: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "max_decoding_message_size",
             })?,
-            max_total_batch_size: legacy_config.parse(BsmrconfigKeyRef {
+            max_total_batch_size: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "max_total_batch_size",
             })?,
-            max_concurrent_uploads_per_action: legacy_config.parse(BsmrconfigKeyRef {
+            max_concurrent_uploads_per_action: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "max_concurrent_uploads_per_action",
             })?,
-            find_missing_blobs_batch_size: legacy_config.parse(BsmrconfigKeyRef {
+            find_missing_blobs_batch_size: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "find_missing_blobs_batch_size",
             })?,
-            cas_ttl_secs: legacy_config.parse(BsmrconfigKeyRef {
+            cas_ttl_secs: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "cas_ttl_secs",
             })?,
-            grpc_keepalive_time_secs: legacy_config.parse(BsmrconfigKeyRef {
+            grpc_keepalive_time_secs: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "grpc_keepalive_time_secs",
             })?,
-            grpc_keepalive_timeout_secs: legacy_config.parse(BsmrconfigKeyRef {
+            grpc_keepalive_timeout_secs: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "grpc_keepalive_timeout_secs",
             })?,
-            grpc_keepalive_while_idle: legacy_config.parse(BsmrconfigKeyRef {
+            grpc_keepalive_while_idle: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "grpc_keepalive_while_idle",
             })?,
-            execution_concurrency_limit: legacy_config.parse(BsmrconfigKeyRef {
+            execution_concurrency_limit: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "execution_concurrency_limit",
             })?,
-            min_connections: legacy_config.parse(BsmrconfigKeyRef {
+            min_connections: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "min_connections",
             })?,
-            max_connections: legacy_config.parse(BsmrconfigKeyRef {
+            max_connections: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "max_connections",
             })?,
-            max_concurrency_per_connection: legacy_config.parse(BsmrconfigKeyRef {
+            max_concurrency_per_connection: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "max_concurrency_per_connection",
             })?,

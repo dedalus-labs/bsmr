@@ -358,8 +358,6 @@ impl DaemonCommand {
         // https://github.com/jemalloc/jemalloc/blob/dev/TUNING.md#notable-runtime-options-for-performance-tuning
         memory::enable_background_threads()?;
 
-        let fb = bsmr_common::fbinit::get_or_init_fbcode_globals();
-
         // Unfortunately, bsmr-out doesn't really have a well-defined place/time at which it creates
         // the bsmr-out dir, instead just creating it whenever it first wants to write something to
         // it. We don't want to create it unconditionally on all commands as there are lots of
@@ -478,7 +476,6 @@ impl DaemonCommand {
                 gen_daemon_constraints(&server_init_ctx.daemon_startup_config, &daemon_id)?;
 
             let bsmrd_server = BsmrdServer::run(
-                fb,
                 log_reload_handle,
                 paths,
                 delegate,
@@ -697,12 +694,9 @@ mod tests {
     use rand::SeedableRng;
     use tokio::runtime::Handle;
 
-    // `fbinit_tokio` is not on crates, so we cannot use `#[fbinit::test]`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_daemon_smoke() {
         bsmr_certs::certs::maybe_setup_cryptography();
-
-        let fbinit = unsafe { fbinit::perform_init() };
 
         bsmr_core::client_only::CLIENT_ONLY_VAL.init(false);
 
@@ -750,7 +744,6 @@ mod tests {
         let daemon_id = DaemonId::new();
 
         let handle = tokio::spawn(BsmrdServer::run(
-            fbinit,
             <dyn LogConfigurationReloadHandle>::noop(),
             invocation_paths,
             Box::new(Delegate),

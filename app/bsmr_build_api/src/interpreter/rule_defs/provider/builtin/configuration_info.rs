@@ -19,7 +19,7 @@ use std::fmt::Debug;
 
 use allocative::Allocative;
 use bsmr_build_api_derive::internal_provider;
-use bsmr_common::legacy_configs::configs::parse_config_section_and_key;
+use bsmr_common::config::configs::parse_config_section_and_key;
 use bsmr_core::configuration::config_setting::ConfigSettingData;
 use bsmr_core::configuration::data::ConfigurationDataData;
 use bsmr_interpreter::types::configured_providers_label::StarlarkProvidersLabel;

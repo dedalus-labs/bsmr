@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -14,7 +20,6 @@ def http_file_shared(
     actions: AnalysisActions,
     name: str,
     url: str,
-    vpnless_url: [None, str],
     is_executable: bool,
     is_exploded_zip: bool,
     unzip_tool: [RunInfo, None],
@@ -28,7 +33,6 @@ def http_file_shared(
     actions.download_file(
         downloaded_output,
         url,
-        vpnless_url = vpnless_url,
         is_executable = is_executable,
         sha1 = sha1,
         sha256 = sha256,
@@ -58,16 +62,10 @@ def http_file_shared(
 
 def http_file_impl(ctx: AnalysisContext) -> list[Provider]:
     expect(len(ctx.attrs.urls) == 1, "multiple `urls` not supported: {}", ctx.attrs.urls)
-    expect(len(ctx.attrs.vpnless_urls) < 2, "multiple `vpnless_urls` not supported: {}", ctx.attrs.vpnless_urls)
-    if len(ctx.attrs.vpnless_urls) > 0:
-        vpnless_url = ctx.attrs.vpnless_urls[0]
-    else:
-        vpnless_url = None
     return http_file_shared(
         ctx.actions,
         name = value_or(ctx.attrs.out, ctx.label.name),
         url = ctx.attrs.urls[0],
-        vpnless_url = vpnless_url,
         sha1 = ctx.attrs.sha1,
         sha256 = ctx.attrs.sha256,
         is_executable = ctx.attrs.executable or False,

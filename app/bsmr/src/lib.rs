@@ -437,8 +437,6 @@ impl CommandKind {
             }
         }
 
-        let fb = bsmr_common::fbinit::get_or_init_fbcode_globals();
-
         let ProcessContext {
             trace_id,
             events_ctx,
@@ -466,7 +464,6 @@ impl CommandKind {
 
         let client_metadata = ClientMetadata::from_env()?;
         let command_ctx = ClientCommandContext::new(
-            fb,
             immediate_config,
             paths,
             shared.working_dir.clone(),

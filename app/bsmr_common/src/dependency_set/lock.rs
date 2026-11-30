@@ -19,6 +19,7 @@ use serde::Serialize;
 
 use super::ContractRange;
 use super::DEPENDENCY_LOCK_FORMAT;
+use super::DEPENDENCY_SET_SCHEMA_VERSION;
 use super::DependencyLockDigest;
 use super::DependencySetError;
 use super::sha256_prefixed;
@@ -233,6 +234,15 @@ fn validate_relative_lockfile_path(path: &str) -> Result<(), DependencySetError>
 }
 
 impl DependencyLock {
+    /// Returns an empty lock using the current schema version.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            schema: DEPENDENCY_SET_SCHEMA_VERSION,
+            components: Vec::new(),
+        }
+    }
+
     /// Parses, validates, and canonicalizes a `bsmr.lock` from TOML text.
     pub fn from_toml_str(text: &str) -> Result<Self, DependencySetError> {
         let mut lock: Self =
@@ -251,11 +261,25 @@ impl DependencyLock {
         Self::from_toml_str(&text)
     }
 
+    /// Reads, parses, validates, and canonicalizes a `bsmr.lock` from disk, returning
+    /// [`DependencyLock::empty`] when the file does not exist.
+    pub fn from_path_or_empty(path: &Path) -> Result<Self, DependencySetError> {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::from_toml_str(&text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Self::empty()),
+            Err(err) => Err(DependencySetError::Io {
+                operation: "read dependency lock",
+                path: path.display().to_string(),
+                message: err.to_string(),
+            }),
+        }
+    }
+
     /// Validates all components, rejects duplicate names, and sorts canonically.
     pub fn validate_and_canonicalize(&mut self) -> Result<(), DependencySetError> {
-        if self.schema != 1 {
+        if self.schema != DEPENDENCY_SET_SCHEMA_VERSION {
             return Err(DependencySetError::InvalidLock(format!(
-                "unsupported schema version {}; expected 1",
+                "unsupported schema version {}; expected {DEPENDENCY_SET_SCHEMA_VERSION}",
                 self.schema
             )));
         }

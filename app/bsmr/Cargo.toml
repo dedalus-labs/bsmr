@@ -2,7 +2,7 @@
 
 [package]
 name = "bsmr"
-version = "0.0.11"
+version = "0.0.12"
 publish = false
 edition.workspace = true
 repository.workspace = true
@@ -60,7 +60,6 @@ bsmr_validation.workspace = true
 bsmr_wrapper_common.workspace = true
 clap.workspace = true
 dupe.workspace = true
-fbinit.workspace = true
 superconsole.workspace = true
 tokio.workspace = true
 tracing.workspace = true

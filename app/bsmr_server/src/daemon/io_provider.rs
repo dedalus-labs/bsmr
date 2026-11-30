@@ -20,18 +20,13 @@ use bsmr_common::cas_digest::CasDigestConfig;
 use bsmr_common::io::IoProvider;
 use bsmr_common::io::fs::FsIoProvider;
 use bsmr_common::io::trace::TracingIoProvider;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
 use bsmr_core::fs::project::ProjectRoot;
 
 pub async fn create_io_provider(
-    fb: fbinit::FacebookInit,
     project_fs: ProjectRoot,
-    root_config: &LegacyBsmrConfig,
     cas_digest_config: CasDigestConfig,
     trace_io: bool,
-    _use_eden_thrift_read: bool,
 ) -> bsmr_error::Result<Arc<dyn IoProvider>> {
-    let _allow_unused = (fb, root_config);
     let is_eden = false;
 
     if trace_io {

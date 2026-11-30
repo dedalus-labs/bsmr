@@ -56,12 +56,6 @@ pub fn collect(daemon: &DaemonId) -> StdBsmrHashMap<String, String> {
     if let Some(hostname) = info.hostname {
         map.insert("hostname".to_owned(), hostname);
     }
-    if let Some(username) = info.username {
-        map.insert("username".to_owned(), username);
-    }
-    if let Some(system_fingerprint) = info.system_fingerprint {
-        map.insert("system_fingerprint".to_owned(), system_fingerprint);
-    }
     map.insert("arch".to_owned(), info.arch);
 
     if let Some(rev) = bsmr_build_info::revision() {
@@ -80,24 +74,12 @@ pub fn collect(daemon: &DaemonId) -> StdBsmrHashMap<String, String> {
         map.insert("rosetta".to_owned(), "1".to_owned());
     }
 
-    if let Some(ces_id) = ces_id() {
-        map.insert("ces_id".to_owned(), ces_id);
-    }
-
-    if let Some(devx_session_id) = devx_session_id() {
-        map.insert("devx_session_id".to_owned(), devx_session_id);
-    }
-
     // Global trace ID
     map.insert("daemon_uuid".to_owned(), daemon.to_string());
 
     map.insert("os".to_owned(), info.os);
     if let Some(version) = info.os_version {
         map.insert("os_version".to_owned(), version);
-    }
-
-    if let Some(environment) = environment() {
-        map.insert("environment".to_owned(), environment);
     }
 
     add_env_var(&mut map, "launched_via_wrapper", BSMR_WRAPPER_ENV_VAR);
@@ -117,24 +99,19 @@ pub fn collect(daemon: &DaemonId) -> StdBsmrHashMap<String, String> {
 }
 
 pub struct SystemInfo {
-    pub username: Option<String>,
     pub hostname: Option<String>,
     pub os: String,
     pub os_version: Option<String>,
-    pub system_fingerprint: Option<String>,
     pub arch: String,
 }
 
 pub fn system_info() -> SystemInfo {
     let hostname = hostname();
-    let username = username().ok().flatten();
 
     SystemInfo {
         hostname,
-        username,
         os: os_type(),
         os_version: os_version(),
-        system_fingerprint: system_fingerprint(),
         arch: env::consts::ARCH.to_owned(),
     }
 }
@@ -171,26 +148,6 @@ pub fn hostname() -> Option<String> {
             .map(|res| res.to_string_lossy().into_owned())
     })
     .clone()
-}
-
-pub fn ces_id() -> Option<String> {
-    None
-}
-
-pub fn devx_session_id() -> Option<String> {
-    None
-}
-
-pub fn environment() -> Option<String> {
-    None
-}
-
-pub fn username() -> bsmr_error::Result<Option<String>> {
-    Ok(None)
-}
-
-pub fn system_fingerprint() -> Option<String> {
-    None
 }
 
 #[cfg(all(test, target_os = "windows"))]

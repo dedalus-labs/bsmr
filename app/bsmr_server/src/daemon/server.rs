@@ -37,13 +37,13 @@ use bsmr_certs::validate::check_cert_state;
 use bsmr_certs::validate::validate_certs;
 use bsmr_cli_proto::daemon_api_server::*;
 use bsmr_cli_proto::*;
+use bsmr_common::config::configs::BsmrConfig;
 use bsmr_common::daemon_connection::BSMR_AUTH_TOKEN_HEADER;
 use bsmr_common::events::HasEvents;
 use bsmr_common::init::DaemonStartupConfig;
 use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_common::io::IoProvider;
 use bsmr_common::io::trace::TracingIoProvider;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
 use bsmr_common::memory;
 use bsmr_common::sqlite::sqlite_db::SqliteIdentity;
 use bsmr_common::tenting::TentingAclProvider;
@@ -222,7 +222,7 @@ impl BsmrdServerInitPreferences {
         &self,
         io: Arc<dyn IoProvider>,
         digest_config: DigestConfig,
-        root_config: &LegacyBsmrConfig,
+        root_config: &BsmrConfig,
         tenting_acl_provider: Option<Arc<dyn TentingAclProvider>>,
     ) -> bsmr_error::Result<Arc<Dice>> {
         configure_dice_for_bsmr(
@@ -298,7 +298,6 @@ impl BsmrdServerData {
 impl BsmrdServer {
     #[tracing::instrument(name = "daemon_listener", skip_all)]
     pub async fn run(
-        fb: fbinit::FacebookInit,
         log_reload_handle: Arc<dyn LogConfigurationReloadHandle>,
         paths: InvocationPaths,
         delegate: Box<dyn BsmrdServerDelegate>,
@@ -350,7 +349,6 @@ impl BsmrdServer {
 
         let daemon_state = Arc::new(
             DaemonState::new(
-                fb,
                 paths,
                 init_ctx,
                 &rt,
@@ -1093,7 +1091,6 @@ impl DaemonApi for BsmrdServer {
                     ForkserverAccess::Client(f) => Some(f.pid()),
                     ForkserverAccess::None => None,
                 },
-                supports_vpnless: Some(daemon_state.data().http_client.supports_vpnless()),
                 http2: Some(daemon_state.data().http_client.http2()),
                 valid_working_directory: Some(valid_working_directory),
                 valid_output_mount: Some(valid_output_mount),
