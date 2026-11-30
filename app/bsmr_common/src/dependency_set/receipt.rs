@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Generates and verifies immutable RFC 0004 release receipts.
+// Generates and verifies immutable release receipts.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -14,16 +14,13 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use super::DependencyLock;
-use super::DependencySet;
 use super::DependencySetError;
-use super::LockedComponent;
+use super::LockedDependency;
 use super::RELEASE_RECEIPT_FORMAT;
-use super::ReleaseReceiptDigest;
-use super::sha256_prefixed;
-use super::validate_commit_sha;
+use super::Resolution;
+use super::domain_digest;
+use super::validate_git_object;
 use super::validate_sha256_digest;
-use super::verify;
-use crate::cas_digest::CasDigestConfig;
 
 /// Outcome of a build or test action recorded in a release receipt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -83,7 +80,7 @@ pub struct BuilderProvenance {
     pub build_url: Option<String>,
 }
 
-/// Immutable release receipt binding DependencySet, exact lock, and produced artifacts.
+/// Immutable release receipt binding a project manifest, its exact lock, and produced artifacts.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseReceipt {
@@ -91,14 +88,14 @@ pub struct ReleaseReceipt {
     pub schema: u32,
     /// Canonical format identifier (`bsmr.release-receipt.v1`).
     pub format: String,
-    /// Canonical `bsmr.dependency-set.v1` SHA-256 digest.
-    pub dependency_set_digest: String,
+    /// Identity of the project's `bsmr.toml`.
+    pub manifest_digest: String,
     /// Canonical `bsmr.dependency-lock.v1` SHA-256 digest.
     pub dependency_lock_digest: String,
     /// SHA-256 digest of the canonical `bsmr.lock` TOML document bytes.
     pub lock_object_digest: String,
-    /// Exact resolved components (never carrying local overlays).
-    pub components: Vec<LockedComponent>,
+    /// Exact dependency commits, all fetched from Git.
+    pub deps: Vec<LockedDependency>,
     /// Produced artifacts sorted canonically by `target`.
     pub artifacts: Vec<ReceiptArtifact>,
     /// Required build and test action evidence sorted canonically by `name`.
@@ -112,51 +109,27 @@ pub struct ReleaseReceipt {
 }
 
 impl ReleaseReceipt {
-    /// Creates a verified, immutable release receipt from a DependencySet, lock, and build evidence.
+    /// Creates a release receipt from a verified resolution and its build evidence.
     ///
-    /// Fails closed if lock verification fails, any component carries an
-    /// uncommitted local overlay, any required action failed, or any provenance
-    /// policy requires attestations that are missing.
+    /// Fails closed if any dependency is a local `dir`, any required action
+    /// failed, or any field is invalid.
     pub fn create(
-        dependency_set: &DependencySet,
-        lock: &DependencyLock,
+        resolution: &Resolution,
         mut artifacts: Vec<ReceiptArtifact>,
         mut actions: Vec<ActionEvidence>,
         builder: BuilderProvenance,
         attestations: Vec<String>,
     ) -> Result<Self, DependencySetError> {
-        let verified = verify(dependency_set, lock)?;
-        if verified.has_overlays() {
-            return Err(DependencySetError::OverlayNotCertifiable {
-                components: verified.overlays.join(", "),
-            });
-        }
-
-        let require_attestation = dependency_set
-            .manifests()
-            .values()
-            .any(|m| m.provenance.require_attestation);
-        if require_attestation && attestations.is_empty() {
-            return Err(DependencySetError::InvalidReceipt(
-                "manifest provenance policy requires at least one attestation reference".to_owned(),
-            ));
-        }
-
-        let mut normalized_lock = lock.clone();
-        normalized_lock.validate_and_canonicalize()?;
-        let lock_toml = normalized_lock.to_canonical_toml()?;
-        let lock_object_digest = sha256_prefixed(lock_toml.as_bytes());
-
         artifacts.sort_by(|a, b| a.target.cmp(&b.target));
         actions.sort_by(|a, b| a.name.cmp(&b.name));
 
         let receipt = Self {
             schema: 1,
             format: "bsmr.release-receipt.v1".to_owned(),
-            dependency_set_digest: verified.dependency_set_digest,
-            dependency_lock_digest: verified.dependency_lock_digest,
-            lock_object_digest,
-            components: normalized_lock.components,
+            manifest_digest: resolution.manifest_digest.clone(),
+            dependency_lock_digest: resolution.lock_digest.clone(),
+            lock_object_digest: resolution.lock.file_digest()?,
+            deps: resolution.lock.deps.clone(),
             artifacts,
             actions,
             builder,
@@ -198,39 +171,40 @@ impl ReleaseReceipt {
                 self.format
             )));
         }
-        validate_sha256_digest("dependency_set_digest", &self.dependency_set_digest)?;
+        validate_sha256_digest("manifest_digest", &self.manifest_digest)?;
         validate_sha256_digest("dependency_lock_digest", &self.dependency_lock_digest)?;
         validate_sha256_digest("lock_object_digest", &self.lock_object_digest)?;
 
-        let reconstructed_lock = DependencyLock {
-            schema: 1,
-            components: self.components.clone(),
-        };
-        let actual_lock_digest = reconstructed_lock.sha256_digest()?;
+        let local: Vec<&str> = self
+            .deps
+            .iter()
+            .filter(|dep| dep.dir.is_some())
+            .map(|dep| dep.name.as_str())
+            .collect();
+        if !local.is_empty() {
+            return Err(DependencySetError::LocalDependency {
+                dependencies: local.join(", "),
+            });
+        }
+        let lock = DependencyLock::new(self.deps.clone())?;
+        if lock.deps != self.deps {
+            return Err(DependencySetError::InvalidReceipt(
+                "deps must be sorted by name".to_owned(),
+            ));
+        }
+        let actual_lock_digest = lock.sha256_digest()?;
         if actual_lock_digest != self.dependency_lock_digest {
             return Err(DependencySetError::InvalidReceipt(format!(
-                "components hash `{actual_lock_digest}` does not match dependency_lock_digest `{}`",
+                "deps hash `{actual_lock_digest}` does not match dependency_lock_digest `{}`",
                 self.dependency_lock_digest
             )));
         }
-        let actual_lock_obj = sha256_prefixed(reconstructed_lock.to_canonical_toml()?.as_bytes());
+        let actual_lock_obj = lock.file_digest()?;
         if actual_lock_obj != self.lock_object_digest {
             return Err(DependencySetError::InvalidReceipt(format!(
-                "canonical lock object hash `{actual_lock_obj}` does not match lock_object_digest `{}`",
+                "canonical lock file hash `{actual_lock_obj}` does not match lock_object_digest `{}`",
                 self.lock_object_digest
             )));
-        }
-
-        let overlay_names: Vec<&str> = self
-            .components
-            .iter()
-            .filter(|c| c.overlay.is_some())
-            .map(|c| c.name.as_str())
-            .collect();
-        if !overlay_names.is_empty() {
-            return Err(DependencySetError::OverlayNotCertifiable {
-                components: overlay_names.join(", "),
-            });
         }
 
         if self.artifacts.is_empty() {
@@ -296,7 +270,7 @@ impl ReleaseReceipt {
                 "builder.run_attempt must be >= 1".to_owned(),
             ));
         }
-        validate_commit_sha(&self.builder.source_commit)?;
+        validate_git_object(&self.builder.source_commit)?;
 
         for attestation in &self.attestations {
             if attestation.trim().is_empty() {
@@ -309,41 +283,30 @@ impl ReleaseReceipt {
         Ok(())
     }
 
-    /// Verifies this receipt against optional expected DependencySet and DependencyLock digests.
+    /// Verifies this receipt against optional expected manifest and lock digests.
     pub fn verify(
         &self,
-        expected_dependency_set: Option<&str>,
+        expected_manifest: Option<&str>,
         expected_dependency_lock: Option<&str>,
     ) -> Result<(), DependencySetError> {
         self.validate()?;
-        if let Some(expected) = expected_dependency_set {
-            if self.dependency_set_digest != expected {
-                return Err(DependencySetError::InvalidReceipt(format!(
-                    "receipt dependency_set_digest `{}` does not match expected `{expected}`",
-                    self.dependency_set_digest
-                )));
-            }
+        if let Some(expected) = expected_manifest
+            && self.manifest_digest != expected
+        {
+            return Err(DependencySetError::InvalidReceipt(format!(
+                "receipt manifest_digest `{}` does not match expected `{expected}`",
+                self.manifest_digest
+            )));
         }
-        if let Some(expected) = expected_dependency_lock {
-            if self.dependency_lock_digest != expected {
-                return Err(DependencySetError::InvalidReceipt(format!(
-                    "receipt dependency_lock_digest `{}` does not match expected `{expected}`",
-                    self.dependency_lock_digest
-                )));
-            }
+        if let Some(expected) = expected_dependency_lock
+            && self.dependency_lock_digest != expected
+        {
+            return Err(DependencySetError::InvalidReceipt(format!(
+                "receipt dependency_lock_digest `{}` does not match expected `{expected}`",
+                self.dependency_lock_digest
+            )));
         }
         Ok(())
-    }
-
-    /// Encodes the receipt with the `bsmr.release-receipt.v1` CAS domain prefix.
-    pub fn canonical_bytes(&self) -> Result<Vec<u8>, DependencySetError> {
-        self.validate()?;
-        let body = serde_json::to_vec(self)
-            .map_err(|err| DependencySetError::InvalidReceipt(err.to_string()))?;
-        let mut bytes = Vec::with_capacity(RELEASE_RECEIPT_FORMAT.len() + body.len());
-        bytes.extend_from_slice(RELEASE_RECEIPT_FORMAT);
-        bytes.extend_from_slice(&body);
-        Ok(bytes)
     }
 
     /// Serializes this receipt as deterministic pretty JSON with a trailing newline.
@@ -355,20 +318,12 @@ impl ReleaseReceipt {
         Ok(json)
     }
 
-    /// Computes the typed CAS digest under the repository's digest configuration.
-    pub fn digest(
-        &self,
-        config: CasDigestConfig,
-    ) -> Result<ReleaseReceiptDigest, DependencySetError> {
-        Ok(ReleaseReceiptDigest::from_content(
-            &self.canonical_bytes()?,
-            config,
-        ))
-    }
-
-    /// Computes the canonical `sha256:<64hex>` identity of this release receipt.
+    /// Returns the formatting-independent `sha256:` identity of this receipt.
     pub fn sha256_digest(&self) -> Result<String, DependencySetError> {
-        Ok(sha256_prefixed(&self.canonical_bytes()?))
+        self.validate()?;
+        let body = serde_json::to_vec(self)
+            .map_err(|err| DependencySetError::InvalidReceipt(err.to_string()))?;
+        Ok(domain_digest(RELEASE_RECEIPT_FORMAT, &body))
     }
 
     /// Publishes receipt JSON bytes once without ever overwriting an existing file.

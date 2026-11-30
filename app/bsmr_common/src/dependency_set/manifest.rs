@@ -3,238 +3,115 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Parses, validates, and canonically encodes DependencySet component manifests.
+// Parses `bsmr.toml`: a project's own version and the dependencies it accepts.
 
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use serde::Deserialize;
 use serde::Serialize;
 
-use super::ContractRange;
-use super::DEPENDENCY_SET_FORMAT;
-use super::DEPENDENCY_SET_SCHEMA_VERSION;
-use super::DependencySetDigest;
 use super::DependencySetError;
-use super::sha256_prefixed;
-use super::validate_component_name;
-use super::validate_contract_name;
-use super::validate_repository_url;
-use super::validate_sha256_digest;
-use crate::cas_digest::CasDigestConfig;
+use super::PROJECT_MANIFEST_FORMAT;
+use super::domain_digest;
+use super::validate_dependency_name;
 
-/// Patch acceptance policy declared by a component manifest.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct PatchPolicy {
-    /// Allowed patch blob digests (`sha256:...`). When empty, any valid digest is permitted.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub allowed: Vec<String>,
-}
-
-/// Provenance policy declared by a component manifest.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProvenancePolicy {
-    /// Allowed repository URLs matched by scheme, authority, and whole path segments.
-    /// When empty, any non-empty repository URL is permitted.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub allowed_repositories: Vec<String>,
-    /// Require attestation references when producing a release receipt.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub require_attestation: bool,
-}
-
-/// One component rule declaration parsed from `bsmr.component.toml`.
+/// One dependency: exactly one source and the versions accepted from it.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ComponentManifest {
-    /// Schema version. Must be `1`.
-    pub schema: u32,
-    /// Globally unique canonical component name.
-    pub name: String,
-    /// Named integer contract versions this component provides.
-    #[serde(default)]
-    pub provides: BTreeMap<String, u64>,
-    /// Named structured contract version ranges this component requires.
-    #[serde(default)]
-    pub requires: BTreeMap<String, ContractRange>,
-    /// Allowed patch policy for external components.
-    #[serde(default, skip_serializing_if = "PatchPolicy::is_default")]
-    pub patches: PatchPolicy,
-    /// Provenance constraints for locked components and receipts.
-    #[serde(default, skip_serializing_if = "ProvenancePolicy::is_default")]
-    pub provenance: ProvenancePolicy,
+pub struct Dependency {
+    /// Local checkout directory, relative to the `bsmr.toml` that declares it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    /// Git URL whose tags are the dependency's versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<String>,
+    /// Accepted versions: tags for `git`, the declared `version` for `dir`.
+    pub version: semver::VersionReq,
 }
 
-impl PatchPolicy {
-    /// Returns true when no patch constraints are configured.
-    fn is_default(&self) -> bool {
-        self.allowed.is_empty()
-    }
+/// Where one dependency's source comes from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Source<'a> {
+    /// A local checkout directory.
+    Dir(&'a str),
+    /// A Git URL.
+    Git(&'a str),
 }
 
-impl ProvenancePolicy {
-    /// Returns true when no provenance constraints are configured.
-    fn is_default(&self) -> bool {
-        self.allowed_repositories.is_empty() && !self.require_attestation
-    }
-}
-
-impl ComponentManifest {
-    /// Constructs a manifest containing only a component's identity and contract declarations.
-    #[must_use]
-    pub fn from_contracts(
-        name: String,
-        provides: BTreeMap<String, u64>,
-        requires: BTreeMap<String, ContractRange>,
-    ) -> Self {
-        Self {
-            schema: DEPENDENCY_SET_SCHEMA_VERSION,
-            name,
-            provides,
-            requires,
-            patches: PatchPolicy::default(),
-            provenance: ProvenancePolicy::default(),
+impl<'a> Source<'a> {
+    /// Returns the one non-empty source among `dir` and `git`.
+    pub fn of(
+        name: &str,
+        dir: Option<&'a str>,
+        git: Option<&'a str>,
+    ) -> Result<Self, DependencySetError> {
+        let present = |value: Option<&'a str>| value.filter(|v| !v.trim().is_empty());
+        match (present(dir), present(git)) {
+            (Some(dir), None) => Ok(Self::Dir(dir)),
+            (None, Some(url)) => Ok(Self::Git(url)),
+            _ => Err(DependencySetError::SourceCount {
+                name: name.to_owned(),
+            }),
         }
     }
+}
 
-    /// Parses and validates a component manifest from TOML text.
-    pub fn from_toml_str(text: &str) -> Result<Self, DependencySetError> {
-        let mut manifest: Self = toml::from_str(text)
-            .map_err(|err| DependencySetError::InvalidManifest(err.to_string()))?;
-        manifest.validate_and_canonicalize()?;
+impl Dependency {
+    /// Returns this dependency's source.
+    pub fn source(&self, name: &str) -> Result<Source<'_>, DependencySetError> {
+        Source::of(name, self.dir.as_deref(), self.git.as_deref())
+    }
+}
+
+/// A parsed `bsmr.toml`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectManifest {
+    /// This project's version. Required only when another project depends on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<semver::Version>,
+    /// Dependencies by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deps: BTreeMap<String, Dependency>,
+}
+
+impl ProjectManifest {
+    /// Parses and validates `text`, naming `path` in any error.
+    pub fn parse(text: &str, path: &str) -> Result<Self, DependencySetError> {
+        let manifest: Self =
+            toml::from_str(text).map_err(|err| DependencySetError::InvalidManifest {
+                path: path.to_owned(),
+                message: err.to_string(),
+            })?;
+        for (name, dependency) in &manifest.deps {
+            validate_dependency_name(name)?;
+            dependency.source(name)?;
+        }
         Ok(manifest)
     }
 
-    /// Reads, parses, and validates a component manifest from disk.
-    pub fn from_path(path: &Path) -> Result<Self, DependencySetError> {
-        let text = fs::read_to_string(path).map_err(|err| DependencySetError::Io {
-            operation: "read component manifest",
-            path: path.display().to_string(),
+    /// Reads `path`, or returns `None` when the file does not exist.
+    pub fn read_if_present(path: &Path) -> Result<Option<Self>, DependencySetError> {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text, &path.display().to_string()).map(Some),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(DependencySetError::Io {
+                operation: "read",
+                path: path.display().to_string(),
+                message: err.to_string(),
+            }),
+        }
+    }
+
+    /// Returns the formatting-independent `sha256:` identity of this manifest.
+    pub fn sha256_digest(&self) -> Result<String, DependencySetError> {
+        let body = serde_json::to_vec(self).map_err(|err| DependencySetError::InvalidManifest {
+            path: super::PROJECT_MANIFEST_FILE.to_owned(),
             message: err.to_string(),
         })?;
-        Self::from_toml_str(&text)
-    }
-
-    /// Validates all schema, naming, range, and policy invariants in place.
-    pub fn validate_and_canonicalize(&mut self) -> Result<(), DependencySetError> {
-        if self.schema != DEPENDENCY_SET_SCHEMA_VERSION {
-            return Err(DependencySetError::InvalidManifest(format!(
-                "unsupported schema version {}; expected {DEPENDENCY_SET_SCHEMA_VERSION}",
-                self.schema
-            )));
-        }
-        validate_component_name(&self.name)?;
-
-        for contract in self.provides.keys() {
-            validate_contract_name(contract)?;
-        }
-
-        for (contract, range) in &mut self.requires {
-            validate_contract_name(contract)?;
-            range.validate_and_canonicalize(contract)?;
-        }
-
-        let mut unique_patches = BTreeSet::new();
-        for digest in &self.patches.allowed {
-            validate_sha256_digest("patches.allowed", digest)?;
-            unique_patches.insert(digest.clone());
-        }
-        self.patches.allowed = unique_patches.into_iter().collect();
-
-        let mut unique_repos = BTreeSet::new();
-        for repo in &self.provenance.allowed_repositories {
-            let trimmed = repo.trim();
-            validate_repository_url(trimmed)?;
-            unique_repos.insert(trimmed.to_owned());
-        }
-        self.provenance.allowed_repositories = unique_repos.into_iter().collect();
-
-        Ok(())
-    }
-
-    /// Serializes this manifest into deterministic canonical JSON bytes.
-    pub fn canonical_json_bytes(&self) -> Result<Vec<u8>, DependencySetError> {
-        let mut normalized = self.clone();
-        normalized.validate_and_canonicalize()?;
-        serde_json::to_vec(&normalized)
-            .map_err(|err| DependencySetError::InvalidManifest(err.to_string()))
-    }
-
-    /// Computes the canonical `sha256:<64hex>` identity of this manifest.
-    pub fn sha256_digest(&self) -> Result<String, DependencySetError> {
-        Ok(sha256_prefixed(&self.canonical_json_bytes()?))
-    }
-}
-
-/// The rooted, canonically sorted rule graph of component manifests.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct DependencySet {
-    manifests: BTreeMap<String, ComponentManifest>,
-}
-
-impl DependencySet {
-    /// Builds a validated `DependencySet` from one or more component manifests.
-    pub fn new(
-        manifests: impl IntoIterator<Item = ComponentManifest>,
-    ) -> Result<Self, DependencySetError> {
-        let mut by_name = BTreeMap::new();
-        for mut manifest in manifests {
-            manifest.validate_and_canonicalize()?;
-            if by_name.contains_key(&manifest.name) {
-                return Err(DependencySetError::InvalidManifest(format!(
-                    "duplicate component manifest `{}`",
-                    manifest.name
-                )));
-            }
-            by_name.insert(manifest.name.clone(), manifest);
-        }
-        Ok(Self { manifests: by_name })
-    }
-
-    /// Builds a `DependencySet` containing a single validated root manifest.
-    pub fn from_manifest(manifest: ComponentManifest) -> Result<Self, DependencySetError> {
-        Self::new(std::iter::once(manifest))
-    }
-
-    /// Returns the sorted map of component manifests by component name.
-    #[must_use]
-    pub fn manifests(&self) -> &BTreeMap<String, ComponentManifest> {
-        &self.manifests
-    }
-
-    /// Returns true if no manifests are present.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.manifests.is_empty()
-    }
-
-    /// Encodes the sorted rule graph with the `bsmr.dependency-set.v1` domain prefix.
-    pub fn canonical_bytes(&self) -> Result<Vec<u8>, DependencySetError> {
-        let body = serde_json::to_vec(&self.manifests)
-            .map_err(|err| DependencySetError::InvalidManifest(err.to_string()))?;
-        let mut bytes = Vec::with_capacity(DEPENDENCY_SET_FORMAT.len() + body.len());
-        bytes.extend_from_slice(DEPENDENCY_SET_FORMAT);
-        bytes.extend_from_slice(&body);
-        Ok(bytes)
-    }
-
-    /// Computes the typed CAS digest under the repository's digest configuration.
-    pub fn digest(
-        &self,
-        config: CasDigestConfig,
-    ) -> Result<DependencySetDigest, DependencySetError> {
-        Ok(DependencySetDigest::from_content(
-            &self.canonical_bytes()?,
-            config,
-        ))
-    }
-
-    /// Computes the canonical `sha256:<64hex>` identity of this `DependencySet`.
-    pub fn sha256_digest(&self) -> Result<String, DependencySetError> {
-        Ok(sha256_prefixed(&self.canonical_bytes()?))
+        Ok(domain_digest(PROJECT_MANIFEST_FORMAT, &body))
     }
 }
