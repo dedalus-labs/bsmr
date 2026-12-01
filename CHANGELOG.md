@@ -9,6 +9,23 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.15](https://github.com/dedalus-labs/bsmr/compare/v0.0.14...v0.0.15) (2026-12-01)
+
+
+### Features
+
+* **deps:** pin images and managed versions, read pins with deps show ([#558](https://github.com/dedalus-labs/bsmr/issues/558)) ([224c58b](https://github.com/dedalus-labs/bsmr/commit/224c58b271d9c5f9797614a9c636cb307522143b))
+
+
+### Bug Fixes
+
+* **go:** record the pinned Go SDK on first build ([#566](https://github.com/dedalus-labs/bsmr/issues/566)) ([09e16b9](https://github.com/dedalus-labs/bsmr/commit/09e16b9f75554600275b5d7738f7ee07802216ff))
+* **pnpm:** take workspace packages from the frozen lockfile ([#569](https://github.com/dedalus-labs/bsmr/issues/569)) ([ae975ff](https://github.com/dedalus-labs/bsmr/commit/ae975ff21827dd5c0c4cdaf2e13286ef6bc5313d))
+* **rust:** cache sandboxed links and build-script runs locally ([#565](https://github.com/dedalus-labs/bsmr/issues/565)) ([f417ded](https://github.com/dedalus-labs/bsmr/commit/f417dedcb4fb62044a90c0ef8a2bce1cf73da1cf))
+* **rust:** keep only files on the package path in crate source snapshots ([#559](https://github.com/dedalus-labs/bsmr/issues/559)) ([127c5d3](https://github.com/dedalus-labs/bsmr/commit/127c5d37cfe1309f59dd43db5127926c13123837))
+* **rust:** name the missing pinned toolchain plainly ([#567](https://github.com/dedalus-labs/bsmr/issues/567)) ([4db8d8b](https://github.com/dedalus-labs/bsmr/commit/4db8d8b531e2b8a1991f959d21954e03c41282ad))
+* **sandbox:** keep Xcode shims off the macOS sandbox PATH and install uv ([#556](https://github.com/dedalus-labs/bsmr/issues/556)) ([6a2dd3d](https://github.com/dedalus-labs/bsmr/commit/6a2dd3d009c6db471b9d7bb4967e93c368c78da6))
+
 ## [0.0.14](https://github.com/dedalus-labs/bsmr/compare/v0.0.13...v0.0.14) (2026-11-30)
 
 
