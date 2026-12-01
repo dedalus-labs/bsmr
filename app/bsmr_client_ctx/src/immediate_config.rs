@@ -17,6 +17,7 @@
 use std::sync::OnceLock;
 use std::time::SystemTime;
 
+use bsmr_cli_proto::ConfigOverride;
 use bsmr_common::argv::ArgFileKind;
 use bsmr_common::argv::ArgFilePath;
 use bsmr_common::config::cells::BsmrConfigBasedCells;
@@ -108,6 +109,26 @@ impl<'a> ImmediateConfigContext<'a> {
 
     pub fn daemon_startup_config(&self) -> bsmr_error::Result<&DaemonStartupConfig> {
         Ok(&self.data()?.daemon_startup_config)
+    }
+
+    /// Returns the startup config this command's `--config` and `--config-file` produce.
+    ///
+    /// A daemon started with a different one is replaced, so daemon-wide settings such as the
+    /// remote execution client follow the command line.
+    pub fn daemon_startup_config_for(
+        &self,
+        overrides: &[ConfigOverride],
+    ) -> bsmr_error::Result<DaemonStartupConfig> {
+        let data = self.data()?;
+        // This function is non-reentrant, and blocking for a bit should be ok
+        let cells = futures::executor::block_on(BsmrConfigBasedCells::parse_with_config_args(
+            &data.project_filesystem,
+            overrides,
+        ))?;
+        let mut config = DaemonStartupConfig::new(&cells.root_config)
+            .bsmr_error_context("Error loading daemon startup config")?;
+        config.paranoid = data.daemon_startup_config.paranoid;
+        Ok(config)
     }
 
     /// Resolves a cell path (i.e., contains `//`) into an absolute path. The cell path must have
