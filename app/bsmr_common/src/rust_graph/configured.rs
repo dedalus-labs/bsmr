@@ -188,15 +188,13 @@ impl Renderer<'_> {
         let environment = unit.environment(primary);
         // Compiling a test inside a remounted sandbox bakes the sandbox path into
         // compile-time `env!("CARGO_MANIFEST_DIR")` and `env!("CARGO_BIN_EXE_*")`, which
-        // does not exist when `bsmr test` executes the binary on the host.
+        // does not exist when `bsmr test` executes the binary on the host. Keep plain
+        // host-executed tests outside the per-action sandbox unless the graph needs
+        // isolation (including transitive proc-macros, build scripts, or custom linkers).
         let isolate_unit = self.isolate_actions
             && (rule != "rust_test"
                 || matches!(self.execution, CodeExecution::DeclaredInputs)
-                || unit.needs_isolation()
-                || unit
-                    .dependencies
-                    .iter()
-                    .any(|dep| self.graph.units[dep.index].target.kind == ["proc-macro"]));
+                || self.graph.units.iter().any(Unit::needs_isolation));
         let isolated = if isolate_unit {
             ", declared_inputs_only = True"
         } else {
