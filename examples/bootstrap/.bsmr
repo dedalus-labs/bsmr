@@ -18,8 +18,6 @@ none = none
 config = prelude
 ovr_config = prelude
 bsmr = none
-fbcode = none
-fbsource = none
 
 [external_cells]
   prelude = bundled

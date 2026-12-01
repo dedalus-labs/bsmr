@@ -219,8 +219,37 @@ fn render_package(
     render_sources(output, package, target::SOURCES, false)?;
     render_sources(output, package, target::ANALYSIS_SOURCES, true)?;
     render_quality_targets(output, package)?;
+    render_directory_alias(output, package)?;
     render_test_targets(output, package)?;
     render_entry_points(output, package)
+}
+
+/// Exposes a directory-name alias when the package directory differs from the distribution name.
+fn render_directory_alias(
+    output: &mut String,
+    package: &PackageRender<'_>,
+) -> Result<(), NativePythonBuildError> {
+    if !package.installable {
+        return Ok(());
+    }
+    let Some(dir_name) = package.package_root.file_name().map(|name| name.as_str()) else {
+        return Ok(());
+    };
+    if dir_name == package.target_name
+        || is_reserved_target(dir_name, package.test_locks)
+        || package.scripts.contains_key(dir_name)
+    {
+        return Ok(());
+    }
+    writeln!(output, "alias(").map_err(NativePythonBuildError::Render)?;
+    writeln!(output, "    name = {dir_name:?},").map_err(NativePythonBuildError::Render)?;
+    writeln!(output, "    actual = \":{}\",", package.target_name)
+        .map_err(NativePythonBuildError::Render)?;
+    if package.test_locks.iter().any(|lock| lock.target == "test") {
+        writeln!(output, "    tests = [\":test\"],").map_err(NativePythonBuildError::Render)?;
+    }
+    writeln!(output, "    visibility = [\"PUBLIC\"],").map_err(NativePythonBuildError::Render)?;
+    writeln!(output, ")\n").map_err(NativePythonBuildError::Render)
 }
 
 impl PackageRender<'_> {
@@ -296,6 +325,9 @@ fn render_quality_target(
     if target_spec.rule == "python_wheel" {
         writeln!(output, "    visibility = [\"PUBLIC\"],")
             .map_err(NativePythonBuildError::Render)?;
+        if package.test_locks.iter().any(|lock| lock.target == "test") {
+            writeln!(output, "    tests = [\":test\"],").map_err(NativePythonBuildError::Render)?;
+        }
         writeln!(output, "    distribution = {:?},", package.target_name)
             .map_err(NativePythonBuildError::Render)?;
         render_config_settings(output, package.config_settings)?;

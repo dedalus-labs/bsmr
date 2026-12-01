@@ -219,16 +219,17 @@ impl Drop for CacheDownload {
             let CacheDownloadInner { io, future, paths } = inner;
 
             // Wait for the materialization to finish.
-            let _ignored = future.await;
+            drop(future.await);
 
             for path in &paths {
                 tracing::trace!(path = %path, "Delete path");
             }
 
             // Delete the cache path.
-            let _ignored = io
-                .execute_io(Box::new(CleanOutputPaths { paths }), cancellations)
-                .await;
+            drop(
+                io.execute_io(Box::new(CleanOutputPaths { paths }), cancellations)
+                    .await,
+            );
         });
     }
 }

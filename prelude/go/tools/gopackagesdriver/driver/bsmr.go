@@ -149,7 +149,7 @@ func (b *bsmrShell) BXL(ctx context.Context, label string, args []string) ([]byt
 	return data, nil
 }
 
-// Use this hacky way to get errors until https://fburl.com/workplace/q79a59rn implemented
+// Use this hacky way to get errors until implemented
 func retriveActionErrors(bsmrStderr []byte) string {
 	logPrefix := regexp.MustCompile(`^\[\S+\]\s*`)
 	scanner := bufio.NewScanner(bytes.NewReader(bsmrStderr))

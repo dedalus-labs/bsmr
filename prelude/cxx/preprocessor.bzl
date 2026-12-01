@@ -321,7 +321,7 @@ def get_exported_preprocessor_args(
     extra_preprocessors: list[CPreprocessor],
 ) -> CPreprocessorArgs:
     cxx_toolchain_info = get_cxx_toolchain_info(ctx)
-    allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs)
+    allow_cache_upload = value_or(cxx_attrs_get_allow_cache_upload(ctx.attrs), False)
     header_root = prepare_headers(
         ctx.actions,
         cxx_toolchain_info,
@@ -482,7 +482,7 @@ def _get_private_preprocessor_args(
     file_prefix_args = []
     coverage_prefix_args = []
     header_mode = map_val(HeaderMode, getattr(ctx.attrs, "header_mode", None))
-    allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs)
+    allow_cache_upload = value_or(cxx_attrs_get_allow_cache_upload(ctx.attrs), False)
     header_root = prepare_headers(
         ctx.actions,
         cxx_toolchain_info,

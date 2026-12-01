@@ -26,6 +26,7 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bsmr_cli_proto::ConfigOverride;
 use bsmr_cli_proto::DaemonProcessInfo;
 use bsmr_cli_proto::daemon_api_client::DaemonApiClient;
 use bsmr_common::client_utils::RetryError;
@@ -79,12 +80,6 @@ use crate::immediate_config::ImmediateConfigContext;
 use crate::startup_deadline::StartupDeadline;
 use crate::subscribers::classify_server_stderr::classify_server_stderr;
 use crate::subscribers::stdout_stderr_forwarder::StdoutStderrForwarder;
-
-#[cfg(all(fbcode_build, target_os = "linux"))]
-mod linux_unsandbox;
-
-#[cfg(all(fbcode_build, target_os = "linux"))]
-use self::linux_unsandbox::get_unix_daemon_and_args;
 
 /// The client side matcher for DaemonConstraints.
 #[derive(Clone, Debug)]
@@ -145,6 +140,7 @@ impl DaemonConstraintsRequest {
     pub fn new(
         immediate_config: &ImmediateConfigContext<'_>,
         desired_trace_io_state: DesiredTraceIoState,
+        config_overrides: &[ConfigOverride],
     ) -> bsmr_error::Result<Self> {
         Ok(Self {
             version: daemon_constraints::version()?,
@@ -153,7 +149,7 @@ impl DaemonConstraintsRequest {
             nested_invocation_daemon_uuid: get_possibly_nested_invocation_daemon_uuid(),
             reject_daemon: None,
             reject_materializer_state: None,
-            daemon_startup_config: immediate_config.daemon_startup_config()?.clone(),
+            daemon_startup_config: immediate_config.daemon_startup_config_for(config_overrides)?,
         })
     }
 
@@ -238,44 +234,6 @@ pub enum BsmrdConnectOptions {
 #[derive(Debug, Clone)]
 pub struct BsmrdConnectDaemonOptions {
     pub(crate) constraints: DaemonConstraintsRequest,
-    /// Start the daemon by asking the installed Bsmr wrapper to re-exec it
-    /// outside of the AI sandbox.
-    ///
-    /// The normal Unix daemon startup path runs the daemon executable directly:
-    ///
-    /// ```text
-    /// <daemon-exe> --isolation-dir <dir> daemon ...
-    /// ```
-    ///
-    /// When this is set and the current process certificate has an `agent.id`
-    /// identity attribute, Bsmr preserves the normal daemon argv, but prefixes
-    /// it with the wrapper command and the canonical daemon executable:
-    ///
-    /// ```text
-    /// /usr/local/bin/bsmr unsandbox-daemon <daemon-exe> --isolation-dir <dir> daemon ...
-    /// ```
-    ///
-    /// This _only_ works if the wrapper is installed at `/usr/local/bin/bsmr`,
-    /// as the BPFJailer policy only allows executables with that path the
-    /// ability to exit the jail. Wrappers that support the `unsandbox-daemon`
-    /// are installed setuid-root, and must be from a release build on or after
-    /// 20260630.
-    ///
-    /// The wrapper owns the privileged/sandbox-specific part of the flow: it
-    /// validates that the requested executable is the Bsmr daemon associated
-    /// with the caller, escapes the AI sandbox where supported, and then execs
-    /// the daemon executable with the original daemon argv. From this client's
-    /// point of view, the spawned process still follows the ordinary Unix Bsmr
-    /// daemon startup contract: it forks, the launcher exits, and this code
-    /// waits for that launcher process before connecting to the daemon socket,
-    /// it just takes longer.
-    ///
-    /// This must remain a daemon-start-only path. The wrapper command is
-    /// intentionally constructed only around Bsmr's normal `daemon` argv, so
-    /// enabling this option should not create a general mechanism for
-    /// unsandboxing arbitrary Bsmr commands or user-provided executables.
-    #[cfg(all(fbcode_build, target_os = "linux"))]
-    pub(crate) allow_daemon_start_unsandboxed_via_wrapper: bool,
 }
 
 async fn get_channel(
@@ -337,7 +295,6 @@ struct ExecutableAndArgs<'a> {
     args: Vec<Cow<'a, str>>,
 }
 
-#[cfg(not(all(fbcode_build, target_os = "linux")))]
 async fn get_unix_daemon_and_args<'a>(
     _options: &BsmrdConnectDaemonOptions,
     args: Vec<&'a str>,
@@ -514,6 +471,14 @@ impl<'a> BsmrdLifecycle<'a> {
             title.push("bsmrd");
             if let Some(dir) = project_dir.root().file_name() {
                 title.push("[");
+                if let Some(parent) = project_dir
+                    .root()
+                    .parent()
+                    .and_then(|parent| parent.file_name())
+                {
+                    title.push(parent);
+                    title.push("/");
+                }
                 title.push(dir);
                 title.push("]");
             }
@@ -806,6 +771,10 @@ async fn establish_connection_inner(
     // starting the server, so we try to connect again while holding the lock.
     let daemon_was_started_reason = {
         match BsmrdProcessInfo::load_if_exists(&daemon_dir) {
+            // A stale record's endpoint may belong to another process, so it is never dialed.
+            Ok(Some(_)) if !lifecycle_lock.lock.daemon_is_running()? => {
+                DaemonWasStartedReason::NoDaemonProcess
+            }
             Ok(Some(bsmrd_info)) => {
                 match try_connect_existing(&bsmrd_info, &deadline, &lifecycle_lock).await {
                     Ok(channel) => {

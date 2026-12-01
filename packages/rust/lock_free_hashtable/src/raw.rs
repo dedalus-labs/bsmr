@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
  *
@@ -418,7 +424,6 @@ mod tests {
         // Proper automated test is possible but hard to maintain.
         // The best option is to print the flame graph and check resulting image.
         // println!("{}", _flame_graph);
-        // At the moment of writing it looks like this: https://www.internalfb.com/intern/px/p/2Gb33
 
         // Alternatively, we can set up golden test.
     }

@@ -7,8 +7,6 @@
 load("@root//tests:bsmr_e2e.bzl", "bsmr_e2e_test")
 load("@bsmr_build//rules:python_binary.bzl", "python_binary")
 
-oncall("build_infra")
-
 python_binary(
     # @autodeps-skip
     name = "health_check_server_bin",

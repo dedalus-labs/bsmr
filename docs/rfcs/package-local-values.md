@@ -22,10 +22,10 @@ DevX people provided instructions and infrastructure for that.
 Currently, in fbcode, we have `get_modes` mechanism.
 
 `get_modes` symbol is registered in per-package implicit symbols,
-[here](https://fburl.com/code/7ud7e3ci).
+here.
 
 This symbol can be accessed from macros using
-[implicit_package_symbol](https://fburl.com/code/u5coj9s7) function.
+implicit_package_symbol function.
 
 `get_modes` functions are package-local, but all `BUILD_MODE.bzl` files need to
 be registered in global bsmrconfig, which is not ideal.

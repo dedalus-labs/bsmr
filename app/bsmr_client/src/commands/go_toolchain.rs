@@ -12,21 +12,13 @@
 //! every supported execution host.
 
 mod acquisition;
-mod legacy;
 mod lock;
 mod pin;
 
 use std::path::Path;
 use std::path::PathBuf;
 
-pub(crate) use acquisition::create_toolchains_package;
 pub(crate) use acquisition::sdk_go;
-#[cfg(test)]
-pub(crate) use legacy::GENERATED_DEFINITION_PREFIX as LEGACY_DEFINITION_PREFIX;
-#[cfg(test)]
-pub(crate) use legacy::GENERATED_MANIFEST as LEGACY_MANIFEST;
-pub(crate) use legacy::reject_leftovers;
-pub(crate) use legacy::remove_leftovers;
 pub(crate) use lock::require_metadata;
 pub(crate) use pin::ModulePin;
 pub(crate) use pin::module_pin;
@@ -374,10 +366,6 @@ pub(crate) enum GoToolchainError {
     Read { path: PathBuf, message: String },
     #[error("failed to write `{}`: {message}", path.display())]
     Write { path: PathBuf, message: String },
-    #[error(
-        "an earlier `bsmr go toolchain` generated {0:?}, which the current layout replaces; run `bsmr go toolchain` to retire them"
-    )]
-    Leftover(Vec<PathBuf>),
     #[error("Go SDK metadata {0:?} is missing or invalid; run `bsmr go toolchain`")]
     Metadata(PathBuf),
 }

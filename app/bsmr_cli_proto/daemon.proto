@@ -82,7 +82,7 @@ message StatusResponse {
   string project_root = 9;
   string isolation_dir = 10;
   optional uint32 forkserver_pid = 11;
-  optional bool supports_vpnless = 12;
+  reserved 12;
   optional bool http2 = 13;
   optional bool valid_working_directory = 14;
   optional bool valid_output_mount = 15;
@@ -143,7 +143,7 @@ message ClientContext {
   bool target_call_stacks = 81;
   bool skip_targets_with_duplicate_names = 82;
   string trace_id = 9;
-  bool reuse_current_config = 10;
+  reserved 10;
   optional string daemon_uuid = 11;
   repeated string sanitized_argv = 12;
   enum HostArchOverride {

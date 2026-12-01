@@ -8,8 +8,6 @@ load("@bsmr_build//rules:rust.bzl", "rust_binary")
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 load(":bundled_cell.bzl", "bundled_cell")
 
-oncall("build_infra")
-
 bundled_cell(
     name = "prelude",
     include_from_file = "src/lib.rs",

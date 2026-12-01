@@ -14,6 +14,7 @@
  * above-listed licenses.
  */
 
+use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -25,8 +26,8 @@ use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::legacy_configs::configs::LegacyBsmrConfig;
-use crate::legacy_configs::key::BsmrconfigKeyRef;
+use crate::config::configs::BsmrConfig;
+use crate::config::key::BsmrconfigKeyRef;
 
 pub const DEFAULT_RETAINED_EVENT_LOGS: usize = 12;
 
@@ -71,7 +72,7 @@ pub struct HttpConfig {
 }
 
 impl HttpConfig {
-    pub fn from_config(config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn from_config(config: &BsmrConfig) -> bsmr_error::Result<Self> {
         let connect_timeout_ms = config.parse(BsmrconfigKeyRef {
             section: "http",
             property: "connect_timeout_ms",
@@ -171,7 +172,7 @@ pub struct SystemWarningConfig {
 }
 
 impl SystemWarningConfig {
-    pub fn from_config(config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn from_config(config: &BsmrConfig) -> bsmr_error::Result<Self> {
         let memory_pressure_threshold_percent = config.parse(BsmrconfigKeyRef {
             section: "bsmr_system_warning",
             property: "memory_pressure_threshold_percent",
@@ -260,7 +261,7 @@ pub struct ResourceControlConfig {
 
 impl ResourceControlConfig {
     pub fn testing_default() -> Self {
-        Self::from_config(&LegacyBsmrConfig::empty()).unwrap()
+        Self::from_config(&BsmrConfig::empty()).unwrap()
     }
 }
 
@@ -364,7 +365,7 @@ const RESOURCE_CONTROL_ALGO_VERSION: u32 = 6;
 const DAEMON_CGROUP_VERSION: u32 = 1;
 
 impl ResourceControlConfig {
-    pub fn from_config(config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn from_config(config: &BsmrConfig) -> bsmr_error::Result<Self> {
         if let Some(env_conf) =
             bsmr_env!("BSMR_TEST_RESOURCE_CONTROL_CONFIG", applicability = testing,)?
         {
@@ -488,7 +489,7 @@ pub struct HealthCheckConfig {
 }
 
 impl HealthCheckConfig {
-    pub fn from_config(config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn from_config(config: &BsmrConfig) -> bsmr_error::Result<Self> {
         let enable_health_checks = config.parse(BsmrconfigKeyRef {
             section: "bsmr_health_check",
             property: "enable_health_checks",
@@ -505,6 +506,9 @@ impl HealthCheckConfig {
         })
     }
 }
+
+/// The config section that configures the remote execution client.
+pub const RE_CLIENT_SECTION: &str = "bsmr_re_client";
 
 /// Configurations that are used at startup by the daemon. Those are actually read by the client,
 /// and passed on to the daemon.
@@ -531,10 +535,14 @@ pub struct DaemonStartupConfig {
     pub retained_event_logs: usize,
     pub macos_qos_class: Option<String>,
     pub daemon_idle_timeout_s: Option<u64>,
+    /// `[bsmr_re_client]` as the client resolved it, including `--config` and `--config-file`.
+    /// The daemon builds its one remote execution connection from these values, so a command
+    /// that changes them gets a daemon started with them.
+    pub re_client: BTreeMap<String, String>,
 }
 
 impl DaemonStartupConfig {
-    pub fn new(config: &LegacyBsmrConfig) -> bsmr_error::Result<Self> {
+    pub fn new(config: &BsmrConfig) -> bsmr_error::Result<Self> {
         // Intepreted client side because we need the value here.
 
         let log_download_method = if let Some(log_url) = config.get(BsmrconfigKeyRef {
@@ -621,6 +629,15 @@ impl DaemonStartupConfig {
                     from_config
                 }
             },
+            re_client: config
+                .get_section(RE_CLIENT_SECTION)
+                .map(|section| {
+                    section
+                        .iter()
+                        .map(|(key, value)| (key.to_owned(), value.as_str().to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default(),
             daemon_idle_timeout_s: config.parse(BsmrconfigKeyRef {
                 section: "bsmr",
                 property: "daemon_idle_timeout_s",
@@ -652,6 +669,7 @@ impl DaemonStartupConfig {
             retained_event_logs: DEFAULT_RETAINED_EVENT_LOGS,
             macos_qos_class: None,
             daemon_idle_timeout_s: None,
+            re_client: BTreeMap::new(),
         }
     }
 }
@@ -661,7 +679,7 @@ mod tests {
     use indoc::indoc;
 
     use super::*;
-    use crate::legacy_configs::configs::testing::parse;
+    use crate::config::configs::testing::parse;
 
     #[test]
     fn test_daemon_idle_timeout_s_default() -> bsmr_error::Result<()> {

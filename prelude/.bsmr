@@ -12,7 +12,7 @@ prelude = .
 # Therefore, we hide the name of the group when not open source.
 
 [repository_aliases]
-[not_repository_aliases] # @oss-enable
+[not_repository_aliases]
 config = ovr_config
 
 # Some sort of defaults to make ovrsource macros stop complaining.
@@ -39,6 +39,6 @@ config = ovr_config
   track_class_usage = true
 
 [http]
-[not_http] # @oss-enable
+[not_http]
   # Internal Maven mirror
   maven_repo = https://maven.thefacebook.com/nexus/content/groups/public

@@ -22,9 +22,9 @@ use bsmr_build_signals::env::WaitingCategory;
 use bsmr_build_signals::env::WaitingData;
 use bsmr_cli_proto::build_request::Materializations;
 use bsmr_cli_proto::build_request::Uploads;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
-use bsmr_common::legacy_configs::view::LegacyBsmrConfigView;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
+use bsmr_common::config::view::BsmrConfigView;
 use bsmr_core::execution_types::executor_config::RemoteExecutorUseCase;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
 use bsmr_error::BsmrErrorContext;
@@ -198,7 +198,7 @@ async fn ensure_uploaded(
     }
     let dir = dir.fingerprint(digest_config.as_directory_serializer());
     let re_use_case = ctx
-        .get_legacy_root_config_on_dice()
+        .get_root_config_on_dice()
         .await
         .and_then(|cfg| {
             cfg.view(ctx).get(BsmrconfigKeyRef {

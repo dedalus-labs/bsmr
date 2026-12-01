@@ -46,24 +46,18 @@ Use What Ran as follows:
   - If the executor was `re` or `cache`, you're provided a RE digest of the form
     `HASH:SIZE`.
 
-<FbInternalOnly>
-:::note
-  For `re` or `cache`, run `cas download-action HASH:SIZE` to retrieve the action, then follow the instructions to run it.
-:::
-</FbInternalOnly>
-
 ## Examples
 
 The following ran locally:
 
 ```bash
-build  upstream//scripts/torozco/getenv:getenv-san-conf-__generated-lib__ (archive_thin libgetenv-san-conf-__generated-lib__.pic.a)  local  fbcode/third-party-bsmr/platform010/build/llvm-fb/bin/llvm-ar qcsTD bsmr-out/default/gen/fbcode/d839c731f5505c62/scripts/torozco/getenv/__getenv-san-conf-__generated-lib____/libgetenv-san-conf-__generated-lib__.pic.a bsmr-out/default/gen/fbcode/d839c731f5505c62/scripts/torozco/getenv/__getenv-san-conf-__generated-lib____/__objects__/san-conf.c.pic.o
+build  upstream//scripts/torozco/getenv:getenv-san-conf-__generated-lib__ (archive_thin libgetenv-san-conf-__generated-lib__.pic.a)  local  fbcode/third-party-bsmr/platform010/build/llvm-fb/bin/llvm-ar qcsTD bsmr-out/default/gen/root/d839c731f5505c62/scripts/torozco/getenv/__getenv-san-conf-__generated-lib____/libgetenv-san-conf-__generated-lib__.pic.a bsmr-out/default/gen/root/d839c731f5505c62/scripts/torozco/getenv/__getenv-san-conf-__generated-lib____/__objects__/san-conf.c.pic.o
 ```
 
 To repro, you'd run:
 
 ```bash
-fbcode/third-party-bsmr/platform010/build/llvm-fb/bin/llvm-ar qcsTD bsmr-out/default/gen/fbcode/d839c731f5505c62/scripts/torozco/getenv/__getenv-san-conf-__generated-lib____/libgetenv-san-conf-__generated-lib__.pic.a bsmr-out/default/gen/fbcode/d839c731f5505c62/scripts/torozco/getenv/__getenv-san-conf-__generated-lib____/__objects__/san-conf.c.pic.
+fbcode/third-party-bsmr/platform010/build/llvm-fb/bin/llvm-ar qcsTD bsmr-out/default/gen/root/d839c731f5505c62/scripts/torozco/getenv/__getenv-san-conf-__generated-lib____/libgetenv-san-conf-__generated-lib__.pic.a bsmr-out/default/gen/root/d839c731f5505c62/scripts/torozco/getenv/__getenv-san-conf-__generated-lib____/__objects__/san-conf.c.pic.
 ```
 
 The following ran on RE:
@@ -72,17 +66,7 @@ The following ran on RE:
 build  upstream//common/init:kill (cxx_compile Kill.cpp (pic))  re  97feca9d014155a80ec55fe27e6bb17f9d2f8574:94
 ```
 
-<FbInternalOnly>
-To repro, you'd run:
-
-```bash
-cas download-action 97feca9d014155a80ec55fe27e6bb17f9d2f8574:94
-```
-
-</FbInternalOnly>
-<OssOnly>
 Reproducing this command will depend on the particular RE implementation you use.
-</OssOnly>
 
 ## Expired Digests
 

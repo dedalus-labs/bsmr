@@ -8,24 +8,20 @@
 # Experimental build snapshot
 
 `bsmr build --snapshot PATH` captures successful file outputs without changing
-build inputs or cache keys. It reads `bsmr.component.toml` in the command's
+build inputs or cache keys. It reads `bsmr.toml` in the command's
 working directory and creates a new TOML lock. It never replaces an existing
 file. The output's parent directory must exist. Snapshot capture cannot be combined
 with build-report output flags.
 
 ```toml
-schema = 1
-name = "hello"
-
-[provides]
-"hello.http" = 1
+version = "0.1.0"
 ```
 
 ```sh
 bsmr build //:bin //worker:bin --snapshot snapshots/bsmr.lock
 ```
 
-The lock uses `bsmr.dependency-lock.experimental.v0`, not RFC 0004's final schema.
+The lock uses `bsmr.dependency-lock.experimental.v0`, not the `bsmr.lock` schema.
 It contains a canonical declaration digest, the declaration, configured targets,
 project-relative output paths, file CAS digests (including sizes), executable
 bits, and available command action digests. Inline copies and source outputs
@@ -33,7 +29,7 @@ have no command digest and omit that optional field. It omits run IDs, timings, 
 It reads typed build results using the metadata from PR #221. Only default
 outputs are captured. Additional runtime files are not captured yet.
 
-Failed or skipped targets, empty results, non-file outputs, unknown manifest fields, and external requirements reject.
+Failed or skipped targets, empty results, non-file outputs, unknown manifest fields, and declared `[deps]` reject.
 Readers must reject unknown schemas. This prototype has one local component.
 
 This is a build-output snapshot, not a complete source/dependency lock or a
@@ -43,7 +39,7 @@ it as certification. Normal builds do not read or mutate this file yet.
 
 TODO(builder): capture reviewed source trees and exact external input locks.
 TODO(cache): qualify cold-runner remote restoration using existing cache clients.
-TODO(resolver): verify RFC 0004 contract ranges before accepting external components.
+TODO(resolver): verify `[deps]` against `bsmr.lock` before accepting external dependencies.
 TODO(publisher): retain artifacts and lock durably with a separate authenticated CI receipt.
 
 These are integration points for existing machinery, not new generic traits.

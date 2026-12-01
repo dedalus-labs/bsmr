@@ -102,6 +102,15 @@ async fn build_action_impl(
 
     let action = ActionCalculation::get_action(ctx, key).await?;
 
+    if action.always_run() {
+        ctx.per_transaction_data()
+            .data
+            .get::<bsmr_common::execution::ActionObservation>()
+            .map_err(|error| bsmr_error::internal_error!("{error}"))?
+            .mark_observed();
+        ctx.compute(&bsmr_common::execution::CommandEpoch).await?;
+    }
+
     if action.key() != key {
         // The action key we start with is on the DICE graph, and thus cached
         // and properly deduplicated. But if the underlying has a different key,
@@ -377,6 +386,7 @@ async fn build_action_inner(
                     | bsmr_data::ActionExecutionKind::LocalWorker
                     | bsmr_data::ActionExecutionKind::LocalDepFile
                     | bsmr_data::ActionExecutionKind::LocalActionCache
+                    | bsmr_data::ActionExecutionKind::UpToDate
             ) {
                 hostname = bsmr_events::metadata::hostname();
             }
@@ -455,7 +465,7 @@ async fn build_action_inner(
                 // again in this command. We still need to keep it around for the build report (and
                 // in the future) other commands
                 .mark_emitted({
-                    let owner = action.owner().dupe();
+                    let owner = action.owner().display_user_facing();
                     Arc::new(move |f| write!(f, "Failed to build '{owner}'"))
                 }));
 

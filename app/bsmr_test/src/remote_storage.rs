@@ -184,11 +184,11 @@ mod tests {
                 is_executable: false,
             };
             expected.push(empty_file.digest.to_re());
-            let _unused = insert_file(
+            drop(insert_file(
                 &mut builder,
                 ProjectRelativePath::new(file).unwrap().to_buf(),
                 empty_file,
-            );
+            ));
         }
 
         let value = extract_artifact_value(

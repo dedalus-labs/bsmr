@@ -102,7 +102,8 @@ CxxCompileCommand = record(
     compiler_type = field(str),
     # The action category
     category = field(str),
-    allow_cache_upload = field(bool),
+    # `None` defers to the build's upload policy.
+    allow_cache_upload = field([bool, None]),
     allow_content_based_paths = field(bool),
 )
 

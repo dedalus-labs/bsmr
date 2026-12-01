@@ -423,7 +423,12 @@ def generate_rustdoc_test(
         "--rustc-action-separator",
         "--test",
         unstable_options,
-        cmd_args("--test-builder=", toolchain_info.compiler, delimiter = ""),
+        cmd_args(cmd_script(
+            actions = ctx.actions,
+            name = "rustdoc_test_builder",
+            cmd = cmd_args(toolchain_info.compiler),
+            language = ctx.attrs._exec_os_type[OsLookup].script,
+        ), format = "--test-builder={}"),
         toolchain_info.rustdoc_flags,
         ctx.attrs.rustdoc_flags,
         extern_arg([], attr_crate(ctx), rlib),
@@ -1632,7 +1637,8 @@ def _rustc_invoke(
     if ctx.attrs.verify_inputs:
         dep_info = ctx.actions.declare_output("{}-{}.d".format(prefix, diag), has_content_based_path = use_cbp)
         compile_cmd.add(cmd_args(dep_info.as_output(), format = "--dep-info={}"))
-        compile_cmd.add(cmd_args(compile_ctx.transitive_inputs.project_as_args("artifacts"), format = "--allowed-input={}"))
+        compile_cmd.add("--input-metadata-env=BSMR_RUST_INPUTS")
+        compile_cmd.add(cmd_args(hidden = compile_ctx.transitive_inputs.project_as_args("artifacts")))
         rustc_cmd.add(cmd_args(dep_info.as_output(), format = "--emit=dep-info={}"))
 
     build_status = None
@@ -1700,13 +1706,22 @@ def _rustc_invoke(
         identifier = identifier,
         no_outputs_cleanup = incremental_enabled,
         allow_cache_upload = action_allow_cache_upload,
+        # A link reads the system linker and libraries. Inside the declared-input sandbox
+        # those reads are confined, and the sandbox's runtime digest names that linker and
+        # SDK in the action key, so a sandboxed link result is safe to reuse.
         allow_local_cache_upload = True if (
             toolchain_info.allow_local_cache_upload and
             ctx.attrs.verify_inputs and
             not is_clippy and
-            not (crate_type_linked(common_args.crate_type) and common_args.emit == Emit("link"))
+            (ctx.attrs.declared_inputs_only or
+             not (crate_type_linked(common_args.crate_type) and common_args.emit == Emit("link")))
         ) else None,
         error_handler = toolchain_info.rust_error_handler,
+        declared_inputs_only = ctx.attrs.declared_inputs_only,
+        **({
+            "metadata_env_var": "BSMR_RUST_INPUTS",
+            "metadata_path": "{}-inputs.json".format(prefix),
+        } if ctx.attrs.verify_inputs else {}),
     )
 
     if deferred_link_cmd:
@@ -1718,6 +1733,7 @@ def _rustc_invoke(
             identifier = identifier,
             # Defer to `bsmr.default_allow_cache_upload` unless explicitly opted in.
             allow_cache_upload = allow_cache_upload or None,
+            declared_inputs_only = ctx.attrs.declared_inputs_only,
         )
 
     return Invoke(

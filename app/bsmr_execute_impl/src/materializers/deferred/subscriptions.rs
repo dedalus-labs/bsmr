@@ -167,11 +167,11 @@ where
                 dm.subscriptions
                     .active
                     .insert(index, SubscriptionData::new(notification_sender));
-                let _ignored = sender.send(SubscriptionHandle {
+                drop(sender.send(SubscriptionHandle {
                     index,
                     command_sender: dm.command_sender.dupe(),
                     receiver: notification_receiver,
-                });
+                }));
             }
             Self::Destroy { index } => {
                 dm.subscriptions.active.remove(&index);
@@ -268,8 +268,8 @@ impl<T: 'static> DeferredMaterializerSubscription for SubscriptionHandle<T> {
 
 impl<T: 'static> Drop for SubscriptionHandle<T> {
     fn drop(&mut self) {
-        let _ignored = self.command_sender.send(MaterializerCommand::Subscription(
+        drop(self.command_sender.send(MaterializerCommand::Subscription(
             MaterializerSubscriptionOperation::Destroy { index: self.index },
-        ));
+        )));
     }
 }

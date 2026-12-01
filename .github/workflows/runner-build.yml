@@ -211,6 +211,11 @@ jobs:
         shell: bash
       - name: Install Rust tooling
         uses: ./.github/actions/rust/install
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: 0.13.10
+          enable-cache: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event_name == 'push' && github.sha || inputs.revision }}

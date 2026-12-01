@@ -150,7 +150,7 @@ def qualify(project: Project) -> None:
         project.flood(project.root / "bsmr-out" / "flood")
         source.write_text("after overflow\n")
         command = [project.binary, "--isolation-dir", ISOLATION, "build", "//:data"]
-        command += ["--show-full-json-output", "--event-log", str(event_log)]
+        command += ["--show-output=json", "--event-log", str(event_log)]
         build = subprocess.Popen(
             command, cwd=project.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
         )

@@ -14,8 +14,8 @@
  * above-listed licenses.
  */
 
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_core::bsmr_env;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_events::metadata::hostname;
@@ -105,7 +105,7 @@ This restarts the bsmr daemon outside the sandbox, after which all bsmr builds (
 
 /// Reject the build if it originates from a 3pai cgroup and runs on a denylisted host.
 pub(crate) fn check_agent_host_guard(
-    config: &LegacyBsmrConfig,
+    config: &BsmrConfig,
     daemon: &DaemonStateData,
     project_root: &ProjectRoot,
     isolation: &str,

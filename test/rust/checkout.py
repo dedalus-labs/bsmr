@@ -64,7 +64,7 @@ def qualify(binary: str, root: Path, prelude: Path | None, *, packed: bool) -> N
         f'cargo_checkout(name="tree", packages={{}}, git={json.dumps(inputs)}, unavailable=[])\n'
     )
     try:
-        result = run(root, binary, "build", "//:tree", "--show-full-json-output")
+        result = run(root, binary, "build", "//:tree", "--show-output=json")
         assert result.returncode == 0, result.stderr
         tree = root / next(iter(json.loads(result.stdout).values()))
         assert git(tree, "rev-parse", "HEAD") == expected

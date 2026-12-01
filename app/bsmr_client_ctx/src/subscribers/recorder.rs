@@ -571,27 +571,11 @@ impl InvocationRecorder {
             .as_ref()
             .map(|path| path.resolve(&ctx.working_dir));
 
-        let filesystem;
-        #[cfg(fbcode_build)]
-        {
-            let is_eden = paths.is_some_and(|paths| {
-                let root = std::path::Path::to_owned(paths.project_root().root().to_buf().as_ref());
-                detect_eden::is_eden(root).unwrap_or(false)
-            });
-            if is_eden {
-                filesystem = "eden".to_owned();
-            } else {
-                filesystem = "default".to_owned();
-            }
-        }
-        #[cfg(not(fbcode_build))]
-        {
-            filesystem = "default".to_owned();
-        }
+        let filesystem = "default".to_owned();
         let build_count = paths.and_then(|p| match BuildCountManager::new(p.build_count_dir()) {
             Ok(manager) => Some(manager),
             Err(e) => {
-                let _unused = soft_error!("build_count_init_failed", e);
+                drop(soft_error!("build_count_init_failed", e));
                 None
             }
         });
@@ -1362,7 +1346,7 @@ impl InvocationRecorder {
                     Ok(Some(build_count)) => build_count,
                     Ok(None) => Default::default(),
                     Err(e) => {
-                        let _ignored = soft_error!("build_count_error", e);
+                        drop(soft_error!("build_count_error", e));
                         Default::default()
                     }
                 }
@@ -1461,7 +1445,7 @@ impl InvocationRecorder {
                 LastCommandExecutionKind::Remote => {
                     self.run_remote_count += 1;
                 }
-                LastCommandExecutionKind::NoCommand => {
+                LastCommandExecutionKind::UpToDate | LastCommandExecutionKind::NoCommand => {
                     self.run_skipped_count += 1;
                 }
             }
@@ -2124,7 +2108,6 @@ impl InvocationRecorder {
         _event: &BsmrEvent,
     ) -> bsmr_error::Result<()> {
         // We might receive this event twice, so ... deal with it by merging the two.
-        // See: https://fb.workplace.com/groups/bsmrdev/permalink/3396726613948720/
         self.file_watcher_stats =
             merge_file_watcher_stats(self.file_watcher_stats.take(), file_watcher.stats.clone());
         if let Some(duration) = duration.copied().and_then(|x| Duration::try_from(x).ok()) {
@@ -2445,7 +2428,7 @@ fn process_error_report(error: bsmr_data::ErrorReport) -> bsmr_data::ProcessedEr
     let best_tag = best_tag
         .map_or(
             // If we don't have tags on the errors,
-            // we still want to add a tag to Scuba column.
+            // we still want to emit a fallback telemetry tag.
             ERROR_TAG_UNCLASSIFIED,
             |tag| tag.as_str_name(),
         )

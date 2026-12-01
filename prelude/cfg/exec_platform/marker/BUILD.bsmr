@@ -15,8 +15,6 @@
 load("@prelude//:native.bzl", prelude = "native")
 load("@prelude//utils:source_listing.bzl", "source_listing")
 
-oncall("build_infra")
-
 source_listing()
 
 # Execution platform marker constraint.

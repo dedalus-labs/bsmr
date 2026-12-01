@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -15,13 +21,6 @@ load("@prelude//:paths.bzl", "paths")
 load("@prelude//:validation_deps.bzl", "get_validation_deps_outputs")
 load("@prelude//apple:apple_dsym.bzl", "DSYM_SUBTARGET", "get_apple_dsym")
 load("@prelude//apple:apple_stripping.bzl", "apple_strip_args")
-# @oss-disable[end= ]: load("@prelude//apple/meta_only:apple_library_meta_validation.bzl", "apple_library_validate_for_meta_restrictions")
-# @oss-disable[end= ]: load(
-    # @oss-disable[end= ]: "@prelude//apple/meta_only:linker_outputs.bzl",
-    # @oss-disable[end= ]: "extra_distributed_thin_lto_opt_outputs_merger",
-    # @oss-disable[end= ]: "get_extra_linker_output_flags",
-    # @oss-disable[end= ]: "get_extra_linker_outputs",
-# @oss-disable[end= ]: )
 load(
     "@prelude//apple/mockingbird:mockingbird_types.bzl",
     "MockingbirdLibraryInfo",
@@ -181,7 +180,6 @@ AppleLibraryForDistributionInfo = provider(
 )
 
 def apple_library_impl(ctx: AnalysisContext) -> [Promise, list[Provider]]:
-    # @oss-disable[end= ]: apple_library_validate_for_meta_restrictions(ctx)
 
     def get_apple_library_providers(deps_providers) -> list[Provider]:
         shared_type = AppleSharedLibraryMachOFileType(ctx.attrs.shared_library_macho_file_type)
@@ -626,8 +624,7 @@ def _get_extra_linker_outputs(
     ctx: AnalysisContext, extra_linker_output_category: ExtraLinkerOutputCategory = ExtraLinkerOutputCategory("produced-during-local-link")
 ) -> ExtraLinkerOutputs:
     _ = ctx  # buildifier: disable=unused-variable
-    # @oss-disable[end= ]: return get_extra_linker_outputs(ctx, extra_linker_output_category)
-    return ExtraLinkerOutputs() # @oss-enable
+    return ExtraLinkerOutputs()
 
 def _get_extra_linker_outputs_flags(
     ctx: AnalysisContext,
@@ -635,12 +632,10 @@ def _get_extra_linker_outputs_flags(
     extra_linker_output_category: ExtraLinkerOutputCategory = ExtraLinkerOutputCategory("produced-during-local-link"),
 ) -> list[ArgLike]:
     _ = ctx  # buildifier: disable=unused-variable
-    # @oss-disable[end= ]: return get_extra_linker_output_flags(ctx, outputs, extra_linker_output_category)
-    return [] # @oss-enable
+    return []
 
 def _extra_distributed_thin_lto_opt_outputs_merger(ctx: AnalysisContext, outputs_to_bind: dict[str, Artifact], outputs_to_merge: list[dict[str, Artifact]]):
-    # @oss-disable[end= ]: return extra_distributed_thin_lto_opt_outputs_merger(ctx, outputs_to_bind, outputs_to_merge)
-    return # @oss-enable
+    return
 
 def _filter_swift_srcs(ctx: AnalysisContext, additional_srcs: list = []) -> (list[CxxSrcWithFlags], list[CxxSrcWithFlags]):
     cxx_srcs = []

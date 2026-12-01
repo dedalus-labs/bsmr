@@ -71,22 +71,7 @@ impl ReStdStream {
         }
     }
 
-    fn download_blob_help(digest: &TDigest, digest_config: DigestConfig) -> String {
-        if bsmr_core::is_open_source() {
-            String::new()
-        } else {
-            format!(
-                " - to view type `frecli cas download-blob {}`",
-                FileDigest::from_re(digest, digest_config).as_display()
-            )
-        }
-    }
-
-    pub(crate) async fn to_lossy(
-        &self,
-        client: &ManagedRemoteExecutionClient,
-        digest_config: DigestConfig,
-    ) -> String {
+    pub(crate) async fn to_lossy(&self, client: &ManagedRemoteExecutionClient) -> String {
         // 4MBs seems like a reasonably large volume of output. There is no research or science behind
         // this number.
         const MAX_STREAM_DOWNLOAD_SIZE: i64 = 4 * 1024 * 1024;
@@ -98,20 +83,12 @@ impl ReStdStream {
                     Ok(bytes) => String::from_utf8_lossy(&bytes).to_string(),
                     Err(e) => {
                         tracing::warn!("Failed to download action stderr: {:#}", e);
-                        format!(
-                            "Result could not be downloaded{}",
-                            Self::download_blob_help(digest, digest_config),
-                        )
+                        "Result could not be downloaded".to_owned()
                     }
                 }
             }
             Self::PrefetchedLossy { data, .. } => data.clone(),
-            Self::Digest(digest) => {
-                format!(
-                    "Result too large to display{}",
-                    Self::download_blob_help(digest, digest_config),
-                )
-            }
+            Self::Digest(_) => "Result too large to display".to_owned(),
             Self::None => String::new(),
         }
     }
@@ -140,13 +117,9 @@ impl ReStdStream {
     }
 
     /// Prefetch the output, if relevant.
-    pub(crate) async fn prefetch_lossy(
-        &mut self,
-        client: &ManagedRemoteExecutionClient,
-        digest_config: DigestConfig,
-    ) {
+    pub(crate) async fn prefetch_lossy(&mut self, client: &ManagedRemoteExecutionClient) {
         if let Self::Digest(digest) = &self {
-            let data = self.to_lossy(client, digest_config).await;
+            let data = self.to_lossy(client).await;
             *self = Self::PrefetchedLossy {
                 data,
                 digest: digest.clone(),

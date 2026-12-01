@@ -50,7 +50,7 @@ def qualify(binary: Path, base: Path) -> None:
 
     def build(*patterns: str) -> tuple[list[str], list[str]]:
         """Read actual binaries and native action records from this exact invocation."""
-        result = run(str(binary), "build", *patterns, "--console", "simple", "--show-full-json-output", "-j", "2")
+        result = run(str(binary), "build", *patterns, "--console", "simple", "--show-output=json", "-j", "2")
         outputs = json.loads(result.stdout)
         values = [run(path).stdout.strip() for label, path in sorted(outputs.items()) if path and not label.endswith(":lib")]
         trace = re.search(r"Build ID: ([a-f0-9-]+)", result.stderr)
@@ -98,7 +98,7 @@ def qualify(binary: Path, base: Path) -> None:
         manifest = root / "b/Cargo.toml"
         manifest.write_text(manifest.read_text() + '\n[[bin]]\nname="helper"\npath="src/main.rs"\n')
         assert build("b")[0] == ["7", "7"], "directory lost one of its binaries"
-        nested = subprocess.run([binary, "build", "--show-full-json-output", "--console", "simple"], cwd=root / "b", env=env, capture_output=True, text=True, timeout=180)
+        nested = subprocess.run([binary, "build", "--show-output=json", "--console", "simple"], cwd=root / "b", env=env, capture_output=True, text=True, timeout=180)
         assert nested.returncode == 0, nested.stderr
         assert sorted(json.loads(nested.stdout)) == ["root//b:helper", "root//b:same"]
         manifest.write_text(manifest.read_text() + '\n[features]\nextra=[]\n[[bin]]\nname="optional"\npath="src/main.rs"\nrequired-features=["extra"]\n')
@@ -125,8 +125,8 @@ def qualify(binary: Path, base: Path) -> None:
         run("cargo", "generate-lockfile", "--offline")
         assert build("only") == ([], []), "disabled directory created an artifact"
         assert build("only", "-c", "rust.features=only/extra")[0] == ["13"]
-        skipped = run(str(binary), "test", "only", "--console", "simple")
-        assert "NO TESTS RAN" in skipped.stderr
+        skipped = subprocess.run([binary, "test", "only", "--console", "simple"], cwd=root, env=env, capture_output=True, text=True, timeout=180)
+        assert skipped.returncode != 0 and "NO TESTS RAN" in skipped.stderr, skipped.stderr
         enabled = run(str(binary), "test", "only", "-c", "rust.features=only/extra", "--console", "simple")
         assert "Pass 2" in enabled.stderr, enabled.stderr
         run(str(binary), "init")

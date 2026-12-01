@@ -49,7 +49,7 @@ async function monorepo() {
 	assert.ok(greeting.includes("\ndep\texample.com/greeting\tv0.3.0\t\n"));
 	assert.equal((await run(executable, ["run", ".", "--console", "none"], context)).stdout, "rust beside go\n");
 	// The Rust frontend's host tools stay the `toolchains//` defaults; Go adds none of its own.
-	const bootstrap = await run(executable, ["uquery", "toolchains//:python_bootstrap", "--output-attribute", "bsmr.type"], context);
+	const bootstrap = await run(executable, ["query", "toolchains//:python_bootstrap", "--output-attribute", "bsmr.type"], context);
 	assert.match(bootstrap.stdout, /"system_python_bootstrap_toolchain"/);
 }
 
@@ -62,7 +62,7 @@ async function build(directory: string, phase: string, message = "original\n", {
 	if (target !== undefined) flags.push("--target-platforms", `//platforms:linux_${target}`);
 	if (strip) flags.push("-c", "go.strip=true");
 	const context = { ...options, cwd: directory };
-	const { stdout, stderr } = await run(executable, ["build", "//cmd/probe:bin", "//cmd/probe:test", ...flags, "--show-full-json-output", "--console", "simple"], context);
+	const { stdout, stderr } = await run(executable, ["build", "//cmd/probe:bin", "//cmd/probe:test", ...flags, "--show-output=json", "--console", "simple"], context);
 	const outputs: Record<string, string> = JSON.parse(stdout);
 	const program = outputs["root//cmd/probe:bin"];
 	const test = outputs["root//cmd/probe:test"];
@@ -100,12 +100,13 @@ async function crossTargets(program: string) {
 	for (const target of ["amd64", "arm64"] as const) {
 		await run(executable, ["go", "sync", "--target", `linux/${target}`], context);
 		await run(executable, ["go", "sync", "--target", `linux/${target}`, "--check"], context);
-		const manifest = readFileSync(join(directory, "platform/BUILD.bsmr"), "utf8");
-		assert.ok(manifest.includes(`target_linux_${target}.go`));
-		assert.ok(!manifest.includes("target_darwin"));
+		assert.equal(existsSync(join(directory, "platform/BUILD.bsmr")), false, "generated manifests live in state root");
+		assert.equal(existsSync(join(directory, ".bsmr-go-manifests")), false, "manifest index lives in state root");
+		const attrs = (await run(executable, ["query", "//platform:lib", "--output-attribute", "srcs"], context)).stdout;
+		assert.ok(attrs.includes(`target_linux_${target}.go`), attrs);
+		assert.ok(!attrs.includes("target_darwin"), attrs);
 		const other = target === "amd64" ? "arm64" : "amd64";
 		await assert.rejects(run(executable, ["go", "sync", "--target", `linux/${other}`, "--check"], context), /stale/);
-		assert.equal(readFileSync(join(directory, "platform/BUILD.bsmr"), "utf8"), manifest);
 		await assert.rejects(run(executable, ["build", "//cmd/probe:bin", "--target-platforms", `//platforms:linux_${other}`], context), /incompatible/);
 		await build(directory, `target-linux-${target}`, "original\n", { target });
 	}
@@ -121,7 +122,7 @@ async function systemBootstrap(directory: string, name: string) {
 	const context = { ...options, cwd: directory };
 	for (const phase of ["cold", "repeated"]) {
 		await clean(directory);
-		const { stdout, stderr } = await run(executable, ["build", "prelude//go/tools:pkg_analyzer", "--show-full-json-output", "--console", "simple"], context);
+		const { stdout, stderr } = await run(executable, ["build", "prelude//go/tools:pkg_analyzer", "--show-output=json", "--console", "simple"], context);
 		const output = Object.values(JSON.parse(stdout) as Record<string, string>)[0];
 		assert.ok(output && readFileSync(output).length > 0);
 		const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];
@@ -138,13 +139,13 @@ try {
 	await run(executable, ["init"], options);
 	const configPath = join(cwd, ".bsmr");
 	const config = readFileSync(configPath, "utf8");
-	assert.match(config, /toolchains = root/);
+	assert.equal(config, "");
 	await run(executable, ["go", "toolchain", "--version", version], options);
 	await run(executable, ["kill"], options);
 	await run(executable, ["go", "sync"], options);
 	if (prelude !== undefined) {
 		await run(executable, ["expand-external-cell", "prelude"], options);
-		writeFileSync(configPath, readFileSync(configPath, "utf8").replace("  prelude = bundled\n", ""));
+		writeFileSync(configPath, readFileSync(configPath, "utf8") + "\n[external_cells]\nprelude = disabled\n");
 		for (const directory of ["go", "go_bootstrap", "toolchains/go"]) {
 			cpSync(join(prelude, directory), join(cwd, "prelude", directory), { recursive: true });
 		}
@@ -200,7 +201,7 @@ try {
 	assert.ok(automatic.local.filter(({ identity }) => identity.includes("(go_link ")).length === 2);
 	assert.equal(automatic.cached.filter(({ identity }) => identity.includes("(go_link ")).length, 0);
 	// The system phases run the locked SDK from outside the source tree, which never holds a copy.
-	const archive = await run(executable, ["build", "toolchains//:go_sdk_archive", "--show-full-json-output", "--console", "none"], { ...options, cwd: second });
+	const archive = await run(executable, ["build", "toolchains//:go_sdk_archive", "--show-output=json", "--console", "none"], { ...options, cwd: second });
 	const sdkRoot = join(root, "sdk");
 	cpSync(Object.values(JSON.parse(archive.stdout) as Record<string, string>)[0] ?? "", sdkRoot, { recursive: true, verbatimSymlinks: true });
 	assert.equal(existsSync(join(second, ".bsmr-go-sdk")), false);
@@ -209,6 +210,7 @@ try {
 	const host = (JSON.parse(readFileSync(record, "utf8")) as { archives: { os: string; arch: string; filename: string; sha256: string }[] }).archives.find((entry) => entry.os === os && entry.arch === arch);
 	assert.ok(host);
 	// Without an exact pin, the root build file alone declares the toolchains the system phases select.
+	writeFileSync(join(second, ".bsmr"), readFileSync(join(second, ".bsmr"), "utf8") + "\n[cell_aliases]\n  toolchains = root\n");
 	writeFileSync(module, readFileSync(module, "utf8").replace(`go 1.26.0\ntoolchain go${nextVersion}\n`, "go 1.26\n"));
 	cpSync(join(fixtures, "system-go/BUILD.bsmr"), join(second, "BUILD.bsmr"));
 	env["PATH"] = `${join(sdkRoot, "bin")}${delimiter}${process.env["PATH"]}`;

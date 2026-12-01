@@ -125,7 +125,7 @@ impl BsmrBlockingExecutor {
                 } in command_receiver.iter()
                 {
                     let res = maybe_proxy_current_span(parent_id, || io.execute(&fs));
-                    let _ignored = sender.send(res);
+                    drop(sender.send(res));
                 }
             })
             .bsmr_error_context("Failed to spawn io worker")?;
@@ -162,11 +162,11 @@ impl BlockingExecutor for BsmrBlockingExecutor {
 
         // Ignore errors sending as they'll translate to an error receiving once we drop the
         // sender.
-        let _ignored = self.command_sender.send(ThreadPoolIoRequest {
+        drop(self.command_sender.send(ThreadPoolIoRequest {
             io,
             parent_id: current_span(),
             sender,
-        });
+        }));
 
         cancellations
             .critical_section(

@@ -73,9 +73,10 @@ fn append<W: std::io::Write>(
             Some(ObjectType::Blob) => {
                 let blob = repository.find_blob(entry.id())?;
                 let mut header = tar::Header::new_gnu();
-                header.set_mode(u32::try_from(entry.filemode())? & 0o777);
                 header.set_mtime(0);
                 if entry.filemode() == 0o120000 {
+                    // Git stores symlinks as 0o120000 (low bits 0o000); Darwin denies readlink on 0o000 symlinks.
+                    header.set_mode(0o777);
                     header.set_entry_type(tar::EntryType::Symlink);
                     header.set_size(0);
                     let target =
@@ -86,6 +87,7 @@ fn append<W: std::io::Write>(
                         entry.filemode() & 0o170000 == 0o100000,
                         "invalid Git file mode"
                     );
+                    header.set_mode(u32::try_from(entry.filemode())? & 0o777);
                     header.set_size(u64::try_from(blob.size())?);
                     header.set_cksum();
                     archive.append_data(&mut header, &path, blob.content())?;
