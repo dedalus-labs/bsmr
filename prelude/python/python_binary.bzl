@@ -694,6 +694,6 @@ def python_binary_impl(ctx: AnalysisContext) -> list[Provider] | Promise:
         standalone_resources,
         outplace_resources,
         compile = value_or(ctx.attrs.compile, False),
-        allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs, toolchain_allow_cache_upload),
+        allow_cache_upload = value_or(cxx_attrs_get_allow_cache_upload(ctx.attrs, toolchain_allow_cache_upload), False),
         executable_type = ExecutableType("binary"),
     )
