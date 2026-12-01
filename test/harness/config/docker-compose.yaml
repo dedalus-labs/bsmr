@@ -20,6 +20,13 @@ services:
     hostname: client1
     platform: linux/amd64
     image: bsmr-harness-client:latest
+    # Native Cargo build scripts and links run in Bubblewrap namespaces, which need these.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
     environment:
       CLIENT_NAME: client1
       HOME: /var/lib/bsmr-client
@@ -32,6 +39,13 @@ services:
     hostname: client2
     platform: linux/amd64
     image: bsmr-harness-client:latest
+    # Native Cargo build scripts and links run in Bubblewrap namespaces, which need these.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
     environment:
       CLIENT_NAME: client2
       HOME: /var/lib/bsmr-client
@@ -44,6 +58,13 @@ services:
     hostname: client3
     platform: linux/amd64
     image: bsmr-harness-client:latest
+    # Native Cargo build scripts and links run in Bubblewrap namespaces, which need these.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
     environment:
       CLIENT_NAME: client3
       HOME: /var/lib/bsmr-client
@@ -56,6 +77,13 @@ services:
     hostname: driver
     platform: linux/amd64
     image: bsmr-harness-driver:latest
+    # Native Cargo build scripts and links run in Bubblewrap namespaces, which need these.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
     environment:
       CLIENTS: client1,client2,client3
       NATIVELINK_HEALTH_URL: http://nativelink:50061/status

@@ -6,6 +6,7 @@
 // Concurrent state machine driver exercising Bessemer and NativeLink under fault injection.
 
 mod assertions;
+mod cargo;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
@@ -67,6 +68,9 @@ enum OpMeta {
         client: String,
     },
     Golden {
+        client: String,
+    },
+    CargoBuild {
         client: String,
     },
     Health,
@@ -276,6 +280,9 @@ impl Model {
             }
             OpMeta::Golden { client } => {
                 self.judge_golden(&client, outcome);
+            }
+            OpMeta::CargoBuild { client } => {
+                cargo::judge(&self.references, &client, &outcome);
             }
             OpMeta::Clean | OpMeta::Health => {}
         }
@@ -1036,6 +1043,8 @@ fn compute_reference_outputs() -> HashMap<(String, String), ExpectedArtifact> {
         .arg("kill")
         .status();
 
+    refs.extend(cargo::reference_outputs());
+
     eprintln!(
         "[driver] computed and verified {} deterministic reference outputs across {} commits",
         refs.len(),
@@ -1216,6 +1225,10 @@ impl BsmrWorkload {
                     })
                 );
             }
+        }
+
+        if nativelink_ok && clients_ok {
+            cargo::check_fault_free(&self.pool, &self.model.references);
         }
 
         eprintln!("[driver] eventually: ending run");
@@ -1467,6 +1480,30 @@ impl BsmrWorkload {
     }
 
     #[rule(groups = ["main"], weight = 2)]
+    fn build_cargo(&self, tc: TestCase) {
+        if self.eventually_started.load(Ordering::Acquire) {
+            return;
+        }
+        let client_idx = tc.draw(
+            gs::integers::<usize>()
+                .min_value(0)
+                .max_value(self.pool.clients.len() - 1),
+        );
+        let client = &self.pool.clients[client_idx];
+        let clean_before = tc.draw(gs::weighted_booleans(0.3));
+        let wipe_local_cache = tc.draw(gs::weighted_booleans(0.3));
+        let _ = self.pool.call(
+            client,
+            "build_cargo",
+            json!({ "clean_before": clean_before, "wipe_local_cache": wipe_local_cache }),
+            OpMeta::CargoBuild {
+                client: client.clone(),
+            },
+            RULE_BUILD_WAIT,
+        );
+    }
+
+    #[rule(groups = ["main"], weight = 2)]
     fn clean_client(&self, tc: TestCase) {
         if self.eventually_started.load(Ordering::Acquire) {
             return;
@@ -1695,6 +1732,12 @@ fn main(tc: TestCase) {
         "clients": clients,
         "commits": COMMITS,
         "targets": ALL_TARGETS,
+        "cargo_targets": model
+            .references
+            .keys()
+            .filter(|(commit, _)| commit == cargo::REFERENCE_KEY)
+            .map(|(_, target)| target.clone())
+            .collect::<Vec<_>>(),
         "golden_baseline_steps": baseline_vec,
     }));
 
