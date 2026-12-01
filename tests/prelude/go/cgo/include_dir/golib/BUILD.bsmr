@@ -6,8 +6,6 @@
 
 load("@upstream//build_defs:go_package.bzl", "go_package")
 
-oncall("golang")
-
 prelude = native
 
 prelude.cxx_library(

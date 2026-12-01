@@ -25,14 +25,6 @@ load("@prelude//android:cpu_filters.bzl", "CPU_FILTER_FOR_PRIMARY_PLATFORM", "CP
 load("@prelude//android:relinker_linker_outputs.bzl", "get_extra_relinker_args")
 load("@prelude//android:util.bzl", "EnhancementContext", "merge_extra_linker_args")
 load("@prelude//android:voltron.bzl", "ROOT_MODULE", "all_targets_in_root_module", "get_apk_module_graph_info", "is_root_module")
-# @oss-disable[end= ]: load(
-    # @oss-disable[end= ]: "@prelude//android/meta_only:gatorade.bzl",
-    # @oss-disable[end= ]: "add_gatorade_relinker_args",
-    # @oss-disable[end= ]: "early_gatorade_libraries",
-    # @oss-disable[end= ]: "gatorade_deferred_libs",
-    # @oss-disable[end= ]: "gatorade_libraries",
-    # @oss-disable[end= ]: "is_late_gatorade_enabled",
-# @oss-disable[end= ]: )
 load("@prelude//cxx:cxx_toolchain_types.bzl", "CxxToolchainInfo", "PicBehavior")
 load(
     "@prelude//cxx:link.bzl",
@@ -312,7 +304,6 @@ def get_android_binary_native_library_info(
                 native_library_merge_non_asset_libs,
                 native_library_merge_dir,
             ]
-            # @oss-disable[end= ]: early_gatorade_libraries(*args)
 
         enhance_ctx.debug_output("compute_merge_sequence", native_library_merge_dir)
 
@@ -476,8 +467,7 @@ def get_android_binary_native_library_info(
             # the combine script knows exactly which libraries to replace without guessing.
             relinked_libs_by_platform = relink_libraries(ctx, final_shared_libs_by_platform)
 
-            if False: # @oss-enable
-            # @oss-disable[end= ]: if is_late_gatorade_enabled(ctx):
+            if False:
                 # Run Gatorade cross-library optimization + codegen + re-link on
                 # the deferred relinked libs. The callback writes the final
                 # Gatorade-processed libs to the relinked_libs_output artifacts.
@@ -486,12 +476,6 @@ def get_android_binary_native_library_info(
                         ctx, gatorade_libs_by_platform, dyn_outputs[relinked_libs_output], dyn_outputs[relinked_libs_manifest], stripped = True
                     )
 
-                # @oss-disable[end= ]: gatorade_deferred_libs(
-                    # @oss-disable[end= ]: ctx,
-                    # @oss-disable[end= ]: relinked_libs_by_platform,
-                    # @oss-disable[end= ]: deferred_gatorade_output,
-                    # @oss-disable[end= ]: [outputs[relinked_libs_output], outputs[relinked_libs_manifest]],
-                # @oss-disable[end= ]: )
             else:
                 _write_native_libs_dir_and_manifest(
                     ctx, relinked_libs_by_platform, outputs[relinked_libs_output], outputs[relinked_libs_manifest], stripped = True
@@ -558,8 +542,7 @@ def get_android_binary_native_library_info(
             "unstripped_native_libraries_json": outputs[unstripped_native_libraries_json],
         }
 
-        if False: # @oss-enable
-        # @oss-disable[end= ]: if is_late_gatorade_enabled(ctx) and not defer_relink:
+        if False:
             # Prevent Buildifier from moving comments in a way that breaks things.
             # When defer_relink is True, Gatorade runs in the deferred pipeline via
             # gatorade_deferred_libs() above.
@@ -571,7 +554,6 @@ def get_android_binary_native_library_info(
                 get_module_from_target,
                 native_lib_dynamic_outputs,
             ]
-            # @oss-disable[end= ]: subtarget_shared_libs_by_platform = gatorade_libraries(*args)
         else:
             subtarget_shared_libs_by_platform = _post_native_lib_graph_finalization_steps(
                 ctx, final_shared_libs_by_platform, all_prebuilt_native_library_dirs, get_module_from_target, **native_lib_dynamic_outputs
@@ -621,8 +603,7 @@ def get_android_binary_native_library_info(
     lib_subtargets = _create_library_subtargets(
         lib_outputs_by_platform,
         native_libs,
-        # @oss-disable[end= ]: create_default_outputs = not is_late_gatorade_enabled(ctx),
-        create_default_outputs = True, # @oss-enable
+        create_default_outputs = True,
     )
     enhance_ctx.debug_output("native_libs", all_native_libs, sub_targets = lib_subtargets)
     if native_merge_debug:
@@ -2182,8 +2163,7 @@ def relink_libraries(ctx: AnalysisContext, libraries_by_platform: dict[str, dict
                 [LinkArgs(flags = [cmd_args(relinker_version_script, format = "-Wl,--version-script={}")])]
             )
 
-            extra_args = {} # @oss-enable
-            # @oss-disable[end= ]: extra_args = add_gatorade_relinker_args(ctx, cxx_toolchain, output_path)
+            extra_args = {}
             relinker_output_args = get_extra_relinker_args(ctx, output_path)
             extra_args = merge_extra_linker_args([extra_args, relinker_output_args])
             shared_lib = create_shared_lib(
@@ -2237,8 +2217,6 @@ def create_relinker_version_script(
                 symbols_to_keep.append(symbol)
 
         version_script = "{\n"
-        # @oss-disable[end= ]: if is_late_gatorade_enabled(ctx):
-            # @oss-disable[end= ]: symbols_to_keep.append("*_Gatorade_Thunk")
         if symbols_to_keep:
             version_script += "global:\n"
         for symbol in symbols_to_keep:

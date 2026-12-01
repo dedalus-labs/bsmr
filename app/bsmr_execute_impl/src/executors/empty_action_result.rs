@@ -32,6 +32,8 @@ pub(crate) fn empty_action_result(
 ) -> bsmr_error::Result<(ActionDigestAndBlobs, TActionResult2)> {
     let mut blobs = ActionDigestAndBlobsBuilder::new(digest_config);
 
+    let re_platform = platform.to_re_platform();
+
     let command = blobs.add_command(&RE::Command {
         arguments: vec![
             "/command".to_owned(),
@@ -42,12 +44,13 @@ pub(crate) fn empty_action_result(
             "EMPTY_ACTION_RESULT_fztiucvwawdmarhheqoz".to_owned(),
         ],
         #[allow(deprecated)]
-        platform: Some(platform.to_re_platform()),
+        platform: Some(re_platform.clone()),
         ..Default::default()
     });
 
     let action = blobs.build(&RE::Action {
         command_digest: Some(command.to_grpc()),
+        platform: Some(re_platform),
         ..Default::default()
     });
 

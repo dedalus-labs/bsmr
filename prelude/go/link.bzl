@@ -35,6 +35,7 @@ load(
 )
 load("@prelude//linking:stamp_build_info.bzl", "stamp_build_info")
 load("@prelude//os_lookup:defs.bzl", "Os", "OsLookup")
+load("@prelude//utils:bsmrconfig.bzl", "read_bool")
 load(
     "@prelude//utils:utils.bzl",
     "filter_and_map_idx",
@@ -50,10 +51,14 @@ load(
 )
 load(":toolchain.bzl", "GoToolchainInfo", "get_toolchain_env_vars")
 
+# Read root policy while loading the rule, before action analysis.
+_STRIP = read_bool("go", "strip", default = False, root_cell = True)
+
 # Provider wrapping packages used for linking.
 GoPkgLinkInfo = provider(
     fields = {
         "pkgs": provider_field(typing.Any, default = None),  # {str: "artifact"}
+        "modules": provider_field(dict[str, list[str]], default = {}),  # {module_path: ["dep\t...", ...]}
     }
 )
 
@@ -77,6 +82,18 @@ def _build_mode_param(mode: GoBuildMode) -> str:
 
 def get_inherited_link_pkgs(deps: list[Dependency]) -> dict[str, GoPkg]:
     return merge_pkgs([d[GoPkgLinkInfo].pkgs for d in deps if GoPkgLinkInfo in d])
+
+def merge_link_modules(deps: list[Dependency], own: list[str] = []) -> dict[str, list[str]]:
+    """Merge per-module debug.BuildInfo lines from transitive dependencies and this target."""
+    merged = {}
+    for d in deps:
+        if GoPkgLinkInfo in d:
+            merged.update(d[GoPkgLinkInfo].modules)
+    if own:
+        first = own[0].split("\t")
+        if len(first) >= 2:
+            merged[first[1]] = own
+    return merged
 
 # TODO(cjhopman): Is link_style a LibOutputStyle or a LinkStrategy here? Based
 # on returning an empty thing for link_style != shared, it seems likely its
@@ -168,6 +185,9 @@ def link(
 
     cmd.add("-buildmode=" + _build_mode_param(build_mode))
     cmd.add("-buildid=")  # Setting to a static buildid helps make the binary reproducible.
+    if _STRIP:
+        # These fixed SDK flags preserve the declared internal-link cache contract.
+        cmd.add("-s", "-w")
 
     if go_toolchain.race:
         cmd.add("-race")

@@ -270,12 +270,8 @@ impl<M: MemoryMonitoring, K: CgroupKind> Cgroup<M, K> {
         })
     }
 
-    /// For now, only available in tests.
-    ///
-    /// Before using outside of tests:
-    ///  1. Write tests
-    ///  2. Ensure that the pid controller is available
-    ///  3. Consider holding the FD open
+    /// Reads `pids.current` from this cgroup. Test-only because production cgroups do not guarantee
+    /// the pids controller is enabled or cache the file descriptor.
     #[cfg(test)]
     pub(crate) async fn read_pid_count(&self) -> bsmr_error::Result<u64> {
         CgroupFile::open(
@@ -1091,24 +1087,7 @@ mod tests {
             .read_memory_pressure_total(&mut pressure_handle)
             .await
             .unwrap();
-        let check_memory_pressure;
-        #[cfg(fbcode_build)]
-        {
-            if environment::is_on_demand() {
-                // In OD environments, memory pressure may be lower due to different cgroup configurations
-                // or resource constraints, so skip this assertion there.
-                check_memory_pressure = false;
-            } else {
-                check_memory_pressure = true;
-            }
-        }
-        #[cfg(not(fbcode_build))]
-        {
-            check_memory_pressure = true;
-        }
-        if check_memory_pressure {
-            assert!(memory_pressure > 20.0, "{:?}", memory_pressure);
-        }
+        assert!(memory_pressure > 20.0, "{:?}", memory_pressure);
         child.kill().unwrap();
         child.wait().unwrap();
     }

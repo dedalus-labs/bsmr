@@ -91,14 +91,13 @@ value={path="../value",features=["testing"]}
     result = run(project, binary, 'init')
     assert result.returncode == 0, result.stderr
     if runtime is not None:
-        (project / '.bsmr.local').write_text(
-            f'[sandbox]\nbackend=namespace\nruntime={runtime}\n'
-        )
+        with (project / '.bsmr').open('a') as config:
+            config.write(f'\n[sandbox]\nbackend=namespace\nruntime={runtime}\n')
 
 
 def ordinary(project: Path, binary: str, execution: tuple[str, ...], target: str) -> None:
     """The normal binary must not inherit the test graph's dependency features."""
-    result = run(project, binary, 'build', target, *execution, '--show-full-json-output')
+    result = run(project, binary, 'build', target, *execution, '--show-output=json')
     assert result.returncode == 0, result.stderr
     executable = next(iter(json.loads(result.stdout).values()))
     output = run(project, executable)

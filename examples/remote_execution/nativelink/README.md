@@ -4,65 +4,35 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-# Remote execution integration with NativeLink
+# Remote execution with NativeLink
 
-This project provides a small example of what a project that utilizes
-[NativeLink](https://github.com/Tracemachina/nativelink).
+This example runs Bessemer remote execution and remote action caching against [NativeLink](https://github.com/TraceMachina/nativelink).
 
-In this document, we will go over the key configs used in this setup. If you
-already have a `NativeLink` deployment you can use that instead.
+## Start NativeLink
 
-## Deploy a local NativeLink
+Download a pinned NativeLink release binary (tested with `v1.9.0`) from the [NativeLink releases page](https://github.com/TraceMachina/nativelink/releases) and start it with `nativelink.json`:
 
-### 📦 Installing with Cargo
-
-1. First install Rust, but skip to step 2 if you have it already.
-
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```console
+nativelink nativelink.json
 ```
 
-2. Install NativeLink with Cargo.
+`nativelink.json` starts the REAPI CAS, ActionCache, Execution, Capabilities, and ByteStream services on `127.0.0.1:50051` for `instance_name = main`, plus a local worker advertising `OSFamily = linux`.
 
-```bash
-cargo install --locked --git https://github.com/TraceMachina/nativelink --tag v0.6.0
+## Build the example
+
+Run the remote execution round-trip from this directory:
+
+```console
+bsmr build //tests:tests
 ```
 
-### ⚙️ Configure and 🦾 Start NativeLink
+`stage1`, `stage2`, and `stage4` execute remotely on NativeLink, while `stage3` executes locally to test downloading and re-uploading artifacts.
 
-The `nativelink` executable reads a JSON file as it's only parameter,
-`--config`. See
-[`nativelink-config`](https://github.com/TraceMachina/nativelink/tree/v0.6.0/nativelink-config/examples/basic_cas.json5)
-for more details and examples.
+To verify remote action cache hits, clear the checkout state and build again:
 
-To grab the example in your current working directory, run:
-
-```bash
-curl -O https://raw.githubusercontent.com/TraceMachina/nativelink/v0.6.0/nativelink-config/examples/basic_cas.json5
-
-### you can modify the example above to replace the filesystem store with the memory store if you favor speed over data durability.
-nativelink basic_cas.json5
+```console
+bsmr clean
+bsmr build //tests:tests
 ```
 
-More information is available in the
-[repo](https://github.com/Tracemachina/nativelink).
-
-## Relevant configs in .bsmr
-
-Configure the `NativeLink` endpoint as follows:
-
-```ini
-[bsmr_re_client]
-action_cache_address = grpc://localhost:50051
-engine_address = grpc://localhost:50051
-cas_address = grpc://localhost:50051
-tls = false
-instance_name = main
-```
-
-TLS is not used in this example.
-
-## Relevant configs in `ExecutionPlatformInfo`
-
-`NativeLink` takes in a Docker image and `OSFamily` in its RE properties to
-select a worker. This is configured in `root//platforms:platforms`.
+Run `bsmr log what-ran --format json` after each build to inspect remote execution (`"executor":"Re"`) and remote cache hits (`"executor":"Cache"`).

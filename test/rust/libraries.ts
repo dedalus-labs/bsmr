@@ -40,12 +40,12 @@ async function load(path: string, expected: string): Promise<void> {
 }
 
 /** Every path holding one library's bytes must name the same inode, so a second path costs no disk. */
-function assertStoredOnce(): void {
+function assertStoredOnce(outputRoot: string): void {
 	const inodes = new Map<string, Set<number>>();
-	for (const path of globSync(["bsmr-out/**/libshared*.rlib", "bsmr-out/**/libshared*.a", `bsmr-out/**/libshared*.${extension}`], { cwd: root })) {
-		const file = lstatSync(join(root, path));
+	for (const path of globSync(["**/libshared*.rlib", "**/libshared*.a", `**/libshared*.${extension}`], { cwd: outputRoot })) {
+		const file = lstatSync(join(outputRoot, path));
 		if (!file.isFile()) continue;
-		const digest = createHash("sha256").update(readFileSync(join(root, path))).digest("hex");
+		const digest = createHash("sha256").update(readFileSync(join(outputRoot, path))).digest("hex");
 		inodes.set(digest, (inodes.get(digest) ?? new Set<number>()).add(file.ino));
 	}
 	assert.ok(inodes.size > 0, "the build must materialize library files");
@@ -53,18 +53,18 @@ function assertStoredOnce(): void {
 }
 
 /** Building the executable must also produce its dependency's declared C library. */
-async function build(expected: string, cached: boolean, nativeLibraries: string[], lto?: string): Promise<void> {
+async function build(outputRoot: string, expected: string, cached: boolean, nativeLibraries: string[], lto?: string): Promise<void> {
 	const profile = lto ? ["-c", "rust.profile=release"] : [];
-	const { stdout, stderr } = await run(binary, ["build", "app", ...profile, "--show-full-json-output", "--console", "simple"], options);
+	const { stdout, stderr } = await run(binary, ["build", "app", ...profile, "--show-output=json", "--console", "simple"], options);
 	const executable = Object.values(JSON.parse(stdout) as Record<string, string>)[0]!;
 	assert.equal((await run(executable, [], options)).stdout.trim(), expected);
-	const libraries = [...new Set(globSync(`bsmr-out/**/libshared*.${extension}`, { cwd: root }).filter((path) => !path.includes("/output_artifacts/")).map((path) => realpathSync(join(root, path))))];
+	const libraries = [...new Set(globSync(`**/libshared*.${extension}`, { cwd: outputRoot }).filter((path) => !path.includes("/output_artifacts/")).map((path) => realpathSync(join(outputRoot, path))))];
 	assert.equal(libraries.length, 1, "all declared formats must materialize when building a dependent executable");
 	await load(libraries[0]!, expected);
-	const archives = [...new Set(globSync("bsmr-out/**/libshared*.a", { cwd: root }).filter((path) => !path.includes("/output_artifacts/")).map((path) => realpathSync(join(root, path))))];
+	const archives = [...new Set(globSync("**/libshared*.a", { cwd: outputRoot }).filter((path) => !path.includes("/output_artifacts/")).map((path) => realpathSync(join(outputRoot, path))))];
 	assert.equal(archives.length, 1, "static C libraries must also materialize");
 	await link(archives[0]!, expected, nativeLibraries);
-	assertStoredOnce();
+	assertStoredOnce(outputRoot);
 	const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];
 	assert.ok(trace, stderr);
 	const log = await run(binary, ["log", "what-ran", "--trace-id", trace, "--format", "json", "--filter-category", "rustc.*", "--no-remote"], options);
@@ -72,7 +72,12 @@ async function build(expected: string, cached: boolean, nativeLibraries: string[
 	if (lto) {
 		const commands = log.stdout.trim().split("\n").map((line) => JSON.parse(line) as { reproducer: { details: { command: string[] } } });
 		for (const action of commands) {
-			const arguments_ = action.reproducer.details.command.flatMap((argument) => argument.startsWith("@") ? readFileSync(resolve(root, argument.slice(1)), "utf8") : argument).join("\n");
+			const arguments_ = action.reproducer.details.command.flatMap((argument) => {
+				if (!argument.startsWith("@")) return argument;
+				const rel = argument.slice(1);
+				const file = rel.startsWith("bsmr-out/") ? join(outputRoot, "..", rel.slice("bsmr-out/".length)) : resolve(root, rel);
+				return readFileSync(file, "utf8");
+			}).join("\n");
 			assert.ok(arguments_.includes(`-Clto=${lto}`), arguments_);
 		}
 	}
@@ -101,42 +106,48 @@ try {
 	await link(join(root, "target/debug/deps/libshared.a"), "7", nativeLibraries);
 	const lock = readFileSync(join(root, "Cargo.lock"));
 	await run(binary, ["init"], options);
-	writeFileSync(join(root, ".bsmr.local"), "[bsmr]\ndefault_allow_cache_upload=true\n");
-	await build("7", false, nativeLibraries);
-	await build("7", true, nativeLibraries);
-	const retained = new Map<string, string>();
-	for (const path of globSync("bsmr-out/**/libshared*.rlib", { cwd: root })) {
-		if (path.includes("/output_artifacts/") || !lstatSync(join(root, path)).isFile()) continue;
-		const saved = join(base, `retained-${retained.size}.rlib`);
-		linkSync(join(root, path), saved);
-		retained.set(saved, createHash("sha256").update(readFileSync(saved)).digest("hex"));
+	const outputRoot = (await run(binary, ["root", "--kind", "output"], options)).stdout.trim();
+	writeFileSync(join(root, ".bsmr"), readFileSync(join(root, ".bsmr"), "utf8") + "\n[bsmr]\ndefault_allow_cache_upload=true\n");
+	await build(outputRoot, "7", false, nativeLibraries);
+	await build(outputRoot, "7", true, nativeLibraries);
+	const retainedDir = mkdtempSync(join(outputRoot, "..", "retained-"));
+	try {
+		const retained = new Map<string, string>();
+		for (const path of globSync("**/libshared*.rlib", { cwd: outputRoot })) {
+			if (path.includes("/output_artifacts/") || !lstatSync(join(outputRoot, path)).isFile()) continue;
+			const saved = join(retainedDir, `retained-${retained.size}.rlib`);
+			linkSync(join(outputRoot, path), saved);
+			retained.set(saved, createHash("sha256").update(readFileSync(saved)).digest("hex"));
+		}
+		assert.ok(retained.size > 0, "retain a content-addressed rlib inode before rebuilding");
+		writeFileSync(join(root, "shared/src/lib.rs"), files["shared/src/lib.rs"]!.replace("7", "8"));
+		const rebuilt = await run(binary, ["build", "app", "--show-output=json"], options);
+		const rebuiltExecutable = Object.values(JSON.parse(rebuilt.stdout) as Record<string, string>)[0]!;
+		assert.equal((await run(rebuiltExecutable, [], options)).stdout.trim(), "8");
+		for (const [path, digest] of retained) {
+			assert.equal(createHash("sha256").update(readFileSync(path)).digest("hex"), digest, "rebuilding must not overwrite an old content-addressed inode");
+		}
+		writeFileSync(join(root, "shared/src/lib.rs"), files["shared/src/lib.rs"]!);
+	} finally {
+		rmSync(retainedDir, { recursive: true, force: true });
 	}
-	assert.ok(retained.size > 0, "retain a content-addressed rlib inode before rebuilding");
-	writeFileSync(join(root, "shared/src/lib.rs"), files["shared/src/lib.rs"]!.replace("7", "8"));
-	const rebuilt = await run(binary, ["build", "app", "--show-full-json-output"], options);
-	const rebuiltExecutable = Object.values(JSON.parse(rebuilt.stdout) as Record<string, string>)[0]!;
-	assert.equal((await run(rebuiltExecutable, [], options)).stdout.trim(), "8");
-	for (const [path, digest] of retained) {
-		assert.equal(createHash("sha256").update(readFileSync(path)).digest("hex"), digest, "rebuilding must not overwrite an old content-addressed inode");
-	}
-	writeFileSync(join(root, "shared/src/lib.rs"), files["shared/src/lib.rs"]!);
 	await run(binary, ["clean"], options);
-	await build("7", true, nativeLibraries);
+	await build(outputRoot, "7", true, nativeLibraries);
 	await run(binary, ["clean"], options);
 	writeFileSync(join(root, "shared/src/lib.rs"), files["shared/src/lib.rs"]!.replace("7", "9"));
-	await build("9", false, nativeLibraries);
-	const library = await run(binary, ["build", "shared:lib[cdylib]", "--show-full-json-output"], options);
+	await build(outputRoot, "9", false, nativeLibraries);
+	const library = await run(binary, ["build", "shared:lib[cdylib]", "--show-output=json"], options);
 	await load(Object.values(JSON.parse(library.stdout) as Record<string, string>)[0]!, "9");
 	for (const lto of ["thin", "fat"]) {
 		writeFileSync(join(root, "Cargo.toml"), files["Cargo.toml"]! + `[profile.release]\nlto="${lto}"\n`);
 		const reference = await run("rustup", ["run", "1.97.1", "cargo", "run", "--locked", "--offline", "--release", "-p", "app"], options);
 		assert.equal(reference.stdout.trim(), "9");
 		await run(binary, ["clean"], options);
-		await build("9", false, nativeLibraries, lto);
+		await build(outputRoot, "9", false, nativeLibraries, lto);
 	}
 	for (const kind of ["cdylib", "staticlib"]) {
 		writeFileSync(join(root, "shared/Cargo.toml"), files["shared/Cargo.toml"]!.replace('["rlib","cdylib","staticlib"]', JSON.stringify([kind])));
-		const result = await run(binary, ["build", "shared", "--show-full-json-output"], options);
+		const result = await run(binary, ["build", "shared", "--show-output=json"], options);
 		const output = Object.values(JSON.parse(result.stdout) as Record<string, string>)[0]!;
 		if (kind === "cdylib") await load(output, "9");
 		else await link(output, "9", nativeLibraries);

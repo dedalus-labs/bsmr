@@ -1,0 +1,25 @@
+# ===----------------------------------------------------------------------===
+# Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
+# Declares the small Rust library and binary targets for the fault-injection fixture.
+
+rust_library(
+    name = "math",
+    srcs = ["math.rs"],
+    crate = "harness_math",
+    crate_root = "math.rs",
+    edition = "2021",
+    visibility = ["PUBLIC"],
+)
+
+rust_binary(
+    name = "app",
+    srcs = ["main.rs"],
+    crate = "harness_rust_app",
+    crate_root = "main.rs",
+    edition = "2021",
+    deps = [":math"],
+    visibility = ["PUBLIC"],
+)

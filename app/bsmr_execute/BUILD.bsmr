@@ -7,8 +7,6 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 rust_library(
     name = "bsmr_execute",
     srcs = glob(
@@ -19,14 +17,6 @@ rust_library(
     # the OSS rust_library directly for cargo's sake.
     autocargo = {
         "cargo_toml_config": {
-            "dependencies_override": {
-                "dependencies": {
-                    "fbinit": {
-                        "path": None,
-                        "version": "0.2",
-                    },
-                },
-            },
             "extra_bsmr_dependencies": {
                 "dependencies": [
                     "root//packages/rust/remote_execution/oss/re_grpc:remote_execution",
@@ -93,7 +83,6 @@ rust_library(
         "root//app/bsmr_wrapper_common:bsmr_wrapper_common",
         "root//packages/rust/dice/dice:dice",
         "root//packages/rust/dice/dice_futures:dice_futures",
-        # @oss-disable[end= ]: "root//facebook/test_env_allowlist:test_env_allowlist",
         "root//packages/rust/gazebo/dupe:dupe",
         "root//packages/rust/gazebo/gazebo:gazebo",
         "root//packages/rust/gazebo/strong_hash:strong_hash",
@@ -102,6 +91,5 @@ rust_library(
         "root//packages/rust/remote_execution:remote_execution",
         "root//packages/rust/static_interner:static_interner",
         "root//packages/rust/starlark/starlark_map:starlark_map",
-        "bsmr_build//third-party/rust:fbinit",
     ],
 )

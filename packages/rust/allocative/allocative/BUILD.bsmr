@@ -7,8 +7,6 @@
 load("@bsmr_build//rules:native_rules.bzl", "bsmr_filegroup")
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 bsmr_filegroup(
     name = "testcases",
     srcs = glob([
@@ -68,7 +66,6 @@ rust_library(
         "triomphe",
     ] + select({
         "DEFAULT": ["tokio"],
-        # @oss-disable[end= ]: "ovr_config//runtime/constraints:wasm": [],
     }),
     rustc_flags = [
         "--cfg=rust_nightly",
@@ -104,6 +101,5 @@ rust_library(
         "root//packages/rust/allocative/allocative_derive:allocative_derive",
     ] + select({
         "DEFAULT": ["bsmr_build//third-party/rust:tokio"],
-        # @oss-disable[end= ]: "ovr_config//runtime/constraints:wasm": [],
     }),
 )

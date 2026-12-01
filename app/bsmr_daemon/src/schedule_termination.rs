@@ -68,7 +68,7 @@ pub(crate) fn maybe_schedule_termination() -> bsmr_error::Result<()> {
             } else {
                 format!("Bsmr is exiting after {duration:?} elapsed")
             };
-            let _unused = soft_error!(
+            drop(soft_error!(
                 "schedule_termination_exit",
                 bsmr_error::bsmr_error!(
                     bsmr_error::ErrorTag::Environment,
@@ -78,7 +78,7 @@ pub(crate) fn maybe_schedule_termination() -> bsmr_error::Result<()> {
                 quiet: false,
                 task: false,
                 error_on_oss: false
-            );
+            ));
             process::exit(1);
         })?;
     }

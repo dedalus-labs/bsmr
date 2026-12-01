@@ -33,8 +33,8 @@ use bsmr_client_ctx::daemon::client::FlushingBsmrdClient;
 use bsmr_client_ctx::events_ctx::EventsCtx;
 use bsmr_client_ctx::exit_result::ExitResult;
 use bsmr_client_ctx::streaming::StreamingCommand;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
 use bsmr_common::invocation_roots::InvocationRoots;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
 use bsmr_fs::working_dir::AbsWorkingDir;
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
@@ -112,7 +112,7 @@ impl StreamingCommand for CompleteTargetCommand {
     }
 
     fn build_config_opts(&self) -> &CommonBuildConfigurationOptions {
-        CommonBuildConfigurationOptions::reuse_current_config_and_preemptible_ref()
+        CommonBuildConfigurationOptions::preemptible_ref()
     }
 
     fn starlark_opts(&self) -> &CommonStarlarkOptions {

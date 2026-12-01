@@ -222,7 +222,7 @@ impl FileOpsDelegateWithIgnores {
 
         let entries = self.delegate.read_dir(ctx, path).await?;
 
-        let is_ignored = |file_name: &str| {
+        let skip_file = |file_name: &str| {
             let mut cell_relative_path_buf;
             let cell_relative_path: &str = if path.is_empty() {
                 file_name
@@ -236,8 +236,8 @@ impl FileOpsDelegateWithIgnores {
             };
 
             let cell_relative_path = UncheckedCellRelativePath::unchecked_new(cell_relative_path);
-            let is_ignored = self.check_ignores(cell_relative_path).is_ignored();
-            bsmr_error::Ok(is_ignored)
+            let ignored = self.check_ignores(cell_relative_path).is_ignored();
+            bsmr_error::Ok(ignored)
         };
 
         // Filter out any entries that are ignored.
@@ -248,7 +248,7 @@ impl FileOpsDelegateWithIgnores {
                 file_name,
             } = e;
 
-            if !is_ignored(file_name)? {
+            if !skip_file(file_name)? {
                 let file_name = match FileNameBuf::try_from_or_get_back(file_name.to_owned()) {
                     Ok(file_name) => file_name,
                     Err(file_name) => {

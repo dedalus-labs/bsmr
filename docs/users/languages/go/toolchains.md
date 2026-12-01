@@ -20,22 +20,26 @@ bsmr go toolchain
 bsmr go toolchain --check
 ```
 
-The command selects the latest stable Go release when no lock exists and
-otherwise acquires the committed release. `--update` moves an existing lock to
-the latest stable release; `--version` selects an exact release such as `1.26`
-or `1.26.5`. It
-commits the official archive names, SHA-256 digests, and byte lengths for
-supported hosts, then materializes and verifies the current host SDK as a
-repository-local ignored input. The check command is offline and rejects lock,
-acquisition-metadata, or SDK-version drift.
+The command acquires the exact stable release pinned by `toolchain go1.X.Y` (or
+an exact `go 1.X.Y` line when no `toolchain` directive is present) in `go.mod`,
+or in `go.work` at a workspace root. A missing, partial or prerelease pin is an
+error. Change the pin to select another release; `--update` is rejected, and
+`--version`, if supplied, must match the pin. It records the official archive
+names, SHA-256 digests, and byte lengths for supported hosts outside every
+checkout, in `~/.bsmr/bootstrap/go/go<version>.json`, then builds the verified
+archive for the current host and checks its SDK version. A valid record is
+reused without network access and never replaced. The check command is offline:
+it requires a valid record for the pin without modifying the checkout. Package evaluation reads the record
+for the root `go.work` or `go.mod` pin, and a missing or invalid record fails
+and names `bsmr go toolchain`.
 
-The committed `.bsmr-go-toolchain.json` is intentionally small. Each field
+The record is intentionally small. Each field
 protects a different part of the toolchain contract:
 
 | Field | Purpose |
 | --- | --- |
-| `generated_by` | Establishes ownership before Bessemer overwrites the lock; it is not an artifact digest. |
-| `schema` | Prevents a lock written with newer semantics from being accepted by an incompatible reader. |
+| `generated_by` | Establishes Bessemer's ownership of the record; it is not an artifact digest. |
+| `schema` | Prevents a record written with newer semantics from being accepted by an incompatible reader. |
 | `version` | Fixes the Go language, package-selection, compiler, linker, and standard-library behavior. |
 | `archives[].os` / `archives[].arch` | Selects runnable SDK bytes for the execution host, independently of the build target. |
 | `archives[].filename` | Constrains the go.dev URL to the canonical archive name for the locked version and host. |
@@ -49,11 +53,10 @@ from the execution platform and derives `GOOS` and `GOARCH` from the target
 platform. Host-native cgo cannot cross that boundary because its C/C++ toolchain
 and sysroot are host inputs.
 
-The ignored SDK and wrapper directories each contain a
-`.bsmr-metadata.json` marker with the generator identity, acquisition state,
-version, host tuple, and archive digest. Bessemer requires the complete marker to
-match the lock before using the tools, and requires its ownership identity before
-replacing either directory.
+The SDK is the output of the `go_sdk_archive` action, which verifies the download
+against the record, and synchronization runs `go list` from that output. Builds
+compile the bootstrap wrapper from the same archive as a cached action, so neither
+the SDK nor the wrapper lives in the source tree.
 
 The remaining sections document the underlying rules for custom toolchains.
 

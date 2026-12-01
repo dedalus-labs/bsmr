@@ -8,8 +8,6 @@ load("@root//tests/prelude:py_assertion.bzl", "py_assertion")
 
 # Test that the sources can be used in `exe`
 
-oncall("build_infra")
-
 prelude = native
 
 prelude.command_alias(

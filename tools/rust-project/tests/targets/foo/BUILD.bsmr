@@ -6,8 +6,6 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("rust_foundation")
-
 rust_library(
     name = "a",
     srcs = ["lib_a.rs"],

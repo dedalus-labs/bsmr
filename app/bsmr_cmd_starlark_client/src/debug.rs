@@ -91,10 +91,10 @@ impl StreamingCommand for StarlarkDebugAttachCommand {
                 match m {
                     Ok(dap_json) => Some(DapRequest { dap_json }),
                     Err(e) => {
-                        let _ignored = bsmr_client_ctx::eprintln!(
+                        drop(bsmr_client_ctx::eprintln!(
                             "Could not read message from stdin: `{}`",
                             e
-                        );
+                        ));
                         // TODO(cjhopman): the client just hangs at this point. We should probably error out (or
                         // distinguish between FramedRead errors and errors of us converting to a Request).
                         None

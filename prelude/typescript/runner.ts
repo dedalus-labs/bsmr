@@ -6,9 +6,9 @@
 // Executes pinned TypeScript tools and tests in a source overlay over a frozen pnpm install.
 
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 
 import { isWithin, overlayWorkspace, prepareWorkspace, requireRelativePath } from "../toolchains/pnpm/workspace.ts";
 
@@ -115,7 +115,13 @@ async function resolveTool(packageDirectory: string, tool: string, command: stri
  * @param arguments_ - Tool arguments.
  * @param cwd - Scratch package directory.
  */
-function runTool(executable: string, arguments_: readonly string[], cwd: string): void {
+function runTool(
+	executable: string,
+	arguments_: readonly string[],
+	cwd: string,
+	extraEnv: Readonly<Record<string, string>> = {},
+): void {
+	const path = [dirname(process.execPath), join(cwd, "node_modules", ".bin"), "/usr/bin", "/bin"].join(delimiter);
 	const result = spawnSync(process.execPath, [executable, ...arguments_], {
 		cwd,
 		env: {
@@ -124,8 +130,10 @@ function runTool(executable: string, arguments_: readonly string[], cwd: string)
 			LANG: "C",
 			LC_ALL: "C",
 			NO_COLOR: "1",
+			PATH: path,
 			SOURCE_DATE_EPOCH: "0",
 			TZ: "UTC",
+			...extraEnv,
 		},
 		stdio: "inherit",
 	});
@@ -140,13 +148,18 @@ function runTool(executable: string, arguments_: readonly string[], cwd: string)
  * @throws When vitest reports a failure, including a suite with no test files.
  */
 async function runTests(options: TestOptions): Promise<void> {
-	const workspace = await mkdtemp(join(tmpdir(), "bsmr-vitest-"));
+	const scratch = await mkdtemp(join(tmpdir(), "bsmr-vitest-"));
+	const workspace = join(scratch, "workspace");
+	const home = join(scratch, "home");
 	try {
+		await mkdir(home);
 		await overlayWorkspace(options.install, options.source, workspace);
 		const packageDirectory = join(workspace, options.packageRoot);
-		runTool(await resolveTool(packageDirectory, "vitest", "vitest"), ["run", ...options.vitest], packageDirectory);
+		runTool(await resolveTool(packageDirectory, "vitest", "vitest"), ["run", ...options.vitest], packageDirectory, {
+			HOME: home,
+		});
 	} finally {
-		await rm(workspace, { force: true, recursive: true });
+		await rm(scratch, { force: true, recursive: true });
 	}
 }
 

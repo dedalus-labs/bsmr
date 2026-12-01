@@ -19,6 +19,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use bsmr_common::execution::DeclaredInputsPlatformKey;
 use bsmr_common::execution::ExecutionPlatformKey;
 use bsmr_core::execution_types::executor_config::CommandExecutorConfig;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
@@ -41,6 +42,7 @@ use crate::actions::artifact::get_artifact_fs::GetArtifactFs;
 pub struct CommandExecutorResponse {
     pub executor: Arc<dyn PreparedCommandExecutor>,
     pub platform: RE::Platform,
+    pub declared_inputs_platform: Option<Result<RE::Platform, String>>,
     pub action_cache_checker: Arc<dyn PreparedCommandOptionalExecutor>,
     pub remote_dep_file_cache_checker: Arc<dyn PreparedCommandOptionalExecutor>,
     pub cache_uploader: Arc<dyn UploadCache>,
@@ -84,6 +86,7 @@ impl DiceHasCommandExecutor for DiceComputations<'_> {
         config: &CommandExecutorConfig,
     ) -> bsmr_error::Result<CommandExecutorResponse> {
         drop(self.compute(&ExecutionPlatformKey).await?);
+        drop(self.compute(&DeclaredInputsPlatformKey).await?);
         let artifact_fs = self.get_artifact_fs().await?;
         let holder = self
             .per_transaction_data()

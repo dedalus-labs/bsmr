@@ -67,8 +67,7 @@ pub struct CleanCommand {
 
     #[clap(
         long = "stale",
-        help = "Delete artifacts from bsmr-out older than 1 week or older than
-the specified duration, without killing the daemon",
+        help = "Delete output artifacts older than 1 week or older than the specified duration, without stopping the daemon",
         value_name = "DURATION"
     )]
     stale: Option<Option<humantime::Duration>>,
@@ -79,10 +78,8 @@ the specified duration, without killing the daemon",
 
     /// Only considers tracked artifacts for cleanup.
     ///
-    /// `bsmr-out` can contain untracked artifacts for different reasons:
-    ///  - Outputs from aborted actions
-    ///  - State getting deleted (e.g., new bsmrversion that changes the on-disk state format)
-    ///  - Writing to `bsmr-out` without being expected by Bsmr
+    /// The output directory can contain untracked artifacts from aborted actions,
+    /// state resets after a Bessemer upgrade, or external writes.
     #[clap(long = "tracked-only", requires = "stale")]
     tracked_only: bool,
 
@@ -184,6 +181,7 @@ impl BsmrSubcommand for InnerCleanCommand {
     ) -> ExitResult {
         let paths = ctx.paths()?;
         let output_dir = paths.output_path();
+        let exec_root = paths.exec_root()?;
         let daemon_dir = paths.daemon_dir()?;
         let trash_dir = paths.trash_dir();
         let console = &self.common_opts.console_opts.final_console();
@@ -191,6 +189,7 @@ impl BsmrSubcommand for InnerCleanCommand {
         if self.dry_run {
             return clean(
                 output_dir,
+                exec_root,
                 daemon_dir,
                 trash_dir,
                 console,
@@ -214,6 +213,7 @@ impl BsmrSubcommand for InnerCleanCommand {
 
         clean(
             output_dir,
+            exec_root,
             daemon_dir,
             trash_dir,
             console,
@@ -232,6 +232,7 @@ impl BsmrSubcommand for InnerCleanCommand {
 
 async fn clean(
     output_dir: AbsNormPathBuf,
+    exec_root: AbsNormPathBuf,
     daemon_dir: DaemonDir,
     trash_dir: AbsNormPathBuf,
     console: &FinalConsole,
@@ -240,6 +241,9 @@ async fn clean(
     lifecycle_lock: Option<&BsmrdLifecycleLock>,
     background: bool,
 ) -> bsmr_error::Result<()> {
+    if lifecycle_lock.is_some() && exec_root.exists() {
+        fs_util::remove_dir_all(&exec_root).categorize_internal()?;
+    }
     let paths_to_clean = if background {
         let trash_uuid = Uuid::new_v4();
         let trash_target = trash_dir.as_abs_path().join(trash_uuid.to_string());
@@ -268,7 +272,7 @@ async fn clean(
             }
         }
 
-        console.print_stderr("Bsmr-out moved to trash. Now cleaning up...")?;
+        console.print_stderr("Build outputs moved to trash. Now cleaning up...")?;
         console.print_stderr(
             "Tip: Use Ctrl-Z to put this in the background, or run in a new terminal.",
         )?;
@@ -387,7 +391,7 @@ impl CleanProgressState {
     fn format_message(&self) -> Line {
         let elapsed = Instant::now() - self.start_time;
         Line::sanitized(&format!(
-            "Cleaning bsmr-out: {} files deleted ({}s)",
+            "Cleaning outputs: {} files deleted ({}s)",
             self.files_deleted(),
             elapsed.as_secs()
         ))

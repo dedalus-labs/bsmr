@@ -86,8 +86,6 @@ enum LocalCacheError {
     },
     #[error("Local cache entry '{}' is not a regular file", _0.display())]
     NotFile(PathBuf),
-    #[error("BSMR could not determine the user cache directory")]
-    MissingUserCacheDirectory,
     #[error("BSMR_LOCAL_CACHE_DIR must be absolute, got '{}'", _0.display())]
     RelativeCacheDirectory(PathBuf),
     #[error("BSMR_LOCAL_CACHE_MATERIALIZATION must be `copy` or `reflink`, got '{value:?}'")]
@@ -208,9 +206,9 @@ impl LocalActionCache {
     pub fn open() -> bsmr_error::Result<Self> {
         let root = match std::env::var_os("BSMR_LOCAL_CACHE_DIR") {
             Some(root) => PathBuf::from(root),
-            None => dirs::cache_dir()
-                .ok_or(LocalCacheError::MissingUserCacheDirectory)?
-                .join("bsmr/action-v1"),
+            None => bsmr_common::invocation_roots::home_bsmr_dir()?
+                .as_path()
+                .join("action-v1"),
         };
         Self::at_with_materialization(root, LocalCacheMaterialization::from_env()?)
     }
@@ -395,20 +393,20 @@ impl LocalActionCache {
             LocalCacheMaterialization::Reflink => reflink_copy::reflink(&source, &temporary),
         };
         if let Err(error) = materialized {
-            let _ignored = fs::remove_file(&temporary);
+            drop(fs::remove_file(&temporary));
             return Err(io_error("materialize cache blob", destination, error));
         }
         let obtained = fs::metadata(&temporary)
             .map_err(|error| io_error("inspect", &temporary, error))?
             .len();
         if let Err(error) = validate_size(&temporary, key.size, obtained) {
-            let _ignored = fs::remove_file(&temporary);
+            drop(fs::remove_file(&temporary));
             return Err(error);
         }
         let input = File::open(&temporary).map_err(|error| io_error("open", &temporary, error))?;
         let obtained = FileDigest::from_reader(input, digest_config.cas_digest_config())?;
         if let Err(error) = validate_digest(&temporary, digest, &obtained) {
-            let _ignored = fs::remove_file(&temporary);
+            drop(fs::remove_file(&temporary));
             return Err(error);
         }
         fs::rename(&temporary, destination)
@@ -595,7 +593,7 @@ fn atomic_publish_inner(
     fs::create_dir_all(parent).map_err(|error| io_error("create directory", parent, error))?;
     let (temporary, mut output) = create_temporary(path)?;
     if let Err(error) = write(&mut output) {
-        let _ignored = fs::remove_file(&temporary);
+        drop(fs::remove_file(&temporary));
         return Err(error);
     }
     if durable {

@@ -68,7 +68,7 @@ impl<R, E> CycleGuardResult<R, E> {
                 // want to make sure that dice doesn't cache this node. To do that, we add a dep on our
                 // PoisonedDueToDetectedCycle key. We shouldn't hit a dice error, but we know we're already
                 // returning an error so just ignore it.
-                let _unused = ctx.compute(&PoisonedDueToDetectedCycleKey).await;
+                drop(ctx.compute(&PoisonedDueToDetectedCycleKey).await);
             }
         }
         self.0

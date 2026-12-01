@@ -23,6 +23,7 @@ use manifest::PnpmWorkspace;
 pub use native_build::NativeTypeScriptBuildError;
 pub use native_build::is_native_pnpm_workspace;
 pub use native_build::render_typescript_build_file;
+pub use native_build::render_typescript_build_file_with_test_inputs;
 
 /// Failure to parse one workspace `package.json`.
 #[derive(Debug, bsmr_error::Error)]
@@ -76,6 +77,11 @@ struct PackageJson {
     engines: Option<PackageEngines>,
     package_manager: Option<String>,
     #[serde(default)]
+    scripts: BTreeMap<String, String>,
+    exports: Option<serde_json::Value>,
+    main: Option<String>,
+    types: Option<String>,
+    #[serde(default)]
     dependencies: BTreeMap<String, String>,
     #[serde(default)]
     dev_dependencies: BTreeMap<String, String>,
@@ -97,7 +103,24 @@ struct WorkspacePackage {
     name: String,
     node_requirement: Option<String>,
     package_manager: Option<String>,
+    builds_dist_via_script: bool,
     dependencies: BTreeMap<String, Vec<DependencyDeclaration>>,
+}
+
+/// Returns whether a package path points inside its built `dist/` output directory.
+fn path_targets_dist(path: &str) -> bool {
+    let trimmed = path.strip_prefix("./").unwrap_or(path);
+    trimmed == "dist" || trimmed.starts_with("dist/")
+}
+
+/// Returns whether a JSON `exports` value references any path under `dist/`.
+fn json_value_targets_dist(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(s) => path_targets_dist(s),
+        serde_json::Value::Array(items) => items.iter().any(json_value_targets_dist),
+        serde_json::Value::Object(map) => map.values().any(json_value_targets_dist),
+        _ => false,
+    }
 }
 
 impl WorkspacePackage {
@@ -111,6 +134,16 @@ impl WorkspacePackage {
         let Some(name) = manifest.name.filter(|name| !name.is_empty()) else {
             return Err(PackageManifestError::MissingName(root));
         };
+        let has_build_script = manifest
+            .scripts
+            .get("build")
+            .is_some_and(|script| !script.trim().is_empty());
+        let exports_dist = manifest
+            .exports
+            .as_ref()
+            .is_some_and(json_value_targets_dist)
+            || manifest.main.as_deref().is_some_and(path_targets_dist)
+            || manifest.types.as_deref().is_some_and(path_targets_dist);
         let mut dependencies = BTreeMap::new();
         extend_dependencies(
             &mut dependencies,
@@ -137,6 +170,7 @@ impl WorkspacePackage {
             name,
             node_requirement: manifest.engines.and_then(|engines| engines.node),
             package_manager: manifest.package_manager,
+            builds_dist_via_script: has_build_script && exports_dist,
             dependencies,
         })
     }
@@ -199,6 +233,7 @@ struct WorkspaceProject {
     root: CellRelativePathBuf,
     dependencies: BTreeMap<String, WorkspaceDependency>,
     declares_vitest: bool,
+    builds_dist_via_script: bool,
 }
 
 /// One internal edge with its exact manifest declarations.
@@ -223,6 +258,12 @@ impl WorkspaceProject {
     #[must_use]
     fn declares_vitest(&self) -> bool {
         self.declares_vitest
+    }
+
+    /// Returns whether the package declares a build script and exports paths under `dist/`.
+    #[must_use]
+    fn builds_dist_via_script(&self) -> bool {
+        self.builds_dist_via_script
     }
 }
 
@@ -357,6 +398,7 @@ fn resolve_projects(
                     root: package.root.clone(),
                     dependencies,
                     declares_vitest: package.dependencies.contains_key("vitest"),
+                    builds_dist_via_script: package.builds_dist_via_script,
                 },
             ))
         })

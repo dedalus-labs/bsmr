@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,7 +49,7 @@ try {
 	await run(executable, ["init"], options);
 	if (process.argv[3] !== undefined) {
 		cpSync(resolve(process.argv[3]), join(cwd, "prelude"), { recursive: true });
-		writeFileSync(join(cwd, ".bsmr.local"), "[external_cells]\nprelude = disabled\n");
+		appendFileSync(join(cwd, ".bsmr"), "\n[external_cells]\nprelude = disabled\n");
 	}
 
 	const failing = await test("failing");
@@ -69,7 +69,7 @@ try {
 	assert.match(empty.output, /No test files found/, empty.output);
 
 	const plain = await test("plain");
-	assert.equal(plain.code, 0, plain.output);
+	assert.notEqual(plain.code, 0, "a package without a test runner must fail when no tests run:\n" + plain.output);
 	assert.match(plain.output, /NO TESTS RAN/, "a package without a test runner has no tests:\n" + plain.output);
 
 	const root = await test("//:");

@@ -24,8 +24,21 @@ pub enum RustGraphError {
         /// Unsupported semantic requirement, safe to show to the user.
         case: String,
     },
+    /// The Rust release that `rust-toolchain.toml` pins is not installed through rustup.
+    #[error(
+        "Rust {0} is pinned in `rust-toolchain.toml` but not installed; run `rustup toolchain install {0} --profile minimal`"
+    )]
+    MissingToolchain(String),
     #[error("Cargo path `{0:?}` is outside the workspace")]
     Outside(PathBuf),
+    /// Cargo graph resolution requires an existing lockfile before running frozen metadata or planning.
+    #[error("missing `{path}`; run `{command}`")]
+    MissingLockfile {
+        /// Workspace-relative lockfile path that was not found.
+        path: String,
+        /// Exact Cargo command that generates the missing lockfile.
+        command: String,
+    },
     /// The planner is a separate executable that must share the `bsmr` directory.
     #[error(
         "Cargo planner `bsmr-cargo` is missing from `{}`. From a Bessemer checkout, run `cargo +1.98.0 build --locked --release --manifest-path tools/cargo/Cargo.toml --target-dir target && install target/release/bsmr-cargo '{}'`",

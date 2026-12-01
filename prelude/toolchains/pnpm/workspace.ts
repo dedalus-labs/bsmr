@@ -7,6 +7,7 @@
 
 import { chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { parse } from "yaml";
 
 /**
  * Require one normalized, non-traversing relative path.
@@ -105,20 +106,23 @@ async function copySourceEntry(source: string, destination: string, workspace: s
 }
 
 /**
- * Find workspace roots represented by declared package manifests.
+ * List the declared workspace packages, taking membership from the frozen lockfile's importers.
  *
- * @param source - Current source directory.
- * @param prefix - Source-relative directory being visited.
- * @returns Workspace-relative package roots.
+ * pnpm decides membership from `pnpm-workspace.yaml`, including `!` exclusions, and records the
+ * result here, so a directory with a `package.json` outside the workspace is never a package.
+ *
+ * @param install - Frozen pnpm installation workspace.
+ * @param source - Declared source tree.
  */
-async function findPackageRoots(source: string, prefix = ""): Promise<string[]> {
-	const directory = join(source, prefix);
-	const entries = await readdir(directory, { withFileTypes: true });
-	const roots = entries.some((entry) => !entry.isDirectory() && entry.name === "package.json") ? [prefix] : [];
-	for (const entry of entries) {
-		if (entry.isDirectory() && entry.name !== "node_modules") {
-			roots.push(...(await findPackageRoots(source, join(prefix, entry.name))));
-		}
+async function workspacePackageRoots(install: string, source: string): Promise<string[]> {
+	const lockfile = join(install, "pnpm-lock.yaml");
+	const { importers } = parse(await readFile(lockfile, "utf8")) as { importers?: Record<string, unknown> };
+	if (importers === undefined) throw new Error(`frozen lockfile '${lockfile}' lists no importers`);
+	const roots: string[] = [];
+	for (const importer of Object.keys(importers)) {
+		const root = importer === "." ? "" : importer;
+		// A task declares only the packages it reads; the rest of the workspace is not here.
+		if (await exists(join(source, root, "package.json"))) roots.push(root);
 	}
 	return roots;
 }
@@ -189,7 +193,7 @@ async function mirrorModules(input: string, output: string, packages: ReadonlyMa
  * @param workspace - Scratch workspace.
  */
 async function linkPackageModules(install: string, source: string, workspace: string): Promise<void> {
-	const roots = await findPackageRoots(source);
+	const roots = await workspacePackageRoots(install, source);
 	const packages = new Map<string, string>();
 	for (const root of roots) {
 		const installedPackage = join(install, root);

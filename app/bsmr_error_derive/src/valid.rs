@@ -58,8 +58,7 @@ impl Struct<'_> {
         if self.attrs.tags.is_empty() && self.attrs.tags_expr.is_none() {
             return Err(Error::new(
                 self.ident.span(),
-                "missing #[bsmr(tag = ...)] attribute. All 'bsmr_error' must have a tag (Common choices are 'Input', 'Tier0', and 'Environment').
-                Full list: https://www.internalfb.com/code/fbsource/[4e97d95ed7f3145bf6828827e779eecaeb0c5712]/fbcode/bsmr/app/bsmr_data/error.proto?lines=42",
+                "missing #[bsmr(tag = ...)] attribute. All 'bsmr_error' must have a tag (Common choices are 'Input', 'Tier0', and 'Environment').",
             ));
         }
         check_field_attrs(&self.fields)?;
@@ -89,8 +88,7 @@ impl Enum<'_> {
             {
                 return Err(Error::new_spanned(
                     variant.original,
-                    "missing #[bsmr(tag = ...)] attribute. All 'bsmr_error' must have a tag (Default choices are 'Input', 'Tier0', and 'Environment').
-                    Full list: https://www.internalfb.com/code/fbsource/[4e97d95ed7f3145bf6828827e779eecaeb0c5712]/fbcode/bsmr/app/bsmr_data/error.proto?lines=42",
+                    "missing #[bsmr(tag = ...)] attribute. All 'bsmr_error' must have a tag (Default choices are 'Input', 'Tier0', and 'Environment').",
                 ));
             }
         }
