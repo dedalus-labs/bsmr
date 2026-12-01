@@ -31,8 +31,9 @@ use bsmr_event_observer::session_info::SessionInfo;
 use bsmr_event_observer::unpack_event::VisitorError;
 use bsmr_event_observer::unpack_event::unpack_event;
 use bsmr_event_observer::verbosity::Verbosity;
-use bsmr_event_observer::what_ran::command_to_string;
-use bsmr_event_observer::what_ran::worker_command_as_fallback_to_string;
+use bsmr_event_observer::what_ran::ReproPaths;
+use bsmr_event_observer::what_ran::command_to_string_with_paths;
+use bsmr_event_observer::what_ran::worker_command_as_fallback_to_string_with_paths;
 use bsmr_events::BsmrEvent;
 use bsmr_health_check::report::DisplayReport;
 use bsmr_wrapper_common::invocation_id::TraceId;
@@ -139,6 +140,8 @@ pub struct SuperConsoleConfig {
     /// Two lines for root events with single child event.
     pub two_lines: bool,
     pub max_lines: usize,
+    /// Real execution and output paths for formatting local failure reproducers.
+    pub repro_paths: Option<ReproPaths>,
 }
 
 impl Default for SuperConsoleConfig {
@@ -153,6 +156,7 @@ impl Default for SuperConsoleConfig {
             display_platform: false,
             two_lines: false,
             max_lines: 10,
+            repro_paths: None,
         }
     }
 }
@@ -385,6 +389,7 @@ impl SuperConsoleState {
         config: SuperConsoleConfig,
         health_check_reports_receiver: Option<Receiver<Vec<DisplayReport>>>,
     ) -> bsmr_error::Result<SuperConsoleState> {
+        let repro_paths = config.repro_paths.clone();
         Ok(SuperConsoleState {
             timekeeper,
             simple_console: SimpleConsole::with_tty(
@@ -392,7 +397,8 @@ impl SuperConsoleState {
                 verbosity,
                 expect_spans,
                 health_check_reports_receiver,
-            ),
+            )
+            .with_repro_paths(repro_paths),
             config,
             active_warnings: None,
         })
@@ -664,7 +670,13 @@ impl StatefulSuperConsoleImpl {
         );
 
         if let Some(command) = command {
-            lines_for_command_details(command, self.verbosity, include_output_streams, &mut lines);
+            lines_for_command_details(
+                command,
+                self.verbosity,
+                include_output_streams,
+                self.state.simple_console.repro_paths.as_ref(),
+                &mut lines,
+            );
         }
 
         if include_output_streams {
@@ -941,6 +953,7 @@ fn lines_for_command_details(
     command_failed: &CommandExecutionDetails,
     verbosity: Verbosity,
     include_output_streams: bool,
+    repro_paths: Option<&ReproPaths>,
     lines: &mut Vec<Line>,
 ) {
     if let Some(command_kind) = command_failed.command_kind.as_ref() {
@@ -948,7 +961,7 @@ fn lines_for_command_details(
 
         match command_kind.command.as_ref() {
             Some(Command::LocalCommand(local_command)) => {
-                let command = command_to_string(local_command);
+                let command = command_to_string_with_paths(local_command, repro_paths);
                 let command = command.as_str();
                 let command = if verbosity.print_failure_full_command() {
                     Cow::Borrowed(command)
@@ -966,14 +979,8 @@ fn lines_for_command_details(
                 ))]));
             }
             Some(Command::RemoteCommand(remote_command)) => {
-                let help_message = if bsmr_core::is_open_source() {
-                    format!("Remote action digest: `{}`", remote_command.action_digest)
-                } else {
-                    format!(
-                        "Reproduce locally: `frecli cas download-action {}`",
-                        remote_command.action_digest
-                    )
-                };
+                let help_message =
+                    format!("Remote action digest: `{}`", remote_command.action_digest);
 
                 lines.push(Line::from_iter([Span::new_styled_lossy(
                     help_message.with(Color::DarkRed),
@@ -983,7 +990,7 @@ fn lines_for_command_details(
                 // Nothing to show in this case.
             }
             Some(Command::WorkerInitCommand(worker_init_command)) => {
-                let command = command_to_string(worker_init_command);
+                let command = command_to_string_with_paths(worker_init_command, repro_paths);
                 let command = command.as_str();
                 let command = if verbosity.print_failure_full_command() {
                     Cow::Borrowed(command)
@@ -1001,7 +1008,8 @@ fn lines_for_command_details(
                 ))]));
             }
             Some(Command::WorkerCommand(worker_command)) => {
-                let command = worker_command_as_fallback_to_string(worker_command);
+                let command =
+                    worker_command_as_fallback_to_string_with_paths(worker_command, repro_paths);
                 let command = command.as_str();
                 let command = if verbosity.print_failure_full_command() {
                     Cow::Borrowed(command)
@@ -1257,11 +1265,7 @@ mod tests {
         };
 
         // Verify we have the right output on intermediate frames
-        if cfg!(fbcode_build) {
-            assert_frame_contains(&frame, "Bsmr UI:");
-        } else {
-            assert_frame_contains(&frame, "Build ID:");
-        }
+        assert_frame_contains(&frame, "Build ID:");
         assert_frame_contains(&frame, "Network:");
         assert_frame_contains(&frame, "(reSessionID-123)");
         assert_frame_contains(&frame, "Remaining");
@@ -1289,7 +1293,7 @@ mod tests {
         }
         .draw_unchecked(
             Dimensions {
-                // Enough to print everything on one line (we need 109 in fbcode and 110 in OSS)
+                // Enough to print everything on one line (we need 110)
                 width: 110,
                 height: 1,
             },

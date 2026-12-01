@@ -285,7 +285,7 @@ impl<C: CycleDescriptor> CycleDetectorState<C> {
                 debug!("started {}", k);
                 match self.node_mut(&k) {
                     NodeState::CycleDetected(e) => {
-                        let _ignored = sender.send((**e).clone());
+                        drop(sender.send((**e).clone()));
                     }
                     v @ NodeState::Finished => {
                         // we cancelled/finished once, but due to eager deps, are restarting the
@@ -448,7 +448,7 @@ impl<C: CycleDescriptor> CycleDetectorState<C> {
                                 std::mem::swap(&mut *node, &mut working);
                                 match working {
                                     NodeState::Working(v) => {
-                                        let _ignored = v.1.send(cycle.clone());
+                                        drop(v.1.send(cycle.clone()));
                                     }
                                     _ => {
                                         unreachable!()

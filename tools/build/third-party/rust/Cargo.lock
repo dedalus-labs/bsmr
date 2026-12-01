@@ -1909,27 +1909,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "caf1079563223d5d59d83c85886a56e586cfd5c1a26292e971a0fa266531ac5a"
 
 [[package]]
-name = "fbinit"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9fab2ce1c23354acaba3e8f75bd00c52b4cc8ed91da7c02c8324b874320a298"
-dependencies = [
- "fbinit_macros",
- "quickcheck",
-]
-
-[[package]]
-name = "fbinit_macros"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e1b8281b24c3488f292c860b4a6608425bac12a69ce5b16e8f3b1582b5c7083"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 1.0.109",
-]
-
-[[package]]
 name = "fdeflate"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2488,6 +2467,15 @@ checksum = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
 dependencies = [
  "bytes",
  "itoa",
+]
+
+[[package]]
+name = "http-auth"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "150fa4a9462ef926824cf4519c84ed652ca8f4fbae34cb8af045b5cbcaf98822"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -5076,7 +5064,6 @@ dependencies = [
  "erased-serde 0.4.10",
  "faccess",
  "fancy-regex 0.16.2",
- "fbinit",
  "flate2",
  "fnv",
  "form_urlencoded",
@@ -5091,6 +5078,7 @@ dependencies = [
  "hex",
  "hostname",
  "http",
+ "http-auth",
  "http-body",
  "http-body-util",
  "httparse",
@@ -5182,6 +5170,7 @@ dependencies = [
  "rustls-pki-types",
  "rustyline",
  "scopeguard",
+ "semver",
  "sequence_trie",
  "serde",
  "serde_json",
@@ -5222,6 +5211,7 @@ dependencies = [
  "tokio-stream",
  "tokio-util 0.7.19",
  "toml",
+ "toml_edit",
  "tonic",
  "tonic-build",
  "tonic-prost",
@@ -5526,6 +5516,10 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "sequence_trie"
@@ -6509,6 +6503,7 @@ dependencies = [
  "indexmap",
  "toml_datetime 1.1.1+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.4",
 ]
 

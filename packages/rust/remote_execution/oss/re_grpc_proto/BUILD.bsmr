@@ -6,8 +6,6 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_protobuf_library")
 
-oncall("build_infra")
-
 rust_protobuf_library(
     name = "re_grpc_proto",
     srcs = glob(["src/**/*.rs"]),

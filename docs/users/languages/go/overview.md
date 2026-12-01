@@ -8,7 +8,6 @@ title: Overview
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
 # Overview
 
 This is an overview of using Bessemer to build Go projects. It assumes you have a
@@ -24,7 +23,6 @@ build constraints, and `go:embed`; they do not maintain a second dependency
 graph by hand.
 
 ```shell
-go mod vendor
 bsmr go toolchain
 bsmr go sync
 bsmr build //cmd/server:bin
@@ -45,9 +43,10 @@ compile the bootstrap wrapper with the locked archive as a cached action;
 synchronization and builds do not depend on an ambient `go` executable.
 
 Synchronization invokes that SDK's `go list -deps -json -test` with module
-writes, network-backed dependency resolution, ambient `go env -w` state, and
-automatic toolchain switching disabled. It fails if a required dependency is
-neither in the repository nor the standard library. Pass build tags with
+writes, ambient `go env -w` state, and automatic toolchain switching disabled.
+Vendored modules use `-mod=vendor`. Non-vendored modules fetch each `go.sum`
+entry into user state, verify its `h1:` hash, and lower external packages into
+cached `go_module_archive` actions. Pass build tags with
 `--tags`, and opt into host-native cgo file selection with `--cgo`. Tags must
 also be declared in the root configuration so Bessemer can represent them as
 configuration transitions:
@@ -105,17 +104,6 @@ builds use, for example with `system_demo_toolchains(include_go = False)`.
 
 In both layouts the pin owns the names `go`, `go_bootstrap`, and
 `go_sdk_archive`; a build file that also declares one fails to load.
-
-Earlier releases generated `toolchains/BUILD.bsmr` and
-`toolchains/bsmr_go_toolchain.bzl` and acquired the SDK under `toolchains/`,
-whatever `toolchains//` named; later ones copied it into `.bsmr-go-sdk` beside
-the `toolchains//` package and committed `.bsmr-go-toolchain.json`. Add the
-`toolchain` pin to `go.mod` first. `bsmr go toolchain` then removes each of those files
-that still carries the generator's exact marker, and until it runs,
-`bsmr go toolchain --check` and `bsmr go sync` fail and name them. In a
-declared `toolchains` cell at `toolchains/`, the generated `BUILD.bsmr` defines
-the cell's package, so the command rewrites it to the toolchains it declared
-besides Go: `system_demo_toolchains(include_go = False)`.
 
 Generated manifests carry their source files, embed files, direct imports,
 build tags, cgo mode, canonical import path, and a strict ownership marker.
@@ -239,14 +227,7 @@ $ bsmr build -m config//os:linux -m config//arch:x86_64 root//foo/bar:bar
 
 To pass test options, use `--` to separate bsmr options from test options:
 
-<OssOnly>
 ```sh
 $ bsmr test root//foo/bar:bar -- -test.bench=.
 ```
-</OssOnly>
-<FbInternalOnly>
-> **Note:** You need to use `run` instead of `test` otherwise you'll be passing options to TPX
-```sh
-$ bsmr run root//foo/bar:bar -- -test.bench=.
-```
-</FbInternalOnly>
+

@@ -29,8 +29,8 @@
 
 use std::collections::BTreeMap;
 
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_data::AgentContextEntry;
 
 /// Schema for a single agent context field.
@@ -53,7 +53,7 @@ pub(crate) struct AgentContextSchema {
 
 impl AgentContextSchema {
     /// Parse the schema from bsmrconfig.
-    pub(crate) fn from_config(config: &LegacyBsmrConfig) -> Self {
+    pub(crate) fn from_config(config: &BsmrConfig) -> Self {
         let enforced_clients = config
             .get(BsmrconfigKeyRef {
                 section: "agent_context",

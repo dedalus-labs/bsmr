@@ -7,8 +7,6 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_binary")
 
-oncall("build_infra")
-
 # Small binary to verify shell completion works correctly. Used in e2e tests of bsmr.
 rust_binary(
     name = "completion_verify",

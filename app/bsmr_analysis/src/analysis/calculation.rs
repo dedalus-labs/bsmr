@@ -110,7 +110,16 @@ impl Key for AnalysisKey {
         ctx.analysis_started(&deferred_key)?;
         let res = get_analysis_result(ctx, &self.0, cancellation)
             .await
-            .with_bsmr_error_context(|| format!("Error running analysis for `{}`", &self.0))?;
+            .with_bsmr_error_context(|| {
+                let unconfigured = self.0.unconfigured();
+                format!(
+                    "Error running analysis for `{}`",
+                    bsmr_core::deferred::base_deferred_key::format_user_target_label(
+                        &unconfigured.pkg().to_string(),
+                        unconfigured.name().as_str(),
+                    )
+                )
+            })?;
         if let MaybeCompatible::Compatible(v) = &res {
             ctx.analysis_complete(&deferred_key, &DeferredHolder::Analysis(v.dupe()))?;
         }

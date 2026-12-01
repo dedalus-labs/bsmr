@@ -125,11 +125,8 @@ builds and tests under the exact resolution are.
 
 This is a proposed direction, not a released command or storage format.
 
-The exact lock, compatibility, patch, cache, and deployment contract is being
-specified in
-[RFC 0004](rfcs/0004-dependency-set.md). The public
-[DependencySet overview](concepts/dependency_set.md) distinguishes rules, exact
-resolution, and release certification.
+Cross-repository dependencies are declared in `bsmr.toml` and pinned in
+`bsmr.lock`, as described in [Dependencies](concepts/dependency_set.md).
 
 ## Execution boundary
 

@@ -30,13 +30,11 @@ use bsmr_client_ctx::daemon::client::StdoutPartialResultHandler;
 use bsmr_client_ctx::events_ctx::EventsCtx;
 use bsmr_client_ctx::exit_result::ExitResult;
 use bsmr_client_ctx::streaming::StreamingCommand;
-use bsmr_core::if_else_opensource;
 
 use crate::commands::query::common::CommonQueryOptions;
 
 fn help() -> &'static str {
-    concat!(
-        "Perform queries on the unconfigured target graph
+    r#"Perform queries on the unconfigured target graph
 
 The unconfigured target graph consists of the targets as they are
 defined in the build files. In this graph, each target appears
@@ -48,24 +46,18 @@ there.
 When querying the unconfigured graph, dependencies appearing in all
 branches of `select()` dictionaries will be treated as dependencies.
 
-Run `bsmr docs uquery` or
-",
-        if_else_opensource!(
-            "https://oss.dedaluslabs.ai/bsmr/users/query/uquery/",
-            "https://www.internalfb.com/intern/staticdocs/bsmr/docs/users/query/uquery/",
-        ),
-        r#"
-for more documentation about the functions available in uquery
+See https://oss.dedaluslabs.ai/bsmr/users/query/uquery/
+for more documentation about the functions available in query
 expressions.
 
 Examples:
 
 Print all the attributes of a target
 
-`bsmr uquery //java/com/example/app:amazing --output-all-attributes
+`bsmr query //java/com/example/app:amazing --output-all-attributes`
 
 List the deps of a target (special characters in a target will require quotes):
-`bsmr uquery 'deps("//java/com/example/app:amazing+more")'`
+`bsmr query 'deps("//java/com/example/app:amazing+more")'`
 
 select() encoding:
 
@@ -75,15 +67,14 @@ When printed, values with `select()`s use a special json encoding.
 
 `{"__type": "concat", "items": [1, {"__type": "selector", "entries": {"//:a": 1, "DEFAULT": 2}}]}`
 "#
-    )
 }
 
 #[derive(Debug, clap::Parser)]
 #[clap(
-    name = "uquery",
+    name = "query",
     about = "Perform queries on the unconfigured target graph",
     long_about = help(),
-    after_help = "Run `bsmr docs uquery` for detailed information about query functions such as allbuildfiles, allpaths, attrfilter, and more.",
+    after_help = "See https://oss.dedaluslabs.ai/bsmr/users/query/uquery/ for query functions such as allbuildfiles, allpaths, attrfilter, and more.",
     after_long_help = "",
     verbatim_doc_comment,
 )]

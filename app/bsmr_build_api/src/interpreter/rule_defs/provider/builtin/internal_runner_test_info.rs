@@ -213,7 +213,7 @@ impl FrozenInternalRunnerTestInfo {
             .unwrap()
             .unwrap()
             .into_option()
-            .unwrap_or_else(bsmr_core::is_open_source)
+            .unwrap_or(true)
     }
 
     pub fn run_from_project_root(&self) -> bool {

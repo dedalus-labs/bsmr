@@ -18,10 +18,10 @@ use std::sync::Arc;
 
 use allocative::Allocative;
 use async_trait::async_trait;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
+use bsmr_common::config::view::BsmrConfigView;
 use bsmr_common::dice::cells::HasCellResolver;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
-use bsmr_common::legacy_configs::view::LegacyBsmrConfigView;
 use bsmr_core::bzl::ImportPath;
 use bsmr_core::cells::CellAliasResolver;
 use bsmr_core::cells::build_file_cell::BuildFileCell;
@@ -46,7 +46,7 @@ pub struct ImplicitImportPaths {
 
 impl ImplicitImportPaths {
     pub fn parse(
-        mut config: impl LegacyBsmrConfigView,
+        mut config: impl BsmrConfigView,
         cell_name: BuildFileCell,
         cell_alias_resolver: &CellAliasResolver,
     ) -> bsmr_error::Result<ImplicitImportPaths> {
@@ -128,7 +128,7 @@ impl HasImportPaths for DiceComputations<'_> {
                 ctx: &mut DiceComputations,
                 _cancellation: &CancellationContext,
             ) -> Self::Value {
-                let config = ctx.get_legacy_config_on_dice(self.cell_name.name()).await?;
+                let config = ctx.get_config_on_dice(self.cell_name.name()).await?;
                 let cell_alias_resolver =
                     ctx.get_cell_alias_resolver(self.cell_name.name()).await?;
 

@@ -28,10 +28,24 @@ load(
 load(":cgo_builder.bzl", "get_cgo_build_context")
 load(":compile.bzl", "GoTestInfo")
 load(":coverage.bzl", "GoCoverageMode")
-load(":link.bzl", "GoBuildMode", "link")
+load(":link.bzl", "GoBuildMode", "link", "merge_link_modules")
 load(":package_builder.bzl", "GoBuildConfig", "GoSourceInputs", "declare_package_build")
 load(":packages.bzl", "go_attr_pkg_name")
 load(":toolchain.bzl", "evaluate_cgo_enabled")
+
+def _binary_build_info(pkg_import_path: str, modules: list[str], deps: list[Dependency]) -> list[str]:
+    """Assemble sorted debug.BuildInfo lines from the binary and its linked library modules."""
+    explicit = {}
+    for line in modules:
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0] in ("mod", "dep"):
+            explicit[parts[1]] = True
+    inherited = merge_link_modules(deps)
+    lines = ["path\t" + pkg_import_path] + list(modules)
+    for path in sorted(inherited.keys()):
+        if path not in explicit:
+            lines.extend(inherited[path])
+    return lines
 
 def go_binary_impl(ctx: AnalysisContext) -> list[Provider]:
     """Build the target with the source and embed inputs required by package tests."""
@@ -69,7 +83,7 @@ def go_binary_impl(ctx: AnalysisContext) -> list[Provider]:
         linker_flags = ctx.attrs.linker_flags,
         link_mode = ctx.attrs.link_mode,
         external_linker_flags = ctx.attrs.external_linker_flags,
-        build_info = ["path\t" + pkg_import_path] + ctx.attrs.modules,
+        build_info = _binary_build_info(pkg_import_path, ctx.attrs.modules, ctx.attrs.deps),
     )
 
     # runtime_files are all the artifacts that must be present in order for this

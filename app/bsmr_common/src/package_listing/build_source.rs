@@ -21,6 +21,8 @@ pub enum PackageBuildSource {
     Native,
     /// An inferred private Cargo graph with no directory or build file on disk.
     CargoPlan,
+    /// A generated Go manifest stored in Bessemer's per-checkout state root.
+    GoManifest,
 }
 
 /// Native manifests that define a package root without a Starlark build file, in precedence order.

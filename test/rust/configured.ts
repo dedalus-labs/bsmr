@@ -43,7 +43,7 @@ files["app/src/main.rs"] += 'const _: &str = include_str!("../fixture/Cargo.toml
 
 /** Run the selected binary and count compiler invocations in its exact trace. */
 async function build(asset = "asset", ...args: string[]): Promise<string[]> {
-	const { stdout, stderr } = await run(binary, ["build", "app", "--show-full-json-output", "--console", "simple", ...args], options);
+	const { stdout, stderr } = await run(binary, ["build", "app", "--show-output=json", "--console", "simple", ...args], options);
 	const executable = Object.values(JSON.parse(stdout) as Record<string, string>)[0]!;
 	assert.equal((await run(executable, [], options)).stdout.trim(), `7:Example $(location :never):${asset}`);
 	const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];
@@ -119,7 +119,7 @@ try {
 	writeFileSync(join(literal, "src/main.rs"), 'fn main() { assert_eq!(file!(), "src/main.rs"); }');
 	writeFileSync(join(root, "Cargo.toml"), files["Cargo.toml"]!.replace("members=[", 'members=["literal$(path)/crate",'));
 	await run(cargo, ["generate-lockfile", "--offline"], { ...options, env: { ...env, RUSTC: resolve(cargo, "../rustc") } });
-	const literalBuild = await run(binary, ["build", "literal$(path)/crate:literal", "--show-full-json-output"], options);
+	const literalBuild = await run(binary, ["build", "literal$(path)/crate:literal", "--show-output=json"], options);
 	await run(Object.values(JSON.parse(literalBuild.stdout) as Record<string, string>)[0]!, [], options);
 	mkdirSync(join(root, "recipe"));
 	writeFileSync(join(root, "recipe/main.rs"), 'fn main() { assert_eq!(file!(), "display/src/main.rs"); print!("{}", include_str!("../data/value.txt")); }');
@@ -130,7 +130,7 @@ try {
 	].join("\n"));
 	for (const value of ["alpha", "beta", "alpha"]) {
 		writeFileSync(join(root, "recipe/value.txt"), value);
-		const result = await run(binary, ["build", "recipe:read", "--show-full-json-output"], options);
+		const result = await run(binary, ["build", "recipe:read", "--show-output=json"], options);
 		const executable = Object.values(JSON.parse(result.stdout) as Record<string, string>)[0]!;
 		assert.equal((await run(executable, [], options)).stdout, value);
 	}

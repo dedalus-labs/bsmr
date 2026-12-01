@@ -141,19 +141,19 @@ impl ProjectRoot {
     /// use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
     ///
     /// if cfg!(not(windows)) {
-    ///     let root = AbsNormPathBuf::from("/usr/local/fbsource/".into())?;
+    ///     let root = AbsNormPathBuf::from("/usr/local/repo/".into())?;
     ///     let fs = ProjectRoot::new_unchecked(root);
     ///
     ///     assert_eq!(
-    ///         AbsNormPathBuf::from("/usr/local/fbsource/bsmr/BUILD.bsmr".into())?,
+    ///         AbsNormPathBuf::from("/usr/local/repo/bsmr/BUILD.bsmr".into())?,
     ///         fs.resolve(ProjectRelativePath::new("bsmr/BUILD.bsmr")?)
     ///     );
     /// } else {
-    ///     let root = AbsNormPathBuf::from("c:/open/fbsource/".into())?;
+    ///     let root = AbsNormPathBuf::from("c:/open/repo/".into())?;
     ///     let fs = ProjectRoot::new_unchecked(root);
     ///
     ///     assert_eq!(
-    ///         AbsNormPathBuf::from("c:/open/fbsource/bsmr/BUILD.bsmr".into())?,
+    ///         AbsNormPathBuf::from("c:/open/repo/bsmr/BUILD.bsmr".into())?,
     ///         fs.resolve(ProjectRelativePath::new("bsmr/BUILD.bsmr")?)
     ///     );
     /// }
@@ -181,9 +181,9 @@ impl ProjectRoot {
     /// use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
     ///
     /// let root = if cfg!(not(windows)) {
-    ///     AbsNormPathBuf::from("/usr/local/fbsource/".into())?
+    ///     AbsNormPathBuf::from("/usr/local/repo/".into())?
     /// } else {
-    ///     AbsNormPathBuf::from("c:/open/fbsource/".into())?
+    ///     AbsNormPathBuf::from("c:/open/repo/".into())?
     /// };
     /// let fs = ProjectRoot::new_unchecked(root);
     ///
@@ -214,21 +214,21 @@ impl ProjectRoot {
     /// use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
     ///
     /// if cfg!(not(windows)) {
-    ///     let root = AbsNormPathBuf::from("/usr/local/fbsource/".into())?;
+    ///     let root = AbsNormPathBuf::from("/usr/local/repo/".into())?;
     ///     let fs = ProjectRoot::new_unchecked(root);
     ///
     ///     assert_eq!(
     ///         Cow::Borrowed(ProjectRelativePath::new("src/bsmr.java")?),
-    ///         fs.relativize(AbsNormPath::new("/usr/local/fbsource/src/bsmr.java")?)?
+    ///         fs.relativize(AbsNormPath::new("/usr/local/repo/src/bsmr.java")?)?
     ///     );
     ///     assert!(fs.relativize(AbsNormPath::new("/other/path")?).is_err());
     /// } else {
-    ///     let root = AbsNormPathBuf::from("c:/open/fbsource/".into())?;
+    ///     let root = AbsNormPathBuf::from("c:/open/repo/".into())?;
     ///     let fs = ProjectRoot::new_unchecked(root);
     ///
     ///     assert_eq!(
     ///         Cow::Borrowed(ProjectRelativePath::new("src/bsmr.java")?),
-    ///         fs.relativize(AbsNormPath::new("c:/open/fbsource/src/bsmr.java")?)?
+    ///         fs.relativize(AbsNormPath::new("c:/open/repo/src/bsmr.java")?)?
     ///     );
     ///     assert_eq!(
     ///         Cow::Borrowed(ProjectRelativePath::new("src/bsmr.java")?),

@@ -108,6 +108,21 @@ fn get_action_record(
     }
 }
 
+/// Describes a successful upload of a locally executed action's outputs to the remote cache.
+fn cache_upload_record(upload: &bsmr_data::CacheUploadEnd) -> ActionRecord {
+    let action = display::display_action_identity(
+        upload.key.as_ref(),
+        upload.name.as_ref(),
+        TargetDisplayOptions::for_log(),
+    )
+    .unwrap_or_else(|_| "unknown action".to_owned());
+    ActionRecord {
+        action,
+        digests_uploaded: (upload.file_digests.len() + upload.tree_digests.len()) as u64,
+        bytes_uploaded: upload.output_bytes.unwrap_or_default(),
+    }
+}
+
 fn print_uploads(
     output: &mut LogCommandOutputFormatWithWriter,
     record: &ActionRecord,
@@ -221,6 +236,19 @@ impl BsmrSubcommand for WhatUploadedCommand {
                                 total_bytes_uploaded += record.bytes_uploaded;
                                 print_uploads(&mut output, &record)?;
                             }
+                        }
+
+                        // Locally executed actions upload their outputs through `CacheUpload`.
+                        if !aggregate_by_extension
+                            && let Some(bsmr_data::bsmr_event::Data::SpanEnd(end)) = &event.data
+                            && let Some(bsmr_data::span_end_event::Data::CacheUpload(u)) =
+                                end.data.as_ref()
+                            && u.success
+                        {
+                            let record = cache_upload_record(u);
+                            total_digests_uploaded += record.digests_uploaded;
+                            total_bytes_uploaded += record.bytes_uploaded;
+                            print_uploads(&mut output, &record)?;
                         }
                     }
                     StreamValue::Result(..) | StreamValue::PartialResult(..) => {}

@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright 2018 The Starlark in Rust Authors.
  * Copyright (c) Facebook, Inc. and its affiliates.
@@ -221,7 +227,6 @@ impl<'a, P: AstPayload> TypeExprUnpackP<'a, P> {
             ExprP::Lambda(..) => err("lambda"),
             ExprP::Literal(AstLiteral::String(_)) => {
                 // TODO(nga): eventually this should be allowed for self-referential types:
-                //   https://www.internalfb.com/tasks/?t=184482361
                 err("string literal")
             }
             ExprP::Literal(AstLiteral::Int(_)) => err("int"),

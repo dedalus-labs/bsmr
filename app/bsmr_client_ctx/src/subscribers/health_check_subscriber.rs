@@ -222,10 +222,10 @@ impl HealthCheckSubscriber {
     pub fn close_client_connection_with_error_report(&mut self, error: &str) {
         self.event_sender.take();
         self.health_check_client.take();
-        let _ignored = soft_error!(
+        drop(soft_error!(
             "health_check_subscriber_error",
             bsmr_error::bsmr_error!(bsmr_error::ErrorTag::HealthCheck, "{}", error)
-        );
+        ));
     }
 }
 
@@ -262,11 +262,13 @@ mod tests {
                     match event {
                         HealthCheckEvent::Snapshot(_) => {
                             // Send test tags
-                            let _unused = tags_tx
-                                .send(vec!["test_tag1".to_owned(), "test_tag2".to_owned()])
-                                .await;
+                            drop(
+                                tags_tx
+                                    .send(vec!["test_tag1".to_owned(), "test_tag2".to_owned()])
+                                    .await,
+                            );
 
-                            let _unused = display_reports_tx.send(test_reports()).await;
+                            drop(display_reports_tx.send(test_reports()).await);
                         }
                         HealthCheckEvent::HealthCheckContextEvent(_) => {
                             // Process context events if needed for tests
@@ -406,7 +408,7 @@ mod tests {
 
         for _ in 0..MAXIMUM_HEALTH_CHECK_EVENT_COUNT {
             subscriber.handle_event(&event).await?;
-            let _ignored = events_rx.recv().await; // Consume from channel.
+            drop(events_rx.recv().await); // Consume from channel.
         }
 
         // Verify that the client and channel are still active
@@ -417,7 +419,7 @@ mod tests {
         subscriber.handle_event(&event).await?;
 
         // The event is sent on the channel and then the sender/client are dropped.
-        let _ignored = events_rx.recv().await;
+        drop(events_rx.recv().await);
         assert!(subscriber.event_sender.is_none());
         assert!(subscriber.health_check_client.is_none());
 

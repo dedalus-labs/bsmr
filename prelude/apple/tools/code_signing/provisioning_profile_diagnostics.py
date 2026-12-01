@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -16,13 +22,10 @@ from typing import List, Optional, Type, TypeVar
 # meta_only/codesign_diagnostics_text.py (arc ios-certs doctor + internal links);
 # OSS builds use the generic Apple Developer Portal defaults from
 # codesign_diagnostics_text.py in this directory.
-# @oss-disable[end= ]: from ..meta_only.codesign_diagnostics_text import (
-    # @oss-disable[end= ]: CodesignDiagnosticsText,
-# @oss-disable[end= ]: )
 from .apple_platform import ApplePlatform
 from .identity import CodeSigningIdentity
 from .provisioning_profile_metadata import ProvisioningProfileMetadata
-from .codesign_diagnostics_text import CodesignDiagnosticsText # @oss-enable
+from .codesign_diagnostics_text import CodesignDiagnosticsText
 
 
 class IProvisioningProfileDiagnostics(metaclass=ABCMeta):

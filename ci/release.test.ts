@@ -50,7 +50,7 @@ test("one product version drives release automation", () => {
 		"include-component-in-tag": false,
 		"include-v-in-tag": true,
 		"include-v-in-release-name": true,
-		"draft-pull-request": true,
+		"draft-pull-request": false,
 		"skip-github-release": true,
 		"always-update": true,
 	});

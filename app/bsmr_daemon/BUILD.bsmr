@@ -7,8 +7,6 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 # Opt-in allocation-site fragmentation profiler (facebook/mem_frag), enabled
 # with `-c bsmr_dev.memfrag=true`. The dump watcher must be started post-fork from
 # the daemon, so this crate gets the dep + cfg too.
@@ -20,7 +18,6 @@ rust_library(
     rustc_flags = ["--cfg=bsmr_memfrag"] if _memfrag else [],
     test_deps = [
         "root//app/bsmr_certs:bsmr_certs",
-        "bsmr_build//third-party/rust:fbinit",
     ],
     deps = (
         [
@@ -52,14 +49,11 @@ rust_library(
         "root//app/bsmr_util:bsmr_util",
         "root//packages/rust/dice/dice:dice",
         "root//packages/rust/gazebo/dupe:dupe",
-        # @oss-disable[end= ]: "//common/rust/gflags:gflags",
     ]
     + select({
         "DEFAULT": [],
         "ovr_config//os:linux": [
             "bsmr_build//third-party/rust:nix",
-            # @oss-disable[end= ]: "//bpfjailer/client:bpfjailer_client_rs",
-            # @oss-disable[end= ]: "//bpfjailer/client:bpfjailer_handler_polyglot-rs_bindings",
         ],
         "ovr_config//os:macos": [
             "bsmr_build//third-party/rust:nix",

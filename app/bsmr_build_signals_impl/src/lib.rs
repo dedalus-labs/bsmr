@@ -381,12 +381,13 @@ impl BuildSignals for BuildSignalSender {
         label: ConfiguredTargetLabel,
         artifacts: Vec<ResolvedArtifactGroupBuildSignalsKey>,
     ) {
-        let _ignored = self
-            .sender
-            .send(BuildSignal::TopLevelTarget(TopLevelTargetSignal {
-                label,
-                artifacts,
-            }));
+        drop(
+            self.sender
+                .send(BuildSignal::TopLevelTarget(TopLevelTargetSignal {
+                    label,
+                    artifacts,
+                })),
+        );
     }
 
     fn final_materialization(
@@ -397,7 +398,7 @@ impl BuildSignals for BuildSignalSender {
         span_id: Option<SpanId>,
         waiting_data: WaitingData,
     ) {
-        let _ignored = self.sender.send(BuildSignal::FinalMaterialization(
+        drop(self.sender.send(BuildSignal::FinalMaterialization(
             FinalMaterializationSignal {
                 artifact,
                 from_group,
@@ -405,7 +406,7 @@ impl BuildSignals for BuildSignalSender {
                 span_id,
                 waiting_data,
             },
-        ));
+        )));
     }
 
     fn test_listing(
@@ -415,14 +416,15 @@ impl BuildSignals for BuildSignalSender {
         duration: NodeDuration,
         deps: &[ActionKey],
     ) {
-        let _ignored = self
-            .sender
-            .send(BuildSignal::TestListing(TestListingSignal {
-                target,
-                suite,
-                deps: deps.to_vec(),
-                duration,
-            }));
+        drop(
+            self.sender
+                .send(BuildSignal::TestListing(TestListingSignal {
+                    target,
+                    suite,
+                    deps: deps.to_vec(),
+                    duration,
+                })),
+        );
     }
 
     fn test_execution(
@@ -434,16 +436,17 @@ impl BuildSignals for BuildSignalSender {
         duration: NodeDuration,
         deps: &[ActionKey],
     ) {
-        let _ignored = self
-            .sender
-            .send(BuildSignal::TestExecution(TestExecutionSignal {
-                target,
-                suite,
-                testcases: testcases.to_vec(),
-                variant,
-                deps: deps.to_vec(),
-                duration,
-            }));
+        drop(
+            self.sender
+                .send(BuildSignal::TestExecution(TestExecutionSignal {
+                    target,
+                    suite,
+                    testcases: testcases.to_vec(),
+                    variant,
+                    deps: deps.to_vec(),
+                    duration,
+                })),
+        );
     }
 }
 
@@ -555,8 +558,8 @@ impl ActivationTracker for BuildSignalSender {
                     };
 
                     // Send Part 1 and Part 2 as separate signals
-                    let _ignored = self.sender.send(BuildSignal::Evaluation(signal));
-                    let _ignored = self.sender.send(BuildSignal::Evaluation(part2_signal));
+                    drop(self.sender.send(BuildSignal::Evaluation(signal)));
+                    drop(self.sender.send(BuildSignal::Evaluation(part2_signal)));
                     return;
                 }
 
@@ -602,7 +605,7 @@ impl ActivationTracker for BuildSignalSender {
             }
         }
 
-        let _ignored = self.sender.send(BuildSignal::Evaluation(signal));
+        drop(self.sender.send(BuildSignal::Evaluation(signal)));
     }
 }
 
@@ -645,7 +648,7 @@ pub(crate) struct FinishBuildSignalsImpl {
 #[async_trait]
 impl FinishBuildSignals for FinishBuildSignalsImpl {
     async fn finish(self: Box<Self>) -> Result<(), CriticalPathError> {
-        let _ignored = self.sender.sender.send(BuildSignal::BuildFinished);
+        drop(self.sender.sender.send(BuildSignal::BuildFinished));
 
         self.handle.await.map_err(CriticalPathError::JoinError)?
     }

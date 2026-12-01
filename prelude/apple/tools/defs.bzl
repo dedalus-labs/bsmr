@@ -12,16 +12,14 @@
 # of this source tree. You may select, at your option, one of the
 # above-listed licenses.
 
-# @oss-disable[end= ]: load("@upstream//tools/build_defs:python_platform.bzl", "set_platform_decorator_for_python")
 load("@prelude//:is_full_meta_repo.bzl", "is_full_meta_repo")
 load("@prelude//:native.bzl", _native = "native")
 
-set_platform_decorator_for_python = lambda **kwargs: kwargs # @oss-enable
+set_platform_decorator_for_python = lambda **kwargs: kwargs
 
 def meta_python_test(name, **kwargs):
     # Set the platform attributes as needed for proper exec platform resolution
     kwargs = set_platform_decorator_for_python(
-        # @oss-disable[end= ]: set_python_constraint_overrides = True,
         **kwargs,
     )
 

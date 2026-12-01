@@ -96,7 +96,7 @@ def _get_debug_settings(target: bxl.ConfiguredTargetNode, attrs: dict, attrs_laz
         actual_target_debug_settings = vs_settings_dict[actual_target_label][BY_MODES][default_mode_file]
         debug_settings = {key: actual_target_debug_settings[key] for key in debug_settings}
     elif attrs["bsmr_type"] == "command_alias" and target.label.name.endswith("_oxx_runner"):
-        # Replicate oxx_runner as it invokes base binary via child process which Visual Studio cannot debug into. https://fburl.com/code/i1pkehjo
+        # Replicate oxx_runner as it invokes base binary via child process which Visual Studio cannot debug into.
         base_binary_target = bxl_ctx.configured_targets(
             target.label.cell + "//" + target.label.package + ":" + target.label.name.removesuffix("_oxx_runner"),
             modifiers = bxl_ctx.modifiers,
@@ -119,7 +119,7 @@ def _get_debug_settings(target: bxl.ConfiguredTargetNode, attrs: dict, attrs_laz
             debug_settings[DEBUG_ENV].setdefault("PATH", "%PATH%")
             debug_settings[DEBUG_ENV]["PATH"] = ";".join(oxx_runner_path) + ";" + debug_settings[DEBUG_ENV]["PATH"]
     elif attrs["bsmr_type"] == "command_alias" and attrs["exe"] == "upstream//arvr/tools/bsmr:launcher":
-        # Replicate launcher behavior as it launches binary via child process which Visual Studio cannot debug into. https://fburl.com/code/sb7e6zi7
+        # Replicate launcher behavior as it launches binary via child process which Visual Studio cannot debug into.
         exe_path = debug_settings[DEBUG_ARGS][0]
 
         # Infer config based path as content based path varies after local changes.
@@ -140,7 +140,7 @@ def _get_debug_settings(target: bxl.ConfiguredTargetNode, attrs: dict, attrs_laz
         test_binary_path = attrs["env"]["BSMR_BASE_BINARY"][0]
         debug_settings[DEBUG_CMD] = test_binary_path
     elif attrs["bsmr_type"] == "cxx_test" and "AVATAR_LAUNCHER_TARGET" in attrs["env"]:
-        # Replicate Avatar launcher script https://fburl.com/code/wylf2zjx
+        # Replicate Avatar launcher script
         test_binary_path = attrs["env"]["AVATAR_LAUNCHER_TARGET"][0]
         debug_settings[DEBUG_CMD] = test_binary_path
         debug_settings[DEBUG_PWD] = dirname(test_binary_path, separator = "\\")

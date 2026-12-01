@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -11,7 +17,7 @@ load("utils.bxl", "flatten_lists", "log_debug")
 def get_deps(bxl_ctx, targets: bxl.ConfiguredTargetSet) -> typing.Iterable:
     log_debug("# Getting dependencies for {}", targets, bxl_ctx = bxl_ctx)
 
-    # -1 or large value for unbounded traversal https://fburl.com/code/7vtwh6bu
+    # -1 or large value for unbounded traversal
     # Return dependencies in DFS post-order.
     deps = bxl_ctx.cquery().deps(targets, -1, "target_deps()")
 

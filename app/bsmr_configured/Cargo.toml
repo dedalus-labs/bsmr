@@ -16,6 +16,7 @@ bsmr_common.workspace = true
 bsmr_core.workspace = true
 bsmr_error.workspace = true
 bsmr_node.workspace = true
+bsmr_re_configuration.workspace = true
 bsmr_util.workspace = true
 derive_more.workspace = true
 dice.workspace = true

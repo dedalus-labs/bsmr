@@ -35,6 +35,7 @@ exclude_docs: |
   !/users/
   /users/*
   !/users/sandboxing.md
+  !/users/remote_execution.md
   !/users/recipes.md
   !/users/oci.md
   !/users/languages/
@@ -124,6 +125,7 @@ plugins:
           - rfcs/0004-dependency-set.md
         Execution:
           - users/sandboxing.md
+          - users/remote_execution.md
         Reference:
           - reference/cli.md
           - reference/configuration.md
@@ -174,13 +176,14 @@ nav:
   - OCI image preview: users/oci.md
   - Concepts:
       - Caching and Hermeticity: concepts/caching.md
-      - DependencySet: concepts/dependency_set.md
+      - Dependencies: concepts/dependency_set.md
       - Hermetic Build Core: concepts/hermetic_build_core.md
       - Test Observability: concepts/test-observability.md
   - Design:
       - DependencySet: rfcs/0004-dependency-set.md
   - Execution:
       - Sandboxed builds: users/sandboxing.md
+      - Remote execution: users/remote_execution.md
   - Reference:
       - Overview: reference/index.md
       - Command line: reference/cli.md

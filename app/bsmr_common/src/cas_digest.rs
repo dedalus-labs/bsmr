@@ -57,7 +57,6 @@ pub enum RawDigest {
     Sha1([u8; SHA1_SIZE]),
     Sha256([u8; SHA256_SIZE]),
     Blake3([u8; BLAKE3_SIZE]),
-    Blake3Keyed([u8; BLAKE3_SIZE]),
 }
 
 // We consider copying 20 bytes is cheap enough not to qualify for Dupe
@@ -69,7 +68,6 @@ impl RawDigest {
             Self::Sha1(x) => x,
             Self::Sha256(x) => x,
             Self::Blake3(x) => x,
-            Self::Blake3Keyed(x) => x,
         }
     }
 
@@ -78,7 +76,6 @@ impl RawDigest {
             Self::Sha1(..) => DigestAlgorithmFamily::Sha1,
             Self::Sha256(..) => DigestAlgorithmFamily::Sha256,
             Self::Blake3(..) => DigestAlgorithmFamily::Blake3,
-            Self::Blake3Keyed(..) => DigestAlgorithmFamily::Blake3Keyed,
         }
     }
 
@@ -98,12 +95,6 @@ impl RawDigest {
         let mut blake3 = [0; BLAKE3_SIZE];
         hex::decode_to_slice(data, &mut blake3).map_err(CasDigestParseError::InvalidBlake3)?;
         Ok(RawDigest::Blake3(blake3))
-    }
-
-    pub fn parse_blake3_keyed(data: &[u8]) -> Result<Self, CasDigestParseError> {
-        let mut blake3 = [0; BLAKE3_SIZE];
-        hex::decode_to_slice(data, &mut blake3).map_err(CasDigestParseError::InvalidBlake3)?;
-        Ok(RawDigest::Blake3Keyed(blake3))
     }
 }
 
@@ -137,8 +128,6 @@ pub enum DigestAlgorithmFamily {
     Sha256,
     #[display("BLAKE3")]
     Blake3,
-    #[display("BLAKE3-KEYED")]
-    Blake3Keyed,
 }
 
 #[derive(bsmr_error::Error, Debug)]
@@ -162,10 +151,6 @@ impl std::str::FromStr for DigestAlgorithmFamily {
             return Ok(Self::Blake3);
         }
 
-        if s == "BLAKE3-KEYED" {
-            return Ok(Self::Blake3Keyed);
-        }
-
         Err(InvalidDigestAlgorithmFamily(s.to_owned()))
     }
 }
@@ -176,8 +161,6 @@ pub enum DigestAlgorithm {
     Sha1,
     Sha256,
     Blake3,
-    Blake3Keyed,
-    Blake3KeyedTest,
 }
 
 impl DigestAlgorithm {
@@ -186,7 +169,6 @@ impl DigestAlgorithm {
             Self::Sha1 => DigestAlgorithmFamily::Sha1,
             Self::Sha256 => DigestAlgorithmFamily::Sha256,
             Self::Blake3 => DigestAlgorithmFamily::Blake3,
-            Self::Blake3Keyed | Self::Blake3KeyedTest => DigestAlgorithmFamily::Blake3Keyed,
         }
     }
 }
@@ -245,13 +227,6 @@ impl CasDigestConfig {
 
     pub fn allows_blake3(self) -> bool {
         self.inner.digest256 == Some(DigestAlgorithm::Blake3)
-    }
-
-    pub fn allows_blake3_keyed(self) -> bool {
-        matches!(
-            self.inner.digest256,
-            Some(DigestAlgorithm::Blake3Keyed | DigestAlgorithm::Blake3KeyedTest)
-        )
     }
 
     /// Access the config for source files. Note that there is no method to go back to the
@@ -327,7 +302,6 @@ impl CasDigestConfigInner {
                 DigestAlgorithm::Sha1 => &mut digest160,
                 DigestAlgorithm::Sha256 => &mut digest256,
                 DigestAlgorithm::Blake3 => &mut digest256,
-                DigestAlgorithm::Blake3Keyed | DigestAlgorithm::Blake3KeyedTest => &mut digest256,
             };
 
             if let Some(slot) = &slot {
@@ -385,8 +359,7 @@ pub struct Digester<Kind: CasDigestKind> {
 enum DigesterVariant {
     Sha1(Sha1),
     Sha256(Sha256),
-    Blake3(Box<blake3::Hasher>),      // This is unusually large.
-    Blake3Keyed(Box<blake3::Hasher>), // Same as above
+    Blake3(Box<blake3::Hasher>), // This is unusually large.
 }
 
 impl DataDigester {
@@ -402,9 +375,6 @@ impl DataDigester {
             DigesterVariant::Blake3(h) => {
                 h.update(data);
             }
-            DigesterVariant::Blake3Keyed(h) => {
-                h.update(data);
-            }
         };
 
         self.size += data.len() as u64;
@@ -415,9 +385,6 @@ impl DataDigester {
             DigesterVariant::Sha1(h) => CasDigestData::new_sha1(h.finalize().into(), self.size),
             DigesterVariant::Sha256(h) => CasDigestData::new_sha256(h.finalize().into(), self.size),
             DigesterVariant::Blake3(h) => CasDigestData::new_blake3(h.finalize().into(), self.size),
-            DigesterVariant::Blake3Keyed(h) => {
-                CasDigestData::new_blake3_keyed(h.finalize().into(), self.size)
-            }
         }
     }
 
@@ -426,7 +393,6 @@ impl DataDigester {
             DigesterVariant::Sha1(..) => DigestAlgorithmFamily::Sha1,
             DigesterVariant::Sha256(..) => DigestAlgorithmFamily::Sha256,
             DigesterVariant::Blake3(..) => DigestAlgorithmFamily::Blake3,
-            DigesterVariant::Blake3Keyed(..) => DigestAlgorithmFamily::Blake3Keyed,
         }
     }
 
@@ -484,10 +450,6 @@ impl CasDigestData {
         Self::new(RawDigest::Blake3(blake3), size)
     }
 
-    pub fn new_blake3_keyed(blake3: [u8; BLAKE3_SIZE], size: u64) -> Self {
-        Self::new(RawDigest::Blake3Keyed(blake3), size)
-    }
-
     pub fn digester(config: CasDigestConfig) -> DataDigester {
         Self::digester_for_algorithm(config.preferred_algorithm())
     }
@@ -497,22 +459,6 @@ impl CasDigestData {
             DigestAlgorithm::Sha1 => DigesterVariant::Sha1(Sha1::new()),
             DigestAlgorithm::Sha256 => DigesterVariant::Sha256(Sha256::new()),
             DigestAlgorithm::Blake3 => DigesterVariant::Blake3(Box::new(blake3::Hasher::new())),
-            DigestAlgorithm::Blake3Keyed => {
-                #[cfg(fbcode_build)]
-                {
-                    DigesterVariant::Blake3Keyed(Box::new(blake3::Hasher::new_keyed(
-                        blake3_constants::BLAKE3_HASH_KEY,
-                    )))
-                }
-                #[cfg(not(fbcode_build))]
-                {
-                    panic!("Blake3Keyed is not supported in the open source build")
-                }
-            }
-            DigestAlgorithm::Blake3KeyedTest => {
-                static TEST_KEY: [u8; 32] = [0; 32];
-                DigesterVariant::Blake3Keyed(Box::new(blake3::Hasher::new_keyed(&TEST_KEY)))
-            }
         };
 
         DataDigester { variant, size: 0 }
@@ -555,7 +501,6 @@ impl<Kind: CasDigestKind> CasDigest<Kind> {
             DigestAlgorithmFamily::Sha1 => Self::new_sha1(digest.try_into()?, size),
             DigestAlgorithmFamily::Sha256 => Self::new_sha256(digest.try_into()?, size),
             DigestAlgorithmFamily::Blake3 => Self::new_blake3(digest.try_into()?, size),
-            DigestAlgorithmFamily::Blake3Keyed => Self::new_blake3_keyed(digest.try_into()?, size),
         })
     }
 
@@ -576,10 +521,6 @@ impl<Kind: CasDigestKind> CasDigest<Kind> {
 
     pub fn new_blake3(blake3: [u8; BLAKE3_SIZE], size: u64) -> Self {
         Self::new(RawDigest::Blake3(blake3), size)
-    }
-
-    pub fn new_blake3_keyed(blake3: [u8; BLAKE3_SIZE], size: u64) -> Self {
-        Self::new(RawDigest::Blake3Keyed(blake3), size)
     }
 
     pub fn raw_digest(&self) -> &RawDigest {
@@ -628,9 +569,6 @@ impl<Kind: CasDigestKind> CasDigest<Kind> {
             DigestAlgorithm::Sha1 => RawDigest::parse_sha1(data.as_bytes()),
             DigestAlgorithm::Sha256 => RawDigest::parse_sha256(data.as_bytes()),
             DigestAlgorithm::Blake3 => RawDigest::parse_blake3(data.as_bytes()),
-            DigestAlgorithm::Blake3Keyed | DigestAlgorithm::Blake3KeyedTest => {
-                RawDigest::parse_blake3_keyed(data.as_bytes())
-            }
         }?;
 
         Ok((digest, algo))
@@ -966,14 +904,6 @@ pub mod testing {
                 .intern(CasDigestConfigInner::new(vec![DigestAlgorithm::Blake3], None).unwrap()),
         }
     }
-
-    pub fn blake3_keyed() -> CasDigestConfig {
-        CasDigestConfig {
-            inner: CAS_DIGEST_CONFIG_INTERNER.intern(
-                CasDigestConfigInner::new(vec![DigestAlgorithm::Blake3KeyedTest], None).unwrap(),
-            ),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1116,21 +1046,6 @@ mod tests {
             blake3.to_string(),
             "04e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702e9:3"
         );
-
-        let blake3_keyed = CasDigest::<FileDigestKind>::parse_digest(
-            "04e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702e9:3",
-            testing::blake3_keyed(),
-        )
-        .unwrap()
-        .0;
-        assert_eq!(
-            blake3_keyed.raw_digest().algorithm(),
-            DigestAlgorithmFamily::Blake3Keyed
-        );
-        assert_eq!(
-            blake3_keyed.to_string(),
-            "04e0bb39f30b1a3feb89f536c93be15055482df748674b00d26e5a75777702e9:3"
-        );
     }
 
     #[test]
@@ -1139,7 +1054,6 @@ mod tests {
             DigestAlgorithmFamily::Sha1,
             DigestAlgorithmFamily::Sha256,
             DigestAlgorithmFamily::Blake3,
-            DigestAlgorithmFamily::Blake3Keyed,
         ] {
             assert_eq!(v, v.to_string().parse().unwrap());
         }

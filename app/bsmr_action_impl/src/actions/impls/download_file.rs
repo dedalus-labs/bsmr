@@ -31,6 +31,7 @@ use bsmr_build_api::artifact_groups::ArtifactGroup;
 use bsmr_build_signals::env::WaitingData;
 use bsmr_common::cas_digest::RawDigest;
 use bsmr_common::file_ops::metadata::FileDigest;
+use bsmr_common::file_ops::metadata::FileDigestConfig;
 use bsmr_common::file_ops::metadata::FileMetadata;
 use bsmr_common::file_ops::metadata::TrackedFileDigest;
 use bsmr_common::http::checksum::Checksum;
@@ -42,8 +43,11 @@ use bsmr_error::ErrorTag;
 use bsmr_error::conversion::from_any_with_tag;
 use bsmr_execute::artifact_value::ArtifactValue;
 use bsmr_execute::digest_config::DigestConfig;
+use bsmr_execute::directory::INTERNER;
+use bsmr_execute::entry::build_entry_from_disk;
 use bsmr_execute::execute::command_executor::ActionExecutionTimingData;
 use bsmr_execute::materialize::http::http_download;
+use bsmr_execute::materialize::http::http_download_and_extract_zip;
 use bsmr_execute::materialize::http::http_head;
 use bsmr_execute::materialize::materializer::DeclareArtifactPayload;
 use bsmr_execute::materialize::materializer::HttpDownloadInfo;
@@ -72,8 +76,8 @@ pub(crate) struct UnregisteredDownloadFileAction {
     checksum: Checksum,
     size_bytes: Option<u64>,
     url: Arc<str>,
-    vpnless_url: Option<Arc<str>>,
     is_executable: bool,
+    extract_zip_prefix: Option<Arc<str>>,
 }
 
 impl UnregisteredDownloadFileAction {
@@ -81,15 +85,15 @@ impl UnregisteredDownloadFileAction {
         checksum: Checksum,
         size_bytes: Option<u64>,
         url: Arc<str>,
-        vpnless_url: Option<Arc<str>>,
         is_executable: bool,
+        extract_zip_prefix: Option<Arc<str>>,
     ) -> Self {
         Self {
             checksum,
             size_bytes,
             url,
-            vpnless_url,
             is_executable,
+            extract_zip_prefix,
         }
     }
 }
@@ -133,12 +137,8 @@ impl DownloadFileAction {
             .expect("a single artifact by construction")
     }
 
-    fn url(&self, client: &HttpClient) -> &Arc<str> {
-        if client.supports_vpnless() {
-            self.inner.vpnless_url.as_ref().unwrap_or(&self.inner.url)
-        } else {
-            &self.inner.url
-        }
+    fn url(&self) -> &Arc<str> {
+        &self.inner.url
     }
 
     /// Try to produce a FileMetadata without downloading the file.
@@ -169,7 +169,7 @@ impl DownloadFileAction {
         let size = match self.inner.size_bytes {
             Some(s) => Some(s),
             None => {
-                let url = self.url(client);
+                let url = self.url();
                 let head = http_head(client, url)
                     .await
                     .map_err(|e| e.tag([ErrorTag::DownloadFileHeadRequest]))?;
@@ -277,9 +277,61 @@ impl Action for DownloadFileAction {
         }
 
         let client = ctx.http_client();
-        let url = self.url(&client);
+        let url = self.url();
 
-        let (value, execution_kind) = {
+        let (value, execution_kind) = if let Some(prefix) = self.inner.extract_zip_prefix.as_deref()
+        {
+            if self.output().get_path().is_content_based_path() {
+                return Err(ExecuteError::Error {
+                    error: DownloadFileActionError::ContentBasedPathWithoutMetadata(
+                        self.output().get_path().dupe(),
+                    )
+                    .into(),
+                });
+            }
+            ctx.cleanup_outputs().await?;
+            let artifact_fs = ctx.fs();
+            let project_fs = artifact_fs.fs();
+            let rel_path = artifact_fs.resolve_build(self.output().get_path(), None)?;
+            http_download_and_extract_zip(
+                &client,
+                project_fs,
+                ctx.digest_config(),
+                &rel_path,
+                url,
+                &self.inner.checksum,
+                prefix,
+            )
+            .await?;
+            let (entry, _hashing_time) = build_entry_from_disk(
+                project_fs.resolve(&rel_path),
+                FileDigestConfig::build(ctx.digest_config().cas_digest_config()),
+                ctx.blocking_executor(),
+                project_fs.root(),
+            )
+            .await?;
+            let entry = entry
+                .ok_or_else(|| {
+                    bsmr_error::bsmr_error!(
+                        bsmr_error::ErrorTag::Tier0,
+                        "Extracted zip directory is missing at `{}`",
+                        rel_path
+                    )
+                })?
+                .map_dir(|dir| {
+                    dir.fingerprint(ctx.digest_config().as_directory_serializer())
+                        .shared(&*INTERNER)
+                });
+            let value = ArtifactValue::new(entry, None);
+            ctx.materializer()
+                .declare_existing(vec![DeclareArtifactPayload {
+                    path: rel_path,
+                    artifact: value.dupe(),
+                    configuration_path: None,
+                }])
+                .await?;
+            (value, ActionExecutionKind::Simple)
+        } else {
             match self.declared_metadata(&client, ctx.digest_config()).await? {
                 Some(metadata) => {
                     let artifact_fs = ctx.fs();

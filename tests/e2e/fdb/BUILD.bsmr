@@ -7,8 +7,6 @@
 load("@root//tests:bsmr_e2e.bzl", "bsmr_e2e_test")
 load("@bsmr_build//rules:python_library.bzl", "python_library")
 
-oncall("tae")
-
 python_library(
     name = "fdb_e2e_types",
     srcs = ["types.py"],

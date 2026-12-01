@@ -149,10 +149,11 @@ fn prepare_uri(uri: Uri, tls: bool) -> anyhow::Result<Uri> {
     // remotely valid in GRPC (which is more restrictive than what Tonic allows).
 
     // This is the GRPC spec for naming: https://github.com/grpc/grpc/blob/master/doc/naming.md
-    // Many people (including Bazel), use grpc://, so we tolerate it.
+    // Bazel's `grpc://` and `grpcs://` are accepted too; `BsmrOssReConfiguration` has already
+    // turned their scheme into `tls`.
 
     match uri.scheme_str() {
-        Some("grpc") | Some("dns") | Some("ipv4") | Some("ipv6") | None => {}
+        Some("grpc") | Some("grpcs") | Some("dns") | Some("ipv4") | Some("ipv6") | None => {}
         Some(scheme) => {
             return Err(anyhow::anyhow!(
                 "Invalid URI scheme: `{}` for `{}` (you should omit it)",

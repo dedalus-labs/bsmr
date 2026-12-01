@@ -84,6 +84,51 @@ pub enum PathResolutionError {
     ContentBasedPathWithNoContentHash(ForwardRelativePathBuf),
 }
 
+/// Rewrites internal synthetic Cargo package paths (`__bsmr_cargo_*`) to user-facing labels.
+pub fn format_user_target_label(package: &str, name: &str) -> String {
+    if let Some((cell, path)) = package.split_once("//") {
+        let (parent, leaf) = match path.rsplit_once('/') {
+            Some((parent, leaf)) => (parent, leaf),
+            None => ("", path),
+        };
+        if let Some(suffix) = leaf.strip_prefix("__bsmr_cargo_") {
+            let mut parts = suffix.splitn(3, '_');
+            let _mode = parts.next();
+            let _kind = parts.next();
+            if let Some(cargo_target) = parts.next().filter(|t| !t.is_empty()) {
+                let parent_pkg = if parent.is_empty() {
+                    format!("{cell}//")
+                } else {
+                    format!("{cell}//{parent}")
+                };
+                return if name == "root" {
+                    format!("{parent_pkg}:{cargo_target}")
+                } else {
+                    format!("{parent_pkg}:{cargo_target} ({name})")
+                };
+            }
+        }
+    }
+    format!("{package}:{name}")
+}
+
+impl BaseDeferredKey {
+    /// Formats this owner for user-facing error messages without configuration hashes or internal Cargo names.
+    pub fn display_user_facing(&self) -> String {
+        match self {
+            BaseDeferredKey::TargetLabel(ctl) => {
+                let unconfigured = ctl.unconfigured();
+                format_user_target_label(
+                    &unconfigured.pkg().to_string(),
+                    unconfigured.name().as_str(),
+                )
+            }
+            BaseDeferredKey::AnonTarget(d) => d.to_string(),
+            BaseDeferredKey::BxlLabel(bxl) => bxl.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, derive_more::Display, Dupe, Clone, Allocative, Pagable)]
 pub enum BaseDeferredKey {
     TargetLabel(ConfiguredTargetLabel),

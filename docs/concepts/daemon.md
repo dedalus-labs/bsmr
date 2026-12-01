@@ -8,9 +8,6 @@ title: Daemon (bsmrd)
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly } from 'docusaurus-plugin-internaldocs-fb/internal';
-
 The first time that a Bessemer command is run, Bessemer starts a daemon process for
 the current project. For subsequent commands, Bessemer checks for the running
 daemon process and, if found, uses the daemon to execute the command. Using the
@@ -36,11 +33,3 @@ run. Note that they won't kill the daemon associated with custom isolation dirs.
 To do that, run using the `--isolation-dir` option
 (`bsmr --isolation-dir <dir> <command>`)
 
-<FbInternalOnly>
-
-The Daemon is also killed when:
-
-- The `bsmr killall` command is run.
-- A new bsmr version is available.
-
-</FbInternalOnly>

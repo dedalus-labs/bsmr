@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -7,7 +13,7 @@
 # above-listed licenses.
 
 # BOLT (Binary Optimization Layout Tool) is a post link profile guided optimizer used for
-# performance-critical services in fbcode: https://www.internalfb.com/intern/wiki/HHVM-BOLT/
+# performance-critical services.
 
 load(
     "@prelude//:artifact_tset.bzl",
