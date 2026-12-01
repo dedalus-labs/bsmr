@@ -352,13 +352,17 @@ async function verifyCCompileCache(bsmr: string, root: string): Promise<void> {
 	try {
 		await runBsmr(bsmr, projectDir, isolationDir, caches[0]!, ["build", "//:hello", "--console", "simple"]);
 		assert.equal(await compileExecutor(caches[0]!), "Local", "run 1 must compile hello.c locally");
+		const uploaded = (await runBsmr(bsmr, projectDir, isolationDir, caches[0]!, ["log", "what-uploaded", "--format", "json"])).stdout;
+		assert.match(uploaded, /c_compile hello\.c/, `what-uploaded must list the compile it uploaded, got:\n${uploaded}`);
+		const summary = (await runBsmr(bsmr, projectDir, isolationDir, caches[0]!, ["log", "summary"])).stdout;
+		assert.doesNotMatch(summary, /Total uploaded: 0B/, `the summary must count the upload, got:\n${summary}`);
 		await runBsmr(bsmr, projectDir, isolationDir, caches[0]!, ["clean"]);
 		await runBsmr(bsmr, projectDir, isolationDir, caches[0]!, ["kill"]);
 
 		await runBsmr(bsmr, projectDir, isolationDir, caches[1]!, ["build", "//:hello", "--console", "simple"]);
 		assert.equal(await compileExecutor(caches[1]!), "Cache", "run 2 must get hello.c's object from the remote cache");
 
-		process.stdout.write("nativelink (C compile cache): PASS (run 1 compiled locally, run 2 remote cache hit)\n");
+		process.stdout.write("nativelink (C compile cache): PASS (run 1 compiled locally and reported its upload, run 2 remote cache hit)\n");
 	} finally {
 		await runBsmr(bsmr, projectDir, isolationDir, caches[1]!, ["clean"]).catch(() => undefined);
 		await runBsmr(bsmr, projectDir, isolationDir, caches[1]!, ["kill"]).catch(() => undefined);
