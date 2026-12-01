@@ -7,6 +7,7 @@
 
 mod cargo;
 mod deps;
+mod restart;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -1125,6 +1126,12 @@ fn dispatch_request(state: &AgentState, req: RpcRequest, writer: &Mutex<UnixStre
             }
         },
         "deps_check" => match deps::handle_deps_check(state) {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": req.id, "result": result }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
+            }
+        },
+        "restart_rebuild" => match restart::handle_restart_rebuild(state) {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": req.id, "result": result }),
             Err((code, message)) => {
                 json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })

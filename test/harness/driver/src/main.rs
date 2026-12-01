@@ -8,6 +8,7 @@
 mod assertions;
 mod cargo;
 mod deps;
+mod restart;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
@@ -1241,6 +1242,7 @@ impl BsmrWorkload {
             cargo::check_fault_free(&self.pool, &self.model.references);
             let baseline = self.model.deps_baseline.get().expect("dependency baseline is set before the workload");
             deps::check_fault_free(&self.pool, baseline);
+            restart::check_fault_free(&self.pool);
         }
 
         eprintln!("[driver] eventually: ending run");
