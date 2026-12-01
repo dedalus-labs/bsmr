@@ -39,6 +39,9 @@ if [ -f "${OUT_DIR}/harness-events.jsonl" ]; then
 	jq -rs '[.[] | select(.event == "assert")] | group_by(.message)[]
 	  | "\(.[0].kind)\tpass=\([.[] | select(.ok)] | length)\tfail=\([.[] | select(.ok | not)] | length)\t\(.[0].message)"' \
 	  "${OUT_DIR}/harness-events.jsonl"
+	# CI keeps only this log, so print each failed assertion's details, not just its count.
+	jq -cs '[.[] | select(.event == "assert" and (.kind == "always" or .kind == "unreachable") and (.ok | not))][:20][]' \
+	  "${OUT_DIR}/harness-events.jsonl"
 	failed="$(jq -rs '[.[] | select(.event == "assert" and (.kind == "always" or .kind == "unreachable") and (.ok | not))] | length' "${OUT_DIR}/harness-events.jsonl")"
 	echo "Failed always/unreachable assertions: ${failed}"
 	test "${failed}" -eq 0
