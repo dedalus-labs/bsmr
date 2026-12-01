@@ -59,19 +59,24 @@ impl Renderer<'_> {
             cfgs.push(format!("{}=\"{}\"", key.to_lowercase(), value));
             false
         });
-        let package = match &unit.source.artifact {
-            SourceArtifact::Workspace => unit
-                .source
-                .root
-                .strip_prefix(&self.graph.workspace_root)
-                .map_err(|_| RustGraphError::Outside(unit.source.root.clone()))?
-                .to_string_lossy()
-                .replace('\\', "/"),
-            SourceArtifact::Archive { package, .. } => package.clone(),
+        let (checkout_target, package) = match &unit.source.artifact {
+            SourceArtifact::Workspace => (
+                format!("{}[script]", self.sources[unit.package_id.as_str()].root),
+                unit.source
+                    .root
+                    .strip_prefix(&self.graph.workspace_root)
+                    .map_err(|_| RustGraphError::Outside(unit.source.root.clone()))?
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            ),
+            SourceArtifact::Archive { package, .. } => (
+                self.sources[unit.package_id.as_str()].root.clone(),
+                package.clone(),
+            ),
         };
         let checkout = format!(
             ", checkout = {}, package_path = {}",
-            json(&self.sources[unit.package_id.as_str()].root)?,
+            json(&checkout_target)?,
             json(&package)?
         );
         let isolated = if self.isolate_actions {
