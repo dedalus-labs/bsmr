@@ -276,7 +276,8 @@ impl LocalActionCache {
 
     /// Reports whether local publications have pushed estimated usage past `max_bytes`.
     pub fn needs_collection(&self, max_bytes: u64) -> bool {
-        self.dirty.load(Ordering::Relaxed) && self.estimated_bytes.load(Ordering::Relaxed) > max_bytes
+        self.dirty.load(Ordering::Relaxed)
+            && self.estimated_bytes.load(Ordering::Relaxed) > max_bytes
     }
 
     /// Runs collection only after local publications push estimated usage past `max_bytes`.
