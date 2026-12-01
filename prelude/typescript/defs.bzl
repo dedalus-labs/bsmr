@@ -5,6 +5,7 @@
 
 # Defines cache-separable TypeScript source, typecheck, library, and test targets.
 
+load("@prelude//rust:checkout.bzl", "CheckoutSources")
 load("@prelude//toolchains/pnpm:defs.bzl", "PnpmInstallInfo")
 
 TypescriptSourcesInfo = provider(fields = {
@@ -50,7 +51,7 @@ typescript_sources = rule(
         "deps": attrs.list(attrs.dep(providers = [TypescriptSourcesInfo]), default = []),
         "srcs": attrs.dict(
             attrs.string(),
-            attrs.source(),
+            attrs.source(allow_directory = True),
             doc = "Workspace-relative source paths and their owning artifacts.",
         ),
     },
@@ -120,10 +121,36 @@ def _typescript_library_impl(ctx: AnalysisContext) -> list[Provider]:
     _run_typescript(ctx, "library", output)
     return [DefaultInfo(default_output = output)]
 
+def _test_source_tree(ctx: AnalysisContext) -> Artifact:
+    """Lay out declared package sources plus any explicit cross-package test inputs."""
+    if ctx.attrs.package_root != ".":
+        _validate_workspace_path(ctx.attrs.package_root)
+    files = dict(ctx.attrs.sources[TypescriptSourcesInfo].files)
+    for prefix, (dep, patterns) in ctx.attrs.extra_sources.items():
+        if prefix != "":
+            _validate_workspace_path(prefix)
+        declared = dep[CheckoutSources].files
+        for pattern in patterns:
+            _validate_workspace_path(pattern)
+            matched = False
+            for rel_path, artifact in declared.items():
+                if rel_path == pattern or rel_path.startswith(pattern + "/"):
+                    matched = True
+                    workspace_path = "{}/{}".format(prefix, rel_path) if prefix else rel_path
+                    if workspace_path not in files:
+                        files[workspace_path] = artifact
+            if not matched:
+                fail("TypeScript test input '{}' matched no files in package '{}'".format(pattern, prefix or "."))
+    return ctx.actions.symlinked_dir(
+        "__{}_typescript_srcs__".format(ctx.label.name),
+        files,
+        has_content_based_path = False,
+    )
+
 def _typescript_test_impl(ctx: AnalysisContext) -> list[Provider]:
     """Expose the package-local locked vitest suite through BSMR's test protocol."""
     install = ctx.attrs.install[PnpmInstallInfo]
-    source_tree = _source_tree(ctx)
+    source_tree = _test_source_tree(ctx)
     command = cmd_args([
         install.node,
         ctx.attrs._runner,
@@ -177,6 +204,13 @@ typescript_library = rule(
 
 typescript_test = rule(
     impl = _typescript_test_impl,
-    attrs = _typescript_action_attrs(),
+    attrs = _typescript_action_attrs() | {
+        "extra_sources": attrs.dict(
+            attrs.string(),
+            attrs.tuple(attrs.dep(providers = [CheckoutSources]), attrs.list(attrs.string())),
+            default = {},
+            doc = "Additional workspace files owned by other packages, keyed by package root prefix.",
+        ),
+    },
     doc = "Runs one pnpm workspace package's tests with its exact locked vitest.",
 )

@@ -23,11 +23,11 @@ use bsmr_cmd_audit_client::config::AuditConfigCommand;
 use bsmr_cmd_audit_client::config::LocationStyle;
 use bsmr_cmd_audit_client::config::OutputFormat;
 use bsmr_cmd_audit_client::config::ValueStyle;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::configs::BsmrConfigLocation;
+use bsmr_common::config::configs::BsmrConfigValue;
+use bsmr_common::config::dice::HasConfigs;
 use bsmr_common::dice::cells::HasCellResolver;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfigLocation;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfigValue;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
 use bsmr_core::cells::CellAliasResolver;
 use bsmr_core::cells::name::CellName;
 use bsmr_hash::StdBsmrHashMap;
@@ -42,7 +42,7 @@ use crate::ServerAuditSubcommand;
 
 fn print_location_string(
     writer: &mut impl Write,
-    location: &LegacyBsmrConfigLocation,
+    location: &BsmrConfigLocation,
     keyword: &str,
 ) -> bsmr_error::Result<()> {
     writeln!(writer, "  ({keyword} {location})")?;
@@ -51,7 +51,7 @@ fn print_location_string(
 
 fn print_location(
     writer: &mut impl Write,
-    value: &LegacyBsmrConfigValue,
+    value: &BsmrConfigValue,
     style: LocationStyle,
 ) -> bsmr_error::Result<()> {
     match style {
@@ -80,7 +80,7 @@ fn print_value(
     writer: &mut impl Write,
     inline_section: Option<&str>,
     key: &str,
-    value: &LegacyBsmrConfigValue,
+    value: &BsmrConfigValue,
     style: ValueStyle,
 ) -> bsmr_error::Result<()> {
     let (prefix, sep) = match inline_section {
@@ -203,7 +203,7 @@ trait CellConfigRenderer {
         cell: CellName,
         section: &str,
         key: &str,
-        value: LegacyBsmrConfigValue<'_>,
+        value: BsmrConfigValue<'_>,
     ) -> bsmr_error::Result<()>;
     fn flush(&mut self) -> bsmr_error::Result<()>;
 }
@@ -239,7 +239,7 @@ impl CellConfigRenderer for SimpleCellConfigRenderer<'_> {
         _cell: CellName,
         section: &str,
         key: &str,
-        value: LegacyBsmrConfigValue<'_>,
+        value: BsmrConfigValue<'_>,
     ) -> bsmr_error::Result<()> {
         let inline_section = if self.inline_section {
             Some(section)
@@ -284,7 +284,7 @@ impl CellConfigRenderer for JsonCellConfigRenderer<'_> {
         cell: CellName,
         _section: &str,
         _key: &str,
-        value: LegacyBsmrConfigValue<'_>,
+        value: BsmrConfigValue<'_>,
     ) -> bsmr_error::Result<()> {
         let key = if self.scope_keys_to_cell && !spec.contains("//") {
             format!("{cell}//{spec}")
@@ -308,7 +308,7 @@ fn render_cell_config(
     renderer: &mut dyn CellConfigRenderer,
     relevant_cell: Option<CellName>,
     cell: CellName,
-    cell_config: LegacyBsmrConfig,
+    cell_config: BsmrConfig,
     specs: &Matches<'_>,
 ) -> bsmr_error::Result<()> {
     let mut rendered_cell_header = false;
@@ -375,7 +375,7 @@ impl ServerAuditSubcommand for AuditConfigCommand {
 
                 if self.all_cells {
                     for (cell, _) in cell_resolver.cells() {
-                        let cell_config = ctx.get_legacy_config_for_cell(cell).await?;
+                        let cell_config = ctx.get_config_for_cell(cell).await?;
                         render_cell_config(renderer.as_mut(), None, cell, cell_config, &specs)?;
                     }
                 } else {
@@ -384,7 +384,7 @@ impl ServerAuditSubcommand for AuditConfigCommand {
 
                     {
                         // Render the target cell first
-                        let cell_config = ctx.get_legacy_config_for_cell(cell).await?;
+                        let cell_config = ctx.get_config_for_cell(cell).await?;
                         render_cell_config(
                             renderer.as_mut(),
                             Some(cell),
@@ -400,7 +400,7 @@ impl ServerAuditSubcommand for AuditConfigCommand {
                     let relevant_cell = Some(cell);
 
                     for cell in cells_to_render {
-                        let cell_config = ctx.get_legacy_config_for_cell(cell).await?;
+                        let cell_config = ctx.get_config_for_cell(cell).await?;
                         render_cell_config(
                             renderer.as_mut(),
                             relevant_cell,

@@ -170,7 +170,7 @@ function equivalent(native: Image, external: Image) {
 }
 
 try {
-	assert.equal((await run(executable, ["--version"], { env })).stdout.trim(), `bsmr ${values["engine-version"]}`);
+	assert.match((await run(executable, ["--version"], { env })).stdout.trim(), new RegExp(`^bsmr ${values["engine-version"].replaceAll(".", "\\.")}(-dev\\+[0-9a-f]+(\\.dirty)?)?$`));
 	mkdirSync(join(cwd, "cmd/probe"), { recursive: true });
 	writeFileSync(join(cwd, "go.mod"), `module example.com/oci-probe\n\ngo 1.26.0\ntoolchain go${goVersion}\n`);
 	writeFileSync(join(cwd, "cmd/probe/main.go"), `package main

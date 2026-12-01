@@ -826,8 +826,8 @@ async fn run_lsp_server(
                 })
             };
 
-            let _ignored = recv_thread.join();
-            let _ignored = server_thread.join();
+            drop(recv_thread.join());
+            drop(server_thread.join());
             res
         })
     })

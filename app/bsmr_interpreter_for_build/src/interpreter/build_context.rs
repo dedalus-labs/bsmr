@@ -29,8 +29,8 @@ use bsmr_interpreter::paths::path::StarlarkPath;
 use starlark::any::ProvidesStaticType;
 use starlark::eval::Evaluator;
 
+use crate::interpreter::bsmrconfig::BsmrConfigsForStarlark;
 use crate::interpreter::bsmrconfig::BsmrConfigsViewForStarlark;
-use crate::interpreter::bsmrconfig::LegacyBsmrConfigsForStarlark;
 use crate::interpreter::bzl_eval_ctx::BzlEvalCtx;
 use crate::interpreter::cell_info::InterpreterCellInfo;
 use crate::interpreter::functions::host_info::HostInfo;
@@ -170,7 +170,7 @@ pub struct BuildContext<'a> {
     /// `load()` statements.
     pub cell_info: &'a InterpreterCellInfo,
 
-    pub(crate) bsmrconfigs: LegacyBsmrConfigsForStarlark<'a>,
+    pub(crate) bsmrconfigs: BsmrConfigsForStarlark<'a>,
 
     pub(crate) host_info: &'a HostInfo,
 
@@ -193,7 +193,7 @@ impl<'a> BuildContext<'a> {
         additional: PerFileTypeContext,
         ignore_attrs_for_profiling: bool,
     ) -> BuildContext<'a> {
-        let bsmrconfigs = LegacyBsmrConfigsForStarlark::new(bsmrconfigs);
+        let bsmrconfigs = BsmrConfigsForStarlark::new(bsmrconfigs);
         BuildContext {
             cell_info,
             bsmrconfigs,

@@ -486,7 +486,7 @@ impl<T: IoHandler> DeferredMaterializerCommandProcessor<T> {
         let disk_stats = match disk_space_stats(&**root_abs_path) {
             Ok(stats) => stats,
             Err(e) => {
-                let _unused = soft_error!("disk_space_stats", e);
+                drop(soft_error!("disk_space_stats", e));
                 return (default_ttl, None);
             }
         };
@@ -671,7 +671,7 @@ impl<T: IoHandler> DeferredMaterializerCommandProcessor<T> {
 
                                 self.spawn(&EventDispatcher::error_on_event(), async {
                                     let res = fut.await;
-                                    let _ignored = tx.send((Utc::now(), res));
+                                    drop(tx.send((Utc::now(), res)));
                                 });
 
                                 rx
@@ -716,11 +716,11 @@ impl<T: IoHandler> DeferredMaterializerCommandProcessor<T> {
                             Some(cmd.create_clean_fut(&mut self, None, daemon_id));
                     } else {
                         // This should never happen
-                        let _unused = soft_error!(
+                        drop(soft_error!(
                             "clean_stale_no_config",
                             bsmr_error!(bsmr_error::ErrorTag::Tier0, "clean scheduled without being configured"),
                             quiet: true
-                        );
+                        ));
                     }
                 }
             }
@@ -956,11 +956,11 @@ impl<T: IoHandler> DeferredMaterializerCommandProcessor<T> {
                     .materializer_state_table()
                     .update_access_times(buffer.iter().collect::<Vec<_>>())
                 {
-                    let _unused = soft_error!(
+                    drop(soft_error!(
                         "materializer_materialize_error",
                         e,
                         quiet: true
-                    );
+                    ));
                     return "Found error while updating access times in sqlite db".to_owned();
                 }
             }
@@ -1234,7 +1234,7 @@ impl<T: IoHandler> DeferredMaterializerCommandProcessor<T> {
                         .materializer_state_table()
                         .update_access_times(vec![&path])
                     {
-                        let _unused = soft_error!("has_artifact_update_time", e, quiet: true);
+                        drop(soft_error!("has_artifact_update_time", e, quiet: true));
                     }
                 }
             }
@@ -1530,14 +1530,14 @@ impl<T: IoHandler> DeferredMaterializerCommandProcessor<T> {
                 .await;
 
                 // Materialization finished, notify the command thread
-                let _ignored = command_sender.send_low_priority(
+                drop(command_sender.send_low_priority(
                     LowPriorityMaterializerCommand::MaterializationFinished {
                         path: path_buf,
                         timestamp,
                         version,
                         result: res.dupe(),
                     },
-                );
+                ));
 
                 res
             })
@@ -1799,7 +1799,7 @@ fn on_materialization(
             .materializer_state_table()
             .insert(path, metadata, timestamp)
         {
-            let _unused = soft_error!(error_name, e, quiet: true);
+            drop(soft_error!(error_name, e, quiet: true));
         }
     }
 

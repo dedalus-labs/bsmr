@@ -6,8 +6,6 @@
 
 load("@root//tests/prelude:py_assertion.bzl", "py_assertion")
 
-oncall("golang")
-
 prelude = native
 
 prelude.go_library(
@@ -18,7 +16,6 @@ prelude.go_library(
 prelude.go_test(
     name = "test",
     srcs = ["lib_test.go"],
-    # @oss-disable[end= ]: env = {"GO_TEST2JSON_TOOL": "$(exe_target upstream//third-party/go:test2json)"},
     target_under_test = ":lib",
 )
 

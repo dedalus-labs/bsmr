@@ -107,7 +107,7 @@ def _write_final_ghci_script(
         [
             paths.normalize(
                 paths.join(
-                    paths.relativize(str(ctx.label.path), "fbcode"),
+                    ctx.label.package,
                     s,
                 ),
             )

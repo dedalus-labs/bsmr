@@ -19,17 +19,12 @@ use std::path::Path;
 use std::process::Stdio;
 
 use bsmr_error::BsmrErrorContext as _;
-use bsmr_events::metadata::username;
 use bsmr_util::process::async_background_command;
 use futures::future::Either;
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 
 use crate::executor_launcher::ExecutorFuture;
-
-/// Environment variable used to pass the actual username from Bessemer client to the test executor.
-/// This is necessary because in some scenarios bsmrd may run as a different user than the user who invoked `bsmr test`.
-const BSMR_TEST_EXECUTOR_USER_ENV_VAR: &str = "BSMR_TEST_EXECUTOR_USER";
 
 pub(crate) async fn spawn(
     executable: &Path,
@@ -53,11 +48,6 @@ pub(crate) async fn spawn(
         .arg(orchestrator_addr)
         .arg("--")
         .args(tpx_args);
-
-    // Pass the actual username from Bessemer client to the executor.
-    if let Ok(Some(user)) = username() {
-        command.env(BSMR_TEST_EXECUTOR_USER_ENV_VAR, user);
-    }
 
     let proc = command.spawn().with_bsmr_error_context(|| {
         format!(

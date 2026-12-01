@@ -14,8 +14,6 @@
  * above-listed licenses.
  */
 
-use bsmr_core::is_open_source;
-
 use crate::interface::HealthCheckType;
 
 /// Severity of the issue reported by a health check.
@@ -55,7 +53,7 @@ pub struct Report {
     /// Display report to be shown to the user. Some health checks may only log tags.
     pub display_report: Option<DisplayReport>,
 
-    /// Tags to be logged to scuba.
+    /// Tags to be recorded in telemetry.
     pub tag: Option<String>,
 }
 
@@ -105,95 +103,6 @@ impl std::fmt::Display for Message {
 
 impl std::fmt::Display for HealthIssue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let remediation = if is_open_source() {
-            String::new()
-        } else {
-            match &self.remediation {
-                Some(Remediation::Message(message)) => {
-                    format!(". {message}")
-                }
-                Some(Remediation::Link(link)) => {
-                    format!(". Refer to {link}")
-                }
-                None => String::new(),
-            }
-        };
-        write!(f, "{}{}", self.message, remediation)
-    }
-}
-
-#[cfg(fbcode_build)]
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn test_display_report_with_message_remediation() {
-        let report = HealthIssue {
-            severity: Severity::Warning,
-            message: Message::Simple("This is a warning".to_owned()),
-            remediation: Some(Remediation::Message("Fix this by doing X".to_owned())),
-        };
-
-        assert_eq!(report.to_string(), "This is a warning. Fix this by doing X");
-    }
-
-    #[test]
-    fn test_display_report_with_link_remediation() {
-        let report = HealthIssue {
-            severity: Severity::Info,
-            message: Message::Simple("Information message".to_owned()),
-            remediation: Some(Remediation::Link("https://example.com/help".to_owned())),
-        };
-
-        assert_eq!(
-            report.to_string(),
-            "Information message. Refer to https://example.com/help"
-        );
-    }
-
-    #[test]
-    fn test_display_report_without_remediation() {
-        let report = HealthIssue {
-            severity: Severity::Warning,
-            message: Message::Simple("Just a message".to_owned()),
-            remediation: None,
-        };
-
-        assert_eq!(report.to_string(), "Just a message");
-    }
-
-    #[test]
-    fn test_display_rich_message_format() {
-        let report = HealthIssue {
-            severity: Severity::Warning,
-            message: Message::Rich {
-                header: "Build Warning".to_owned(),
-                body: "Your build is taking longer than expected.".to_owned(),
-                footer: Some("Consider using buildmate for analysis.".to_owned()),
-                compact: false,
-            },
-            remediation: None,
-        };
-
-        assert_eq!(
-            report.to_string(),
-            "Build Warning\nYour build is taking longer than expected.\nConsider using buildmate for analysis."
-        );
-    }
-
-    #[test]
-    fn test_display_rich_message_format_without_footer() {
-        let report = HealthIssue {
-            severity: Severity::Info,
-            message: Message::Rich {
-                header: "Information".to_owned(),
-                body: "This is the main message.".to_owned(),
-                footer: None,
-                compact: false,
-            },
-            remediation: None,
-        };
-
-        assert_eq!(report.to_string(), "Information\nThis is the main message.");
+        write!(f, "{}", self.message)
     }
 }

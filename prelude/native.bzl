@@ -125,10 +125,6 @@ def _versioned_param_to_select(items, default = None):
     if items == None:
         return None
 
-    # TODO(agallagher): Remove once we move to a `uquery` based TD.
-    if read_root_config("fbcode", "cquery_td") == "true":
-        return None
-
     # Special case a form of "empty" constraints that `bsmrify_tp2` may
     # generate in tp2 TARGETS.
     if len(items) == 1 and not items[0][0]:

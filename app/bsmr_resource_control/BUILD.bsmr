@@ -7,15 +7,12 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 rust_library(
     name = "bsmr_resource_control",
     srcs = glob(
         ["src/**/*.rs"],
     ),
     test_deps = [
-        # @oss-disable[end= ]: "//common/rust/environment:environment",
     ],
     test_env = {
         "PREP_CGROUP_SCRIPT": "$(location root//tools/testing/cgroups:prep_cgroup)",

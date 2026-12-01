@@ -7,8 +7,6 @@
 load("@root//tests/prelude:py_assertion.bzl", "py_assertion")
 load("@upstream//build_defs:go_binary.bzl", "go_binary")
 
-oncall("golang")
-
 # ASAN is officially supported on Linux only
 
 go_binary(

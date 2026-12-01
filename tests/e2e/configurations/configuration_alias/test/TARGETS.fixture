@@ -1,7 +1,5 @@
 load("@bsmr_build//rules:fb_native_wrapper.bzl", "fb_native")
 
-oncall("build_infra")
-
 fb_native.constraint_setting(
     name = "config",
 )

@@ -11,4 +11,3 @@
 #     main = "cext/cext.py"
 # )
 
-oncall("build_infra")

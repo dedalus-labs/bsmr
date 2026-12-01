@@ -66,8 +66,10 @@ impl StreamingCommand for LspCommand {
             match m {
                 Ok(lsp_json) => Some(LspRequest { lsp_json }),
                 Err(e) => {
-                    let _ignored =
-                        bsmr_client_ctx::eprintln!("Could not read message from stdin: `{}`", e);
+                    drop(bsmr_client_ctx::eprintln!(
+                        "Could not read message from stdin: `{}`",
+                        e
+                    ));
                     None
                 }
             }

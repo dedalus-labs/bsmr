@@ -234,7 +234,7 @@ impl<T> ExtensionCommand<T> for AllocativeProfile {
         graph.visit_root(&AllocativeProfileRoot {
             artifact_tree: &processor.tree,
         });
-        let _ignored = self.sender.send(graph.finish());
+        drop(self.sender.send(graph.finish()));
     }
 }
 
@@ -267,7 +267,7 @@ impl<T: IoHandler> ExtensionCommand<T> for Fsck {
             match res {
                 Ok(..) => {}
                 Err(e) => {
-                    let _ignored = self.sender.send((path, e.into()));
+                    drop(self.sender.send((path, e.into())));
                 }
             }
         }
@@ -290,7 +290,7 @@ impl<T: IoHandler> ExtensionCommand<T> for RefreshTtls {
             processor.io.digest_config(),
         )
         .map(|f| processor.spawn(&EventDispatcher::error_on_event(), f));
-        let _ignored = self.sender.send(task);
+        drop(self.sender.send(task));
     }
 }
 
@@ -322,7 +322,7 @@ impl<T: IoHandler> ExtensionCommand<T> for GetTtlRefreshLog {
             }
         }
 
-        let _ignored = self.sender.send(out);
+        drop(self.sender.send(out));
     }
 }
 
@@ -373,7 +373,7 @@ impl<T> ExtensionCommand<T> for TestIter {
         )
         .unwrap();
 
-        let _ignored = self.sender.send(out);
+        drop(self.sender.send(out));
     }
 }
 
@@ -388,7 +388,7 @@ impl<T: IoHandler> ExtensionCommand<T> for FlushAccessTimes {
         let mut out = String::new();
 
         writeln!(&mut out, "{}", processor.flush_access_times()).unwrap();
-        let _ignored = self.sender.send(out);
+        drop(self.sender.send(out));
     }
 }
 

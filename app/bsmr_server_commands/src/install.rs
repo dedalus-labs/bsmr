@@ -279,10 +279,10 @@ async fn install(
         match get_target_rule_type_name(&mut ctx, label).await {
             Ok(name) => target_rule_type_names.push(name),
             Err(e) => {
-                let _unused = soft_error!(
+                drop(soft_error!(
                     "install_target_rule_type_name_failed",
                     e.context("Failed to resolve installed target rule type for telemetry")
-                );
+                ));
             }
         }
     }

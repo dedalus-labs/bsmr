@@ -7,8 +7,6 @@
 load("@prelude//toolchains/android/tools:build_rules.bzl", "bsmr_kotlin_library")
 load("@prelude//utils:source_listing.bzl", "source_listing")
 
-oncall("android_devxx")
-
 source_listing()
 
 # KSP2 is not available on pre Kotlin 2.0 versions, which are still used by AOSP builds

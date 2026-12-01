@@ -34,6 +34,7 @@ use crate::common::CommonEventLogOptions;
 use crate::common::CommonStarlarkOptions;
 use crate::common::ui::CommonConsoleOptions;
 use crate::common::ui::get_console_with_root;
+use crate::common::ui::repro_paths_from_invocation_paths;
 use crate::daemon::client::BsmrdClientConnector;
 use crate::daemon::client::connect::BsmrdConnectDaemonOptions;
 use crate::daemon::client::connect::BsmrdConnectOptions;
@@ -97,6 +98,8 @@ fn update_events_ctx<T: StreamingCommand>(
         (None, None, None)
     };
 
+    let mut superconsole_config = console_opts.superconsole_config();
+    superconsole_config.repro_paths = paths.map(repro_paths_from_invocation_paths);
     let (console_subscriber, used_superconsole) = get_console_with_root(
         ctx.trace_id.dupe(),
         console_opts.console_type,
@@ -107,7 +110,7 @@ fn update_events_ctx<T: StreamingCommand>(
             EventTimestamp(ctx.start_time.into()),
         ),
         T::COMMAND_NAME,
-        console_opts.superconsole_config(),
+        superconsole_config,
         health_check_display_reports_receiver,
     );
     subscribers.push(console_subscriber);
@@ -234,16 +237,18 @@ impl<T: StreamingCommand> BsmrSubcommand for T {
             let mut connect_options = if T::existing_only() {
                 BsmrdConnectOptions::ExistingOnly
             } else {
-                let mut req =
-                    DaemonConstraintsRequest::new(ctx.immediate_config, T::trace_io(&self))?;
+                let config_overrides = self.build_config_opts().config_overrides(
+                    matches,
+                    ctx.immediate_config,
+                    &ctx.working_dir,
+                )?;
+                let mut req = DaemonConstraintsRequest::new(
+                    ctx.immediate_config,
+                    T::trace_io(&self),
+                    &config_overrides,
+                )?;
                 ctx.restarter.apply_to_constraints(&mut req);
-                BsmrdConnectOptions::Options(BsmrdConnectDaemonOptions {
-                    constraints: req,
-                    #[cfg(all(fbcode_build, target_os = "linux"))]
-                    allow_daemon_start_unsandboxed_via_wrapper: ctx
-                        .immediate_config
-                        .allow_daemon_start_unsandboxed_via_wrapper()?,
-                })
+                BsmrdConnectOptions::Options(BsmrdConnectDaemonOptions { constraints: req })
             };
             let bsmrd = match ctx.start_in_process_daemon.take() {
                 None => connect_bsmrd(connect_options, events_ctx, ctx.paths()?).await,

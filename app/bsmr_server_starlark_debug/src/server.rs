@@ -124,7 +124,7 @@ impl BsmrStarlarkDebuggerServer {
             // We always send the ::Shutdown message when the state thread finishes. It may be normal
             // shutdown (on detach()) or indicate an internal state error or that the client has already
             // exited (and dropped its side of the channel).
-            let _ignored = server.to_client.send(ToClientMessage::Shutdown(res));
+            drop(server.to_client.send(ToClientMessage::Shutdown(res)));
         });
         // TODO(cjhopman): figure out a better value for the limit on evaluations. This should probably be
         // passed in as we should at the least respect any `-j` flag.
@@ -144,7 +144,7 @@ impl BsmrStarlarkDebuggerServer {
     /// state thread has finished but the `Ok()` would not necessarily mean that the state thread would
     /// ever see the sent message.
     fn maybe_to_state(&self, msg: ServerMessage) {
-        let _ignored = self.to_state.send(msg);
+        drop(self.to_state.send(msg));
     }
 
     pub(crate) fn new_handle(

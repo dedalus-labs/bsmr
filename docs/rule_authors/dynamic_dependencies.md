@@ -8,9 +8,6 @@ title: Dynamic Dependencies
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly } from 'docusaurus-plugin-internaldocs-fb/internal';
-
 Dynamic dependencies allow a rule to use information that was not available when
 the rule was first run at analysis time. Dynamic dependencies in Bessemer are
 implemented using `dynamic_output` and are restricted in their power compared to
@@ -33,13 +30,6 @@ Examples of rules requiring dynamic dependencies include:
 - Erlang BEAM files, where some subset of BEAM files must be compiled in a given
   order, as they provide features like compiler plugins, but most can be
   compiled in parallel.
-
-<FbInternalOnly>
-
-The original design document with discussion is available
-[here](https://docs.google.com/document/d/1K8RgvDMvdDFsLWAu0cehauJstHZaFe-7NeaAqWe4-L4/edit).
-
-</FbInternalOnly>
 
 ## Implementation
 

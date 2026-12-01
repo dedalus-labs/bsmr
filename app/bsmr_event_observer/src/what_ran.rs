@@ -387,24 +387,78 @@ impl<'a> From<&'a bsmr_data::WorkerInitCommand> for Command<'a> {
     }
 }
 
+/// Real filesystem roots used to rewrite logical `bsmr-out/` paths into runnable local commands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReproPaths {
+    /// Working directory where the action executes (execution view or project root).
+    pub work_dir: String,
+    /// Real checkout output directory backing the logical `bsmr-out/` prefix.
+    pub output_root: Option<String>,
+}
+
+/// Replaces logical `bsmr-out/` prefixes inside a command argument or environment value.
+fn rewrite_output_paths<'a>(
+    value: &'a str,
+    output_root: Option<&str>,
+) -> std::borrow::Cow<'a, str> {
+    let Some(output_root) = output_root else {
+        return std::borrow::Cow::Borrowed(value);
+    };
+    let output_root = output_root.trim_end_matches('/');
+    if value == "bsmr-out" {
+        return std::borrow::Cow::Owned(output_root.to_owned());
+    }
+    if value.contains("bsmr-out/") {
+        return std::borrow::Cow::Owned(value.replace("bsmr-out/", &format!("{output_root}/")));
+    }
+    std::borrow::Cow::Borrowed(value)
+}
+
 pub fn worker_command_as_fallback_to_string(command: &bsmr_data::WorkerCommand) -> String {
+    worker_command_as_fallback_to_string_with_paths(command, None)
+}
+
+/// Formats a worker fallback command with real working directory and output paths when available.
+pub fn worker_command_as_fallback_to_string_with_paths(
+    command: &bsmr_data::WorkerCommand,
+    paths: Option<&ReproPaths>,
+) -> String {
     let mut argv = command.fallback_exe.to_vec();
     argv.extend(command.argv.to_vec());
-    command_to_string(Command {
-        env: &command.env,
-        argv: &argv,
-    })
+    command_to_string_with_paths(
+        Command {
+            env: &command.env,
+            argv: &argv,
+        },
+        paths,
+    )
 }
 
 pub fn command_to_string<'a>(command: impl Into<Command<'a>>) -> String {
+    command_to_string_with_paths(command, None)
+}
+
+/// Formats a local action command for copy-pasteable reproduction, resolving real paths when known.
+pub fn command_to_string_with_paths<'a>(
+    command: impl Into<Command<'a>>,
+    paths: Option<&ReproPaths>,
+) -> String {
     // TODO: the `env` command and `shlex` quoting below is POSIX-specific. How can we best support windows?
     let command = command.into();
-    let mut cmd = "env -C \"$(bsmr root --kind project)\" --".to_owned();
+    let mut cmd = match paths {
+        Some(paths) => format!(
+            "env -C {} --",
+            shlex::try_quote(&paths.work_dir).expect("Null byte unexpected")
+        ),
+        None => "env -C \"$(bsmr root --kind project)\" --".to_owned(),
+    };
+    let output_root = paths.and_then(|p| p.output_root.as_deref());
 
     for entry in command.env.iter() {
         cmd.push(' ');
+        let value = rewrite_output_paths(&entry.value, output_root);
         cmd.push_str(
-            shlex::try_quote(format!("{}={}", entry.key, entry.value).as_ref())
+            shlex::try_quote(format!("{}={}", entry.key, value).as_ref())
                 .expect("Null byte unexpected")
                 .as_ref(),
         );
@@ -412,8 +466,9 @@ pub fn command_to_string<'a>(command: impl Into<Command<'a>>) -> String {
 
     for arg in command.argv.iter() {
         cmd.push(' ');
+        let arg = rewrite_output_paths(arg, output_root);
         cmd.push_str(
-            shlex::try_quote(arg)
+            shlex::try_quote(arg.as_ref())
                 .expect("Null byte unexpected")
                 .as_ref(),
         );

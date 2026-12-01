@@ -71,6 +71,11 @@ impl Stats {
                 Some(bsmr_data::span_end_event::Data::ReUpload(data)) => {
                     self.total_bytes_uploaded += data.bytes_uploaded.unwrap_or_default();
                 }
+                // A locally executed action's outputs reach the remote cache through this span,
+                // not `ReUpload`, which covers remote execution inputs.
+                Some(bsmr_data::span_end_event::Data::CacheUpload(data)) if data.success => {
+                    self.total_bytes_uploaded += data.output_bytes.unwrap_or_default();
+                }
                 Some(bsmr_data::span_end_event::Data::Materialization(data)) => {
                     self.total_files_materialized += data.file_count;
                     self.total_bytes_materialized += data.total_bytes;

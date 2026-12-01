@@ -48,7 +48,7 @@ class Project:
 
     def build(self, target: str, *config: str) -> Path:
         """Return the physical artifact reported by a successful real build."""
-        result = self.run("build", target, "--show-full-json-output", *config)
+        result = self.run("build", target, "--show-output=json", *config)
         outputs: dict[str, str] = json.loads(result.stdout)
         output = Path(outputs[target])
         return output

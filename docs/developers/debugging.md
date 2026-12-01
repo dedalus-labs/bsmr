@@ -13,8 +13,7 @@ ideas).
 We usually debug normal logic bugs by looking at the code, writing finer grained tests, or standard
 `println!` debugging.
 
-Use of a traditional debugger is not common, but it probably works using standard tools in OSS<FbInternalOnly>,
-internally see [debuggers_internally](./debuggers_internally.fb.md) if you want to try</FbInternalOnly>.
+Use of a traditional debugger is not common, but it probably works using standard tools in OSS.
 
 Bessemer has many commands to retrieve information about the build, particularly `bsmr log`, `bsmr
 audit` and `bsmr debug`, which can be helpful.
@@ -61,38 +60,3 @@ See
 [tracing-subscriber docs](https://docs.rs/tracing-subscriber/0.2.17/tracing_subscriber/filter/struct.EnvFilter.html)
 for filter syntax.
 
-<FbInternalOnly>
-
-### Investigating configuration transitions
-
-If you're trying to work out where a transition happens within a dependency
-chain, you may find the following script useful:
-
-```sh
-scripts/torozco/parse_deps
-```
-
-## Making a change to Bessemer Tpx
-
-Bessemer invokes Tpx when running tests. If you're changing Tpx, you can build your
-own Tpx and then have Bessemer use it, as follows:
-
-```bash
-# Build Tpx
-bsmr build @upstream//mode/opt root//bsmr_tpx_cli:bsmr_tpx_cli --out /tmp/tpx
-
-# Use Tpx
-bsmr test -c test.v2_test_executor=/tmp/tpx
-```
-
-To get access to Tpx's stderr and stdout if you are print-debugging, you need to also get Bessemer to have the right log level for it:
-
-```sh
-BSMR_LOG=bsmr_test=debug bsmr test
-```
-
-Remember that you need a daemon restart to change `BSMR_LOG`.
-
-Refer to the [tpx wiki](https://www.internalfb.com/wiki/TAE/tpx/Hacking_on_Tpx/) for more details.
-
-</FbInternalOnly>

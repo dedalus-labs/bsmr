@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -13,7 +19,6 @@ load(
     "project_artifacts",
 )
 load("@prelude//:paths.bzl", "paths")
-# @oss-disable[end= ]: load("@prelude//apple/meta_only:shared_library_interfaces.bzl", "get_shared_library_interface_generation_linker_flags")
 load(
     "@prelude//cxx:cxx_bolt.bzl",
     "bolt",
@@ -366,7 +371,6 @@ def cxx_link_into(
         )
 
         shared_library_interface_generation_command.add(
-            # @oss-disable[end= ]: get_shared_library_interface_generation_linker_flags(shared_library_interface),
             cmd_args(),
         )
         ctx.actions.run(

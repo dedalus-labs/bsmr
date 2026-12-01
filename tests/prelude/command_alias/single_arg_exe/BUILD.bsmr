@@ -11,8 +11,6 @@ load("@root//tests/prelude:py_assertion.bzl", "py_assertion")
 # though this is technically fine for env vars or platform_exe, a lot of
 # use-cases expect expansions to a single arg.
 
-oncall("build_infra")
-
 prelude = native
 
 prelude.export_file(

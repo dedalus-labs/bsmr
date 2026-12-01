@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -460,7 +466,7 @@ def _generate_group_subfolder_name(
 def _hash_group_name(prefix: str, name: str) -> str:
     """
     Creates new name via simple hashing.
-    Hash algorithm is stable in starlark: https://fburl.com/code/ptegkov6
+    Hash algorithm is stable in starlark:
     """
     return "{}_{}".format(prefix, str(hash(name)))
 

@@ -16,12 +16,12 @@
 
 use std::sync::Arc;
 
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::dice::SetConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::SetCellResolver;
 use bsmr_common::dice::data::SetIoProvider;
 use bsmr_common::io::IoProvider;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::dice::SetLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::tenting::SetTentingAclProvider;
 use bsmr_common::tenting::TentingAclProvider;
 use bsmr_core::rollout_percentage::RolloutPercentage;
@@ -40,7 +40,7 @@ use crate::build::detailed_aggregated_metrics::events::DetailedAggregatedMetrics
 pub async fn configure_dice_for_bsmr(
     io: Arc<dyn IoProvider>,
     digest_config: DigestConfig,
-    root_config: Option<&LegacyBsmrConfig>,
+    root_config: Option<&BsmrConfig>,
     detect_cycles: Option<DetectCycles>,
     tenting_acl_provider: Option<Arc<dyn TentingAclProvider>>,
 ) -> bsmr_error::Result<Arc<Dice>> {
@@ -90,7 +90,7 @@ pub async fn configure_dice_for_bsmr(
     let dice = dice.build(detect_cycles);
     let mut dice_ctx = dice.updater();
     dice_ctx.set_none_cell_resolver()?;
-    dice_ctx.set_none_legacy_config_external_data()?;
+    dice_ctx.set_none_config_external_data()?;
     dice_ctx.commit().await;
 
     Ok(dice)

@@ -30,7 +30,12 @@ use crate::cas_digest::SHA256_SIZE;
 pub enum Checksum {
     Sha1(Arc<str>),
     Sha256(Arc<str>),
-    Both { sha1: Arc<str>, sha256: Arc<str> },
+    Both {
+        sha1: Arc<str>,
+        sha256: Arc<str>,
+    },
+    /// Go `go.sum` `h1:` directory hash over a module zip archive.
+    GoH1(Arc<str>),
 }
 
 #[derive(bsmr_error::Error, Debug)]
@@ -38,6 +43,8 @@ pub enum Checksum {
 enum DownloadFileError {
     #[error("Must pass in at least one checksum (e.g. `sha1 = ...`)")]
     MissingChecksum,
+    #[error("Cannot combine `go_h1` with `sha1` or `sha256` checksums")]
+    ConflictingGoH1,
     #[error("Invalid digest for `{digest_type}` argument, expected length of {expected_len} but got {}, digest `{digest}`", digest.len())]
     InvalidDigestLength {
         digest: String,
@@ -57,6 +64,15 @@ enum DownloadFileError {
 impl Checksum {
     /// Validates hexadecimal digest lengths and normalizes their case.
     pub fn new(sha1: Option<&str>, sha256: Option<&str>) -> bsmr_error::Result<Self> {
+        Self::from_options(sha1, sha256, None)
+    }
+
+    /// Validates optional SHA-1, SHA-256, or Go `h1:` checksum arguments.
+    pub fn from_options(
+        sha1: Option<&str>,
+        sha256: Option<&str>,
+        go_h1: Option<&str>,
+    ) -> bsmr_error::Result<Self> {
         /// Accepts ASCII hexadecimal digits in either case.
         fn is_hex_digit(x: char) -> bool {
             let x = x.to_ascii_lowercase();
@@ -94,6 +110,14 @@ impl Checksum {
             }
         }
 
+        if let Some(h1) = go_h1 {
+            if sha1.is_some() || sha256.is_some() {
+                return Err(DownloadFileError::ConflictingGoH1.into());
+            }
+            crate::go_modules::validate_h1_hash(h1)?;
+            return Ok(Checksum::GoH1(Arc::from(h1)));
+        }
+
         match (
             validate_digest(sha1, SHA1_SIZE, "sha1")?,
             validate_digest(sha256, SHA256_SIZE, "sha256")?,
@@ -105,11 +129,16 @@ impl Checksum {
         }
     }
 
+    /// Re-validates an existing `Checksum` before using it to construct cache paths.
+    pub fn validated(&self) -> bsmr_error::Result<Self> {
+        Self::from_options(self.sha1(), self.sha256(), self.go_h1())
+    }
+
     /// Returns the declared SHA-1 digest.
     pub fn sha1(&self) -> Option<&str> {
         match self {
             Self::Sha1(sha1) => Some(sha1),
-            Self::Sha256(..) => None,
+            Self::Sha256(..) | Self::GoH1(..) => None,
             Self::Both { sha1, .. } => Some(sha1),
         }
     }
@@ -117,9 +146,17 @@ impl Checksum {
     /// Returns the declared SHA-256 digest.
     pub fn sha256(&self) -> Option<&str> {
         match self {
-            Self::Sha1(..) => None,
+            Self::Sha1(..) | Self::GoH1(..) => None,
             Self::Sha256(sha256) => Some(sha256),
             Self::Both { sha256, .. } => Some(sha256),
+        }
+    }
+
+    /// Returns the declared Go `h1:` zip checksum.
+    pub fn go_h1(&self) -> Option<&str> {
+        match self {
+            Self::GoH1(h1) => Some(h1),
+            Self::Sha1(..) | Self::Sha256(..) | Self::Both { .. } => None,
         }
     }
 }

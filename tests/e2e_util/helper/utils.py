@@ -131,7 +131,7 @@ def replace_digest(s: str) -> str:
 async def get_bsmr_re_use_case(bsmr: Bsmr) -> str:
     key = "bsmr_re_client.override_use_case"
     config = (
-        await bsmr.audit_config("--reuse-current-config", "--style=json", key)
+        await bsmr.audit_config("--style=json", key)
     ).get_json()
     use_case = config.get(key)
     if use_case is not None:
@@ -139,7 +139,7 @@ async def get_bsmr_re_use_case(bsmr: Bsmr) -> str:
 
     # The test harness's extra external config is part of normal Bsmr config
     # parsing, but `override_use_case` is filtered out of DICE-backed config
-    # reads, so `audit config --reuse-current-config` may not report it. We need
+    # reads, so `audit config` may not report it. We need
     # to manually check the test config here.
     extra_config_path = bsmr.get_env_var("BSMR_TEST_EXTRA_EXTERNAL_CONFIG")
     if extra_config_path is not None:

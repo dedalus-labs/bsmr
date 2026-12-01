@@ -41,7 +41,7 @@ try {
 	] as const;
 	for (const { selection, expected, cached } of cases) {
 		const flags = selection.flatMap((value) => ["-c", value]);
-		const { stdout, stderr } = await run(binary, ["build", "app", ...flags, "--show-full-json-output", "--console", "simple"], options);
+		const { stdout, stderr } = await run(binary, ["build", "app", ...flags, "--show-output=json", "--console", "simple"], options);
 		const executable = Object.values(JSON.parse(stdout) as Record<string, string>)[0]!;
 		assert.equal((await run(executable, [], options)).stdout.trim(), expected, selection.join(","));
 		if (cached) {

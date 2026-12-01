@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright 2018 The Starlark in Rust Authors.
  * Copyright (c) Facebook, Inc. and its affiliates.
@@ -280,7 +286,6 @@ where
     type Canonical = FrozenEnumType;
 
     // TODO(nga): replace `Color("RED")` with `Color.RED`.
-    //   https://www.internalfb.com/tasks/?t=183515013
     fn invoke(
         &self,
         _me: Value<'v>,

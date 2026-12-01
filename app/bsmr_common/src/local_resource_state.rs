@@ -42,10 +42,12 @@ pub struct LocalResourceHolder {
 
 impl Drop for LocalResourceHolder {
     fn drop(&mut self) {
-        let _ignored = self.sender.send(
-            self.spec
-                .take()
-                .expect("Should only be absent in already dropped object."),
+        drop(
+            self.sender.send(
+                self.spec
+                    .take()
+                    .expect("Should only be absent in already dropped object."),
+            ),
         );
     }
 }
