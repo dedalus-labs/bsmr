@@ -496,6 +496,28 @@ impl<'a> ServerCommandContext<'a> {
     pub(crate) async fn finalize(mut self) -> bsmr_error::Result<()> {
         self.starlark_profiling_manager.finalize()?;
         self.heartbeat_guard_handle.take().unwrap().finalize().await;
+        let daemon = self.base_context.daemon.dupe();
+        if daemon
+            .local_action_cache
+            .needs_collection(daemon.local_action_cache_max_bytes)
+            && let Some(cache_collection) = daemon
+                .blocking_executor
+                .execute_io_inline(move || {
+                    daemon.local_action_cache.collect_if_over_budget(
+                        daemon.local_action_cache_max_bytes,
+                        daemon.digest_config,
+                    )
+                })
+                .await?
+        {
+            tracing::info!(
+                removed_action_results = cache_collection.removed_action_results,
+                removed_blobs = cache_collection.removed_blobs,
+                removed_bytes = cache_collection.removed_bytes,
+                remaining_bytes = cache_collection.remaining_bytes,
+                "collected local action cache"
+            );
+        }
         Ok(())
     }
 }
@@ -1031,6 +1053,7 @@ impl DiceCommandUpdater<'_, '_> {
             self.cmd_ctx.base_context.daemon.daemon_id.dupe(),
             backend,
             declared_inputs,
+            self.cmd_ctx.base_context.daemon.local_action_cache.dupe(),
         )));
         data.set_blocking_executor(self.cmd_ctx.base_context.daemon.blocking_executor.dupe());
         data.set_http_client(self.cmd_ctx.base_context.daemon.http_client.dupe());

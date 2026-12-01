@@ -5,11 +5,13 @@
 
 """Keep verified downloads and reusable command results in the Bessemer user root."""
 
+import fcntl
 import hashlib
 import json
 import os
 import shutil
 import subprocess
+import time
 from collections.abc import Iterator
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +19,9 @@ from pathlib import Path
 from threading import Thread
 
 import pytest
+
+PAYLOAD_BYTES = 64 * 1024
+TWO_ACTION_BUDGET_BYTES = 140_000
 
 
 class Project:
@@ -35,6 +40,7 @@ class Project:
             "XDG_CACHE_HOME": str(self.platform_cache),
         }
         self.env.pop("BSMR_LOCAL_CACHE_DIR", None)
+        self.env.pop("BSMR_LOCAL_CACHE_MAX_BYTES", None)
         self.env.pop("BSMR_HTTP_CACHE_DIR", None)
 
     def run(self, *args: str) -> subprocess.CompletedProcess[str]:
@@ -52,6 +58,48 @@ class Project:
         outputs: dict[str, str] = json.loads(result.stdout)
         output = Path(outputs[target])
         return output
+
+    def add_copy_target(self, name: str, payload: bytes) -> str:
+        """Write a fixture payload file and declare one copy target in BUILD.bsmr."""
+        filename = f"{name}.bin"
+        (self.root / filename).write_bytes(payload)
+        build_file = self.root / "BUILD.bsmr"
+        existing = build_file.read_text(encoding="utf-8")
+        build_file.write_text(
+            f'{existing}\ncopy(name = "{name}", src = "{filename}")\n',
+            encoding="utf-8",
+        )
+        target = f"root//:{name}"
+        return target
+
+    def action_manifests(self) -> list[Path]:
+        """Return sorted action-result manifest files under the user action store."""
+        ac_dir = self.home / ".bsmr" / "action-v1" / "ac"
+        if not ac_dir.is_dir():
+            return []
+        manifests = sorted(
+            path for path in ac_dir.rglob("*") if path.is_file() and len(path.name) == 64
+        )
+        return manifests
+
+    def action_store_bytes(self) -> int:
+        """Return total logical bytes stored across AC manifests and CAS blobs."""
+        cache = self.home / ".bsmr" / "action-v1"
+        total = 0
+        for subdir in ("ac", "cas"):
+            root = cache / subdir
+            if not root.is_dir():
+                continue
+            for path in root.rglob("*"):
+                if path.is_file() and len(path.name) == 64:
+                    total += path.stat().st_size
+        return total
+
+    def last_executor(self) -> str:
+        """Return the executor name recorded for the last action."""
+        event = json.loads(self.run("log", "what-ran", "--format", "json").stdout)
+        executor: str = event["reproducer"]["executor"]
+        return executor
 
 
 @pytest.fixture
@@ -117,5 +165,71 @@ def test_action_store(project: Project) -> None:
     restored = project.build("root//:copy")
     assert restored.read_bytes() == payload
     assert all((cache / path).is_file() for path in entries)
-    event = json.loads(project.run("log", "what-ran", "--format", "json").stdout)
-    assert event["reproducer"]["executor"] == "Cache"
+    assert project.last_executor() == "Cache"
+
+
+def test_action_store_enforces_lru_budget_after_builds(project: Project) -> None:
+    """An over-budget build evicts the least-recently-used action and rebuilds cleanly."""
+    payload_a = b"a" * PAYLOAD_BYTES
+    payload_b = b"b" * PAYLOAD_BYTES
+    payload_c = b"c" * PAYLOAD_BYTES
+    target_a = project.add_copy_target(name="a", payload=payload_a)
+    target_b = project.add_copy_target(name="b", payload=payload_b)
+    target_c = project.add_copy_target(name="c", payload=payload_c)
+    project.env["BSMR_LOCAL_CACHE_MAX_BYTES"] = str(TWO_ACTION_BUDGET_BYTES)
+
+    project.build(target_a)
+    (manifest_a,) = project.action_manifests()
+    project.build(target_b)
+    (manifest_b,) = set(project.action_manifests()) - {manifest_a}
+
+    now = time.time()
+    os.utime(manifest_a, (now - 120, now - 120))
+    os.utime(manifest_b, (now - 60, now - 60))
+
+    # A cache hit refreshes a's mtime above b's; killing releases a's pin before testing pure LRU.
+    project.run("clean")
+    assert project.build(target_a).read_bytes() == payload_a
+    assert project.last_executor() == "Cache"
+    assert manifest_a.stat().st_mtime > manifest_b.stat().st_mtime
+    project.run("kill")
+
+    # Warm the daemon, then push over budget on that warm daemon without restarting.
+    project.run("targets", target_c)
+    assert project.build(target_c).read_bytes() == payload_c
+    assert project.action_store_bytes() <= TWO_ACTION_BUDGET_BYTES
+    remaining = set(project.action_manifests())
+    assert manifest_a in remaining
+    assert manifest_b not in remaining
+    assert len(remaining) == 2
+
+    # Rebuilding after collection reuses retained a and re-executes evicted b accurately.
+    project.run("clean")
+    assert project.build(target_a).read_bytes() == payload_a
+    assert project.last_executor() == "Cache"
+    assert project.build(target_b).read_bytes() == payload_b
+    assert project.last_executor() == "Local"
+
+
+def test_action_store_preserves_pinned_entry_during_collection(project: Project) -> None:
+    """Collection never removes an action root pinned by an active reader."""
+    payload = b"p" * PAYLOAD_BYTES
+    target = project.add_copy_target(name="pinned", payload=payload)
+    assert project.build(target).read_bytes() == payload
+    (manifest,) = project.action_manifests()
+    project.run("kill")
+
+    project.env["BSMR_LOCAL_CACHE_MAX_BYTES"] = "100"
+    with manifest.open("rb") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+        try:
+            project.run("targets", target)
+            assert manifest.is_file()
+            assert project.action_store_bytes() >= PAYLOAD_BYTES
+        finally:
+            project.run("kill")
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+    project.run("targets", target)
+    assert not manifest.exists()
+    assert project.action_store_bytes() <= 100
