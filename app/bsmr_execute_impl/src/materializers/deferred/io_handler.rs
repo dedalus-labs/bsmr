@@ -327,8 +327,7 @@ impl DefaultIoHandler {
                                 a.dest_entry.as_ref(),
                                 &self.fs.resolve(&a.src),
                                 &self.fs.resolve(&a.dest),
-                                a.executable_bit_override,
-                                a.hard_link,
+                                a.mode,
                             )?;
                         }
                         Ok(())

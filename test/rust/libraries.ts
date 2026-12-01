@@ -40,11 +40,14 @@ async function load(path: string, expected: string): Promise<void> {
 }
 
 /** Every path holding one library's bytes must name the same inode, so a second path costs no disk. */
-function assertStoredOnce(outputRoot: string): void {
+function assertStoredOnce(outputRoot: string, expectReadOnly: boolean): void {
 	const inodes = new Map<string, Set<number>>();
 	for (const path of globSync(["**/libshared*.rlib", "**/libshared*.a", `**/libshared*.${extension}`], { cwd: outputRoot })) {
 		const file = lstatSync(join(outputRoot, path));
 		if (!file.isFile()) continue;
+		if (expectReadOnly && process.platform !== "win32") {
+			assert.equal(file.mode & 0o222, 0, `hard-linked output ${path} must be read-only, got mode ${(file.mode & 0o777).toString(8)}`);
+		}
 		const digest = createHash("sha256").update(readFileSync(join(outputRoot, path))).digest("hex");
 		inodes.set(digest, (inodes.get(digest) ?? new Set<number>()).add(file.ino));
 	}
@@ -64,7 +67,7 @@ async function build(outputRoot: string, expected: string, cached: boolean, nati
 	const archives = [...new Set(globSync("**/libshared*.a", { cwd: outputRoot }).filter((path) => !path.includes("/output_artifacts/")).map((path) => realpathSync(join(outputRoot, path))))];
 	assert.equal(archives.length, 1, "static C libraries must also materialize");
 	await link(archives[0]!, expected, nativeLibraries);
-	assertStoredOnce(outputRoot);
+	assertStoredOnce(outputRoot, !cached);
 	const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];
 	assert.ok(trace, stderr);
 	const log = await run(binary, ["log", "what-ran", "--trace-id", trace, "--format", "json", "--filter-category", "rustc.*", "--no-remote"], options);
@@ -131,6 +134,10 @@ try {
 	} finally {
 		rmSync(retainedDir, { recursive: true, force: true });
 	}
+	const exported = join(base, "app-out");
+	await run(binary, ["build", "app", "--out", exported], options);
+	await run(binary, ["build", "app", "--out", exported], options);
+	assert.equal((await run(exported, [], options)).stdout.trim(), "7");
 	await run(binary, ["clean"], options);
 	await build(outputRoot, "7", true, nativeLibraries);
 	await run(binary, ["clean"], options);
