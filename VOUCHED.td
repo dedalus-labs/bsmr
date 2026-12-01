@@ -4,4 +4,6 @@
 github:capy-ai[bot]
 github:dependabot[bot]
 github:github-actions[bot]
+github:sharmis-tp
+github:uATrisk
 github:windsornguyen
