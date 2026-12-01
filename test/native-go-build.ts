@@ -94,13 +94,18 @@ async function monorepoMissingRustToolchain() {
 	await run(executable, ["go", "toolchain", "--version", version], noRustupSvc);
 	await run(executable, ["go", "sync"], noRustupSvc);
 	assert.equal((await run(executable, ["run", "//svc:bin", "--console", "none"], noRustupRoot)).stdout, "go without rust\n");
+	await run(executable, ["build", "//svc/..."], noRustupRoot);
 	await run(executable, ["test", "//svc:test", "--console", "simple"], noRustupRoot);
 	const expected = "Rust 1.97.1 is pinned in `rust-toolchain.toml` but not installed; run `rustup toolchain install 1.97.1 --profile minimal`";
 	for (const args of [
 		["build", "//:monorepo"],
 		["build", "//crates/app:app"],
+		["build", "//crates/app:"],
+		["build", "//crates/app/..."],
 		["build", "crates/app"],
 		["targets", "//:monorepo"],
+		["targets", "//crates/app:"],
+		["targets", "--keep-going", "//crates/app:"],
 	]) {
 		await assert.rejects(
 			run(executable, args, noRustupRoot),
