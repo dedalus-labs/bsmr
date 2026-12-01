@@ -6,6 +6,10 @@
 // Concurrent state machine driver exercising Bessemer and NativeLink under fault injection.
 
 mod assertions;
+mod cargo;
+mod deps;
+mod fresh_go;
+mod restart;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
@@ -16,7 +20,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -67,6 +71,12 @@ enum OpMeta {
         client: String,
     },
     Golden {
+        client: String,
+    },
+    CargoBuild {
+        client: String,
+    },
+    DepsCycle {
         client: String,
     },
     Health,
@@ -127,6 +137,7 @@ struct Model {
     active_ops: Mutex<HashMap<u64, OpMeta>>,
     pending_post_kill: Mutex<HashMap<String, String>>,
     last_kill_at: Mutex<HashMap<String, Instant>>,
+    deps_baseline: OnceLock<Value>,
     workload_active: AtomicBool,
 }
 
@@ -138,6 +149,7 @@ impl Model {
             active_ops: Mutex::new(HashMap::new()),
             pending_post_kill: Mutex::new(HashMap::new()),
             last_kill_at: Mutex::new(HashMap::new()),
+            deps_baseline: OnceLock::new(),
             workload_active: AtomicBool::new(false),
         }
     }
@@ -276,6 +288,13 @@ impl Model {
             }
             OpMeta::Golden { client } => {
                 self.judge_golden(&client, outcome);
+            }
+            OpMeta::CargoBuild { client } => {
+                cargo::judge(&self.references, &client, &outcome, false);
+            }
+            OpMeta::DepsCycle { client } => {
+                let baseline = self.deps_baseline.get().expect("dependency baseline is set before the workload");
+                deps::judge_cycle(baseline, &client, &outcome);
             }
             OpMeta::Clean | OpMeta::Health => {}
         }
@@ -1036,6 +1055,8 @@ fn compute_reference_outputs() -> HashMap<(String, String), ExpectedArtifact> {
         .arg("kill")
         .status();
 
+    refs.extend(cargo::reference_outputs());
+
     eprintln!(
         "[driver] computed and verified {} deterministic reference outputs across {} commits",
         refs.len(),
@@ -1216,6 +1237,14 @@ impl BsmrWorkload {
                     })
                 );
             }
+        }
+
+        if nativelink_ok && clients_ok {
+            cargo::check_fault_free(&self.pool, &self.model.references);
+            let baseline = self.model.deps_baseline.get().expect("dependency baseline is set before the workload");
+            deps::check_fault_free(&self.pool, baseline);
+            restart::check_fault_free(&self.pool);
+            fresh_go::check_fault_free(&self.pool);
         }
 
         eprintln!("[driver] eventually: ending run");
@@ -1467,6 +1496,52 @@ impl BsmrWorkload {
     }
 
     #[rule(groups = ["main"], weight = 2)]
+    fn build_cargo(&self, tc: TestCase) {
+        if self.eventually_started.load(Ordering::Acquire) {
+            return;
+        }
+        let client_idx = tc.draw(
+            gs::integers::<usize>()
+                .min_value(0)
+                .max_value(self.pool.clients.len() - 1),
+        );
+        let client = &self.pool.clients[client_idx];
+        let clean_before = tc.draw(gs::weighted_booleans(0.3));
+        let wipe_local_cache = tc.draw(gs::weighted_booleans(0.3));
+        let _ = self.pool.call(
+            client,
+            "build_cargo",
+            json!({ "clean_before": clean_before, "wipe_local_cache": wipe_local_cache }),
+            OpMeta::CargoBuild {
+                client: client.clone(),
+            },
+            RULE_BUILD_WAIT,
+        );
+    }
+
+    #[rule(groups = ["main"], weight = 1)]
+    fn deps_cycle(&self, tc: TestCase) {
+        if self.eventually_started.load(Ordering::Acquire) {
+            return;
+        }
+        let client_idx = tc.draw(
+            gs::integers::<usize>()
+                .min_value(0)
+                .max_value(self.pool.clients.len() - 1),
+        );
+        let client = &self.pool.clients[client_idx];
+        let _ = self.pool.call(
+            client,
+            "deps_cycle",
+            json!({}),
+            OpMeta::DepsCycle {
+                client: client.clone(),
+            },
+            RULE_BUILD_WAIT,
+        );
+    }
+
+    #[rule(groups = ["main"], weight = 2)]
     fn clean_client(&self, tc: TestCase) {
         if self.eventually_started.load(Ordering::Acquire) {
             return;
@@ -1688,6 +1763,12 @@ fn main(tc: TestCase) {
         baseline_failed_steps
     );
     model.set_baseline_golden_steps(baseline_golden_steps.clone());
+    let deps_lock = deps::baseline(&pool);
+    eprintln!("[driver] dependency baseline lock: {deps_lock}");
+    model
+        .deps_baseline
+        .set(deps_lock)
+        .expect("dependency baseline is set once");
     let baseline_vec: Vec<String> = baseline_golden_steps.into_iter().collect();
 
     // 5. Report setup complete once the cluster and baselines are ready.
@@ -1695,6 +1776,12 @@ fn main(tc: TestCase) {
         "clients": clients,
         "commits": COMMITS,
         "targets": ALL_TARGETS,
+        "cargo_targets": model
+            .references
+            .keys()
+            .filter(|(commit, _)| commit == cargo::REFERENCE_KEY)
+            .map(|(_, target)| target.clone())
+            .collect::<Vec<_>>(),
         "golden_baseline_steps": baseline_vec,
     }));
 

@@ -3,11 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Verifies every declared library format, including outputs of dependency units.
+// Verifies every declared library format, including outputs of dependency units, and that
+// the output tree stores each library's bytes once.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { globSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -37,6 +39,22 @@ async function load(path: string, expected: string): Promise<void> {
 	assert.equal(result.stdout.trim(), expected);
 }
 
+/** Every path holding one library's bytes must name the same inode, so a second path costs no disk. */
+function assertStoredOnce(outputRoot: string, expectReadOnly: boolean): void {
+	const inodes = new Map<string, Set<number>>();
+	for (const path of globSync(["**/libshared*.rlib", "**/libshared*.a", `**/libshared*.${extension}`], { cwd: outputRoot })) {
+		const file = lstatSync(join(outputRoot, path));
+		if (!file.isFile()) continue;
+		if (expectReadOnly && process.platform !== "win32") {
+			assert.equal(file.mode & 0o222, 0, `hard-linked output ${path} must be read-only, got mode ${(file.mode & 0o777).toString(8)}`);
+		}
+		const digest = createHash("sha256").update(readFileSync(join(outputRoot, path))).digest("hex");
+		inodes.set(digest, (inodes.get(digest) ?? new Set<number>()).add(file.ino));
+	}
+	assert.ok(inodes.size > 0, "the build must materialize library files");
+	for (const [digest, files] of inodes) assert.equal(files.size, 1, `library bytes ${digest} are stored in ${files.size} files`);
+}
+
 /** Building the executable must also produce its dependency's declared C library. */
 async function build(outputRoot: string, expected: string, cached: boolean, nativeLibraries: string[], lto?: string): Promise<void> {
 	const profile = lto ? ["-c", "rust.profile=release"] : [];
@@ -49,6 +67,7 @@ async function build(outputRoot: string, expected: string, cached: boolean, nati
 	const archives = [...new Set(globSync("**/libshared*.a", { cwd: outputRoot }).filter((path) => !path.includes("/output_artifacts/")).map((path) => realpathSync(join(outputRoot, path))))];
 	assert.equal(archives.length, 1, "static C libraries must also materialize");
 	await link(archives[0]!, expected, nativeLibraries);
+	assertStoredOnce(outputRoot, !cached);
 	const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];
 	assert.ok(trace, stderr);
 	const log = await run(binary, ["log", "what-ran", "--trace-id", trace, "--format", "json", "--filter-category", "rustc.*", "--no-remote"], options);
@@ -94,6 +113,31 @@ try {
 	writeFileSync(join(root, ".bsmr"), readFileSync(join(root, ".bsmr"), "utf8") + "\n[bsmr]\ndefault_allow_cache_upload=true\n");
 	await build(outputRoot, "7", false, nativeLibraries);
 	await build(outputRoot, "7", true, nativeLibraries);
+	const retainedDir = mkdtempSync(join(outputRoot, "..", "retained-"));
+	try {
+		const retained = new Map<string, string>();
+		for (const path of globSync("**/libshared*.rlib", { cwd: outputRoot })) {
+			if (path.includes("/output_artifacts/") || !lstatSync(join(outputRoot, path)).isFile()) continue;
+			const saved = join(retainedDir, `retained-${retained.size}.rlib`);
+			linkSync(join(outputRoot, path), saved);
+			retained.set(saved, createHash("sha256").update(readFileSync(saved)).digest("hex"));
+		}
+		assert.ok(retained.size > 0, "retain a content-addressed rlib inode before rebuilding");
+		writeFileSync(join(root, "shared/src/lib.rs"), files["shared/src/lib.rs"]!.replace("7", "8"));
+		const rebuilt = await run(binary, ["build", "app", "--show-output=json"], options);
+		const rebuiltExecutable = Object.values(JSON.parse(rebuilt.stdout) as Record<string, string>)[0]!;
+		assert.equal((await run(rebuiltExecutable, [], options)).stdout.trim(), "8");
+		for (const [path, digest] of retained) {
+			assert.equal(createHash("sha256").update(readFileSync(path)).digest("hex"), digest, "rebuilding must not overwrite an old content-addressed inode");
+		}
+		writeFileSync(join(root, "shared/src/lib.rs"), files["shared/src/lib.rs"]!);
+	} finally {
+		rmSync(retainedDir, { recursive: true, force: true });
+	}
+	const exported = join(base, "app-out");
+	await run(binary, ["build", "app", "--out", exported], options);
+	await run(binary, ["build", "app", "--out", exported], options);
+	assert.equal((await run(exported, [], options)).stdout.trim(), "7");
 	await run(binary, ["clean"], options);
 	await build(outputRoot, "7", true, nativeLibraries);
 	await run(binary, ["clean"], options);
