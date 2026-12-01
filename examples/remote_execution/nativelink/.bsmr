@@ -12,7 +12,6 @@ root = .
 
 [bsmr_re_client]
 address = grpc://127.0.0.1:50051
-tls = false
 instance_name = main
 
 [build]

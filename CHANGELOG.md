@@ -9,6 +9,23 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.16](https://github.com/dedalus-labs/bsmr/compare/v0.0.15...v0.0.16) (2026-12-01)
+
+
+### Features
+
+* **config:** read user settings from ~/.bsmr/config below the repo .bsmr ([#563](https://github.com/dedalus-labs/bsmr/issues/563)) ([743bd87](https://github.com/dedalus-labs/bsmr/commit/743bd874f1f943b390065de433ffaa037178d67a))
+
+
+### Bug Fixes
+
+* **config:** say a cell outside the project root is outside the project ([#562](https://github.com/dedalus-labs/bsmr/issues/562)) ([b95491c](https://github.com/dedalus-labs/bsmr/commit/b95491c3009bb9d0e0687ea943b76482565283b1))
+* **cxx:** let C and C++ compiles follow the build's cache upload policy ([#577](https://github.com/dedalus-labs/bsmr/issues/577)) ([bb419b5](https://github.com/dedalus-labs/bsmr/commit/bb419b565d41966dfdf1390486fd20c72422a39a))
+* **go:** keep sync --check from recording Go SDK metadata ([#580](https://github.com/dedalus-labs/bsmr/issues/580)) ([4899e9b](https://github.com/dedalus-labs/bsmr/commit/4899e9b2ae8e7700086f54445325624f69cba52d))
+* **log:** count uploads of locally executed actions in summary and what-uploaded ([#578](https://github.com/dedalus-labs/bsmr/issues/578)) ([f240b65](https://github.com/dedalus-labs/bsmr/commit/f240b65ba83f7555ccc41fd771b19505bc75da6c))
+* **re:** apply --config and --config-file to the daemon's remote execution client ([#564](https://github.com/dedalus-labs/bsmr/issues/564)) ([ad6368e](https://github.com/dedalus-labs/bsmr/commit/ad6368e23bc79cb17ed22c48d22451eef627921c))
+* **re:** let grpc:// and grpcs:// decide TLS and reject conflicts ([#561](https://github.com/dedalus-labs/bsmr/issues/561)) ([c8fb942](https://github.com/dedalus-labs/bsmr/commit/c8fb942c1b5d020b86d07da7e591c6f9dbb7c3e7))
+
 ## [0.0.15](https://github.com/dedalus-labs/bsmr/compare/v0.0.14...v0.0.15) (2026-12-01)
 
 
