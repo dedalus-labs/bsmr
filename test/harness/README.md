@@ -55,3 +55,5 @@ Run the local verification loop (writes structured JSON assertion events and ver
 ```bash
 test/harness/scripts/local-run.sh 60
 ```
+
+The run ends when the driver exits, after its fault-free checks. The `Harness` workflow (`ci/harness.ts`) runs both scripts with a 600-second workload on pull requests that change `test/harness/**` and nightly on `main`, and fails when any `always` property fails.
