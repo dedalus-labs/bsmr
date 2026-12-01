@@ -84,9 +84,11 @@ RUN XDG_CACHE_HOME=/var/lib/bsmr-golden/xdg-cache \
       && HOME=/tmp/warm-home bsmr kill || true) \
     && rm -rf /tmp/warm-all /tmp/warm-ts /tmp/warm-home
 
-# Strictly verify all offline golden-path steps pass through the local proxy with zero external host access.
-# test/deps/dependency_set.py starts its registry with a container engine the clients lack; the
-# harness's own registry container covers image pins instead.
+# Run the golden path through the local proxy with zero external host access.
+# Only the `bsmr init` steps gate the image: they prove the offline caches are complete. The e2e
+# suites are the Golden path CI job's to gate, and the driver drops any step that fails its
+# fault-free baseline. test/deps/dependency_set.py, for one, starts its registry with a container
+# engine the clients lack.
 RUN set -eu; \
     python3 /usr/local/bin/bsmr-offline-proxy & \
     PROXY_PID=$!; \
@@ -109,7 +111,6 @@ RUN set -eu; \
     grep -q '^PASS go (bsmr init)' /tmp/verify-golden.out; \
     grep -q '^PASS python (bsmr init)' /tmp/verify-golden.out; \
     grep -q '^PASS typescript (bsmr init)' /tmp/verify-golden.out; \
-    grep -q '^PASS e2e test/go/pin.py' /tmp/verify-golden.out; \
     rm -rf /tmp/verify-action /tmp/verify-golden.out /tmp/verify-golden.err
 
 # Install the native Cargo workspace and fetch its Rust toolchain archives while the build has network.
