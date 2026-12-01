@@ -24,6 +24,7 @@ use allocative::Allocative;
 use bsmr_build_api::interpreter::rule_defs::context::init_action_has_content_based_path_default;
 use bsmr_build_api::interpreter::rule_defs::context::init_declare_output_has_content_based_path_default;
 use bsmr_build_api::spawner::BsmrSpawner;
+use bsmr_cli_proto::ConfigOverride;
 use bsmr_cli_proto::unstable_dice_dump_request::DiceDumpFormat;
 use bsmr_common::cas_digest::DigestAlgorithm;
 use bsmr_common::cas_digest::DigestAlgorithmFamily;
@@ -32,6 +33,7 @@ use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::config::parse_bsmrconfig_metadata;
 use bsmr_common::ignores::ignore_set::IgnoreSet;
 use bsmr_common::init::DaemonStartupConfig;
+use bsmr_common::init::RE_CLIENT_SECTION;
 use bsmr_common::init::SystemWarningConfig;
 use bsmr_common::init::Timeout;
 use bsmr_common::invocation_paths::InvocationPaths;
@@ -288,7 +290,18 @@ impl DaemonState {
             let fs = paths.project_root().clone();
 
             tracing::info!("Reading config...");
-            let legacy_cells = BsmrConfigBasedCells::parse_with_config_args(&fs, &[]).await?;
+            // The client resolved `[bsmr_re_client]` with the command's `--config` and
+            // `--config-file`, and the daemon's one RE connection must use exactly those values.
+            let re_client_args: Vec<ConfigOverride> = init_ctx
+                .daemon_startup_config
+                .re_client
+                .iter()
+                .map(|(key, value)| {
+                    ConfigOverride::flag_no_cell(&format!("{RE_CLIENT_SECTION}.{key}={value}"))
+                })
+                .collect();
+            let legacy_cells =
+                BsmrConfigBasedCells::parse_with_config_args(&fs, &re_client_args).await?;
 
             tracing::info!("Starting...");
 

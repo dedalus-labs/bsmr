@@ -333,7 +333,7 @@ def cxx_binary_impl(ctx: AnalysisContext) -> list[Provider]:
         link_group_info = link_group_info,
         auto_link_group_specs = get_auto_link_group_specs(ctx, link_group_info),
         prefer_stripped_objects = ctx.attrs.prefer_stripped_objects,
-        exe_allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs),
+        exe_allow_cache_upload = value_or(cxx_attrs_get_allow_cache_upload(ctx.attrs), False),
         extra_link_roots = linkables(ctx.attrs.link_group_deps),
         compiler_flags = ctx.attrs.compiler_flags,
         lang_compiler_flags = ctx.attrs.lang_compiler_flags,

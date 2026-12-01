@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -240,7 +246,7 @@ CxxRuleConstructorParams = record(
     # to be merged to bind the final outputs.
     extra_distributed_thin_lto_opt_outputs_merger = field(typing.Callable | None, None),
     # Whether to allow cache uploads for locally-executed actions (except for linking, see "exe_allow_cache_upload").
-    allow_cache_upload = field(bool, False),
+    allow_cache_upload = field([bool, None], None),
     # Whether to allow cache uploads for locally-linked executables.
     exe_allow_cache_upload = field(bool, False),
     # Extra shared library interfaces to propagate, eg from mixed Swift libraries.

@@ -13,7 +13,6 @@ root = .
 [bsmr_re_client]
 # Local self-hosted BuildBuddy endpoint.
 address = grpc://127.0.0.1:1985
-tls = false
 
 # For BuildBuddy Cloud, comment out the lines above and uncomment these:
 # address = $BUILDBUDDY_ENDPOINT
