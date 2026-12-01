@@ -43,7 +43,8 @@ pub(crate) fn handle_fresh_go(state: &AgentState) -> Result<Value, (i32, String)
     fs::create_dir_all(&home).map_err(|e| (-32603, format!("create {home}: {e}")))?;
 
     let mut clone = Command::new("git");
-    clone.args(["clone", "--quiet", GO_ORIGIN, &checkout]);
+    // A local clone hardlinks object files, which some container filesystems refuse.
+    clone.args(["clone", "--quiet", "--no-local", GO_ORIGIN, &checkout]);
     let cloned = step(clone, Duration::from_secs(AUX_TIMEOUT_SECS))?;
     let build = if cloned.get("exit_code") == Some(&json!(0)) {
         let mut cmd = bsmr(&checkout, &home);
