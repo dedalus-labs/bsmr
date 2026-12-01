@@ -237,8 +237,16 @@ impl<T: StreamingCommand> BsmrSubcommand for T {
             let mut connect_options = if T::existing_only() {
                 BsmrdConnectOptions::ExistingOnly
             } else {
-                let mut req =
-                    DaemonConstraintsRequest::new(ctx.immediate_config, T::trace_io(&self))?;
+                let config_overrides = self.build_config_opts().config_overrides(
+                    matches,
+                    ctx.immediate_config,
+                    &ctx.working_dir,
+                )?;
+                let mut req = DaemonConstraintsRequest::new(
+                    ctx.immediate_config,
+                    T::trace_io(&self),
+                    &config_overrides,
+                )?;
                 ctx.restarter.apply_to_constraints(&mut req);
                 BsmrdConnectOptions::Options(BsmrdConnectDaemonOptions { constraints: req })
             };

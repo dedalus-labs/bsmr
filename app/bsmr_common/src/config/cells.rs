@@ -305,14 +305,16 @@ impl BsmrConfigBasedCells {
             .or_else(|| root_config.get_section("repositories"));
         if let Some(repositories) = repositories {
             for (alias, alias_path) in repositories.iter() {
+                // Every cell lives in the project, which is what makes paths project-relative.
                 let alias_path = CellRootPathBuf::new(
                     root_path.as_project_relative_path()
                         .join_normalized(RelativePath::unchecked_new(alias_path.as_str()))
                         .with_bsmr_error_context(|| {
                             format!(
-                                "expected alias path to be a relative path, but found `{}` for `{}`",
-                                alias_path.as_str(),
+                                "cell `{}` points at `{}`, which is outside the project root; \
+                                 cells must be directories inside the project",
                                 alias,
+                                alias_path.as_str(),
                             )
                         })?
                 );
@@ -491,8 +493,14 @@ impl BsmrConfigBasedCells {
     }
 }
 
+/// Name of the user config file inside `~/.bsmr`.
+const USER_CONFIG_FILE: &str = "config";
+
 fn get_external_bsmrconfig_paths() -> bsmr_error::Result<Vec<ConfigPath>> {
-    let mut bsmrconfig_paths: Vec<ConfigPath> = Vec::new();
+    // The user's own settings, such as a remote cache, apply to every project and lose to
+    // each project's `.bsmr`. A missing file is skipped like any other config file.
+    let user_config = crate::invocation_roots::home_bsmr_dir()?.as_path().join(USER_CONFIG_FILE);
+    let mut bsmrconfig_paths = vec![ConfigPath::Global(AbsPath::new(&user_config)?.to_owned())];
 
     let extra_external_config =
         bsmr_env!("BSMR_TEST_EXTRA_EXTERNAL_CONFIG", applicability = testing)?;

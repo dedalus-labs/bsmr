@@ -249,10 +249,13 @@ async fn sync_module(
     }
     let project_root = ctx.paths()?.project_root();
     let pinned = go_toolchain::module_pin(&root)?;
-    // The pin in go.mod is exact, so recording its official metadata on first use is the
-    // same step `bsmr go toolchain` takes, and a fresh checkout builds without it.
-    let lock =
-        go_toolchain::select_metadata(&go_sdk_metadata_directory()?, pinned.version()).await?;
+    // A check never writes, so it verifies the recorded pin. A write records the pin's official
+    // metadata on first use, the step `bsmr go toolchain` takes, so a fresh checkout builds.
+    let directory = go_sdk_metadata_directory()?;
+    let lock = match mode {
+        SyncMode::Check => go_toolchain::require_metadata(&directory, pinned.version())?,
+        SyncMode::Write => go_toolchain::select_metadata(&directory, pinned.version()).await?,
+    };
     let host_target = GoTarget::host()?;
     if cgo && target != host_target {
         return Err(GoCommandError::CrossCgoTarget.into());
