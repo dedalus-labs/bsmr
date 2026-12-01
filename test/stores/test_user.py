@@ -233,3 +233,22 @@ def test_action_store_preserves_pinned_entry_during_collection(project: Project)
     project.run("targets", target)
     assert not manifest.exists()
     assert project.action_store_bytes() <= 100
+
+
+def test_action_store_collects_interrupted_writes(project: Project) -> None:
+    """An abandoned temporary cache file is removed while unrelated files remain."""
+    payload = (project.root / "payload.txt").read_bytes()
+    assert project.build("root//:copy").read_bytes() == payload
+    (manifest,) = project.action_manifests()
+    project.run("kill")
+
+    interrupted = manifest.with_name(f"{manifest.name}.tmp.1.0")
+    unrelated = manifest.with_name(f"{manifest.name}.tmp.keep")
+    interrupted.write_bytes(b"partial write")
+    unrelated.write_bytes(b"keep")
+
+    project.run("clean")
+    assert project.build("root//:copy").read_bytes() == payload
+    assert not interrupted.exists()
+    assert unrelated.read_bytes() == b"keep"
+    assert project.last_executor() == "Cache"
