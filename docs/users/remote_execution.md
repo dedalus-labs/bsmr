@@ -124,6 +124,10 @@ Bessemer hashes artifacts with `SHA256` by default. To select another algorithm 
 digest_algorithms = SHA256
 ```
 
+## Sharing cache hits across machines
+
+An action digest includes its output paths, and every output path contains the [isolation dir](../concepts/glossary.md#isolation-dir). Two machines share remote cache hits only when they build with the same isolation dir. Leave `--isolation-dir` unset on developer machines and in CI, or set it to the same name everywhere.
+
 ## Execution platform configuration
 
 When `[build] execution_platforms` is unset or set to `prelude//platforms:default`, Bessemer automatically enables `remote_cache_enabled = True` and `allow_cache_uploads = True` whenever `[bsmr_re_client]` configures an endpoint address.
