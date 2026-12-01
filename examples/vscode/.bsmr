@@ -31,5 +31,4 @@ execution_platforms = root//bsmr_utils/platforms:default
 action_cache_address = grpc://localhost:8980
 engine_address = grpc://localhost:8980
 cas_address = grpc://localhost:8980
-tls = false
 instance_name = fuse

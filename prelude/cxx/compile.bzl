@@ -1790,7 +1790,7 @@ def _filter_precompile_argsfile_anon_impl(ctx: AnalysisContext):
 _filter_precompile_argsfile_anon_rule = anon_rule(
     impl = _filter_precompile_argsfile_anon_impl,
     attrs = {
-        "allow_cache_upload": attrs.bool(),
+        "allow_cache_upload": attrs.option(attrs.bool(), default = None),
         "src": attrs.source(),
         "_cxx_toolchain": attrs.dep(),
     },

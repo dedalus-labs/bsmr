@@ -14,6 +14,7 @@
  * above-listed licenses.
  */
 
+use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -506,6 +507,9 @@ impl HealthCheckConfig {
     }
 }
 
+/// The config section that configures the remote execution client.
+pub const RE_CLIENT_SECTION: &str = "bsmr_re_client";
+
 /// Configurations that are used at startup by the daemon. Those are actually read by the client,
 /// and passed on to the daemon.
 ///
@@ -531,6 +535,10 @@ pub struct DaemonStartupConfig {
     pub retained_event_logs: usize,
     pub macos_qos_class: Option<String>,
     pub daemon_idle_timeout_s: Option<u64>,
+    /// `[bsmr_re_client]` as the client resolved it, including `--config` and `--config-file`.
+    /// The daemon builds its one remote execution connection from these values, so a command
+    /// that changes them gets a daemon started with them.
+    pub re_client: BTreeMap<String, String>,
 }
 
 impl DaemonStartupConfig {
@@ -621,6 +629,15 @@ impl DaemonStartupConfig {
                     from_config
                 }
             },
+            re_client: config
+                .get_section(RE_CLIENT_SECTION)
+                .map(|section| {
+                    section
+                        .iter()
+                        .map(|(key, value)| (key.to_owned(), value.as_str().to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default(),
             daemon_idle_timeout_s: config.parse(BsmrconfigKeyRef {
                 section: "bsmr",
                 property: "daemon_idle_timeout_s",
@@ -652,6 +669,7 @@ impl DaemonStartupConfig {
             retained_event_logs: DEFAULT_RETAINED_EVENT_LOGS,
             macos_qos_class: None,
             daemon_idle_timeout_s: None,
+            re_client: BTreeMap::new(),
         }
     }
 }
