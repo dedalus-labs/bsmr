@@ -7,8 +7,6 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 rust_library(
     name = "bsmr_events",
     srcs = glob(
@@ -16,14 +14,6 @@ rust_library(
     ),
     autocargo = {
         "cargo_toml_config": {
-            "dependencies_override": {
-                "dependencies": {
-                    "fbinit": {
-                        "path": None,
-                        "version": "0.2",
-                    },
-                },
-            },
             "extra_bsmr_dependencies": {
                 "dependencies": [
                     (None, "//common/rust/shed/hostcaps:hostcaps"),
@@ -41,9 +31,7 @@ rust_library(
         "bsmr_build//third-party/rust:hostname",
         "bsmr_build//third-party/rust:is_proc_translated",
         "bsmr_build//third-party/rust:pin-project",
-        # @oss-disable[end= ]: "bsmr_build//third-party/rust:prost",
         "bsmr_build//third-party/rust:serde",
-        # @oss-disable[end= ]: "bsmr_build//third-party/rust:serde_json",
         "bsmr_build//third-party/rust:smallvec",
         "bsmr_build//third-party/rust:tokio",
         "bsmr_build//third-party/rust:uuid",
@@ -58,12 +46,6 @@ rust_library(
         "root//app/bsmr_wrapper_common:bsmr_wrapper_common",
         "root//packages/rust/gazebo/dupe:dupe",
         "root//packages/rust/gazebo/gazebo:gazebo",
-        # @oss-disable[end= ]: "//common/rust/devserver_fingerprint/devserver_fingerprint:devserver_fingerprint",
-        "bsmr_build//third-party/rust:fbinit",
-        # @oss-disable[end= ]: "//common/rust/shed/hostcaps:hostcaps",
-        # @oss-disable[end= ]: "//common/rust/user:user",
-        # @oss-disable[end= ]: "//devx_www/cross_env_session_id:cross_env_session_id",
-        # @oss-disable[end= ]: "//devx_www/devx_session_id_rust:devx_session_id",
     ] + select({
         "DEFAULT": [],
         "ovr_config//os:linux": [

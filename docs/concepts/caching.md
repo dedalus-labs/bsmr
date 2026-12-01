@@ -58,12 +58,14 @@ to relocate it. Every hit validates the complete object closure. An action
 result becomes visible only after all referenced objects are atomically
 published.
 
-Bessemer collects orphaned objects and oldest action results while the daemon
-initializes its configured digest policy. The default budget is ten percent of
+Bessemer collects orphaned objects and oldest action results when the daemon
+initializes and after commands whose publications exceed the configured byte
+budget. The default budget is ten percent of
 the backing disk, rounded down to 5 GiB and clamped between 10 and 100 GiB. Set
 `BSMR_LOCAL_CACHE_MAX_BYTES` to an exact byte count to override it. Collection
 locks the cache against concurrent reads and publications, removes action roots
-before their now-unreachable objects, and fails on malformed metadata.
+before their now-unreachable objects, skips entries pinned by active builds,
+and fails on malformed metadata.
 
 Restoration copies cached objects into writable outputs by default. Set
 `BSMR_LOCAL_CACHE_MATERIALIZATION=reflink` to require filesystem copy-on-write

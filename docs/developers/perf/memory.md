@@ -100,9 +100,8 @@ extracting a specific stack see the other scripts in that directory.
 ## Demangling Rust v0 names
 
 `c++filt` does not handle Rust v0 (`_R…`) names, even with `--format=rust`.
-Use `rustfilt`. Inside fbsource it lives at
-`fbsource/third-party/rust/tools/rustfilt`. The included scripts auto-detect
-it.
+Use `rustfilt` (`cargo install rustfilt`). The included scripts find it on
+`PATH`.
 
 `.llvm.NNN` suffixes (LLVM-added for inlined functions) sometimes cause
 rustfilt to leave a frame undemangled even though it can demangle the

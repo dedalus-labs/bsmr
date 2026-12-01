@@ -6,8 +6,6 @@
 
 load("@root//tools/testing/completion/rpm-download:packages.bzl", "download_rpm")
 
-oncall("build_infra")
-
 download_rpm(
     name = "zsh",
     rpm_name = "zsh.x86_64",

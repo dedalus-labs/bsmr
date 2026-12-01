@@ -17,7 +17,6 @@
 use std::fs::File;
 use std::sync::OnceLock;
 
-use bsmr_core::bsmr_env;
 use bsmr_error::BsmrErrorContext;
 use bsmr_error::ErrorTag;
 use object::Object;
@@ -92,23 +91,18 @@ impl BsmrVersion {
             )
         })?;
 
-        let (internal_exe_hash, internal_exe_hash_kind) = if let Some(internal_exe_hash) =
-            Self::extract_unique_id(&file_object)
-        {
-            (internal_exe_hash, "<build-id>")
-        } else {
-            if !(bsmr_core::is_open_source() || bsmr_env!("BSMR_IGNORE_VERSION_EXTRACTION_FAILURE", type=bool, default=false, applicability=testing).unwrap_or(false)) {
-                let _ignored = crate::eprintln!(
-                    "version extraction failed. This indicates an issue with the bsmr release, will fallback to binary hash"
-                );
-            }
-            (Self::hash_binary(&mut file)?, "<exe-hash>")
-        };
+        let internal_exe_hash =
+            if let Some(internal_exe_hash) = Self::extract_unique_id(&file_object) {
+                internal_exe_hash
+            } else {
+                Self::hash_binary(&mut file)?
+            };
 
         let version = if let Some(version) = bsmr_build_info::revision() {
             version.to_owned()
         } else {
-            format!("{internal_exe_hash} {internal_exe_hash_kind}")
+            let short_id = &internal_exe_hash[..internal_exe_hash.len().min(12)];
+            format!("{}-dev+{short_id}", bsmr_build_info::release_version())
         };
 
         Ok(BsmrVersion {

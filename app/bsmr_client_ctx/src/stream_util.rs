@@ -113,14 +113,14 @@ impl<'a, T> ForwardingState<'a, T> {
                             Err(..) => ForwardingStateTransition::RxClosed,
                         },
                         _ = tokio::time::sleep(Duration::from_secs(90)) => {
-                            let _ignored = soft_error!(
+                            drop(soft_error!(
                                 "stream_util_buffered_item_waiting_for_permit",
                                 bsmr_error::bsmr_error!(
                                     bsmr_error::ErrorTag::Tier0,
                                     "Buffered stdin item has been waiting 90 seconds for request-stream capacity"
                                 ),
                                 quiet: true
-                            );
+                            ));
                             ForwardingStateTransition::Next(ForwardingState::HaveItem {
                                 item,
                                 logged_wait: true,
@@ -200,7 +200,7 @@ where
         }
 
         if let Some(hangup) = hangup() {
-            let _ignored = tx.send(hangup).await;
+            drop(tx.send(hangup).await);
         }
 
         let out = if let Some((timeout, out)) = hangup_timeout() {

@@ -18,6 +18,8 @@ use bsmr_util::late_binding::LateBinding;
 
 #[cfg(not(bsmr_build))]
 const RELEASE_VERSION: &str = include_str!("../../../VERSION");
+#[cfg(bsmr_build)]
+const RELEASE_VERSION: &str = include_str!("VERSION");
 
 pub struct BsmrBuildInfo {
     pub revision: Option<&'static str>,
@@ -27,7 +29,12 @@ pub struct BsmrBuildInfo {
 
 pub static BSMR_BUILD_INFO: LateBinding<BsmrBuildInfo> = LateBinding::new("BSMR_BUILD_INFO");
 
-/// Get the externally supplied revision or the canonical Cargo release version.
+/// Returns the canonical release version from `VERSION`.
+pub fn release_version() -> &'static str {
+    RELEASE_VERSION.trim()
+}
+
+/// Get the externally supplied revision or the Cargo build version.
 pub fn revision() -> Option<&'static str> {
     let revision = BSMR_BUILD_INFO
         .get()
@@ -35,7 +42,11 @@ pub fn revision() -> Option<&'static str> {
         .and_then(|i| i.revision)
         .filter(|s| !s.is_empty());
     #[cfg(not(bsmr_build))]
-    let revision = revision.or(Some(RELEASE_VERSION.trim()));
+    let revision = revision.or_else(|| {
+        option_env!("BSMR_BUILD_VERSION")
+            .filter(|s| !s.is_empty())
+            .or(Some(release_version()))
+    });
     revision
 }
 
@@ -50,15 +61,7 @@ pub fn win_internal_version() -> Option<&'static str> {
 
 /// Get the time at which this binary was built, if available.
 pub fn time_iso8601() -> Option<&'static str> {
-    #[cfg(fbcode_build)]
-    {
-        Some(build_info::BuildInfo::get_time_iso8601())
-    }
-
-    #[cfg(not(fbcode_build))]
-    {
-        None
-    }
+    None
 }
 
 /// A timestamp for this release. Notionally this is similar to time_iso8601, except a) the format
@@ -74,7 +77,7 @@ pub fn release_timestamp() -> Option<&'static str> {
         .filter(|s| !s.is_empty())
 }
 
-#[cfg(all(test, not(bsmr_build)))]
+#[cfg(test)]
 mod tests {
     use super::RELEASE_VERSION;
 

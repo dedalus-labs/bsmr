@@ -24,25 +24,26 @@ use allocative::Allocative;
 use bsmr_build_api::interpreter::rule_defs::context::init_action_has_content_based_path_default;
 use bsmr_build_api::interpreter::rule_defs::context::init_declare_output_has_content_based_path_default;
 use bsmr_build_api::spawner::BsmrSpawner;
+use bsmr_cli_proto::ConfigOverride;
 use bsmr_cli_proto::unstable_dice_dump_request::DiceDumpFormat;
 use bsmr_common::cas_digest::DigestAlgorithm;
 use bsmr_common::cas_digest::DigestAlgorithmFamily;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
+use bsmr_common::config::key::BsmrconfigKeyRef;
+use bsmr_common::config::parse_bsmrconfig_metadata;
 use bsmr_common::ignores::ignore_set::IgnoreSet;
 use bsmr_common::init::DaemonStartupConfig;
+use bsmr_common::init::RE_CLIENT_SECTION;
 use bsmr_common::init::SystemWarningConfig;
 use bsmr_common::init::Timeout;
 use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_common::io::IoProvider;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
-use bsmr_common::legacy_configs::parse_bsmrconfig_metadata;
 use bsmr_common::sqlite::sqlite_db::SqliteDb;
 use bsmr_common::sqlite::sqlite_db::SqliteIdentity;
 use bsmr_core::bsmr_env;
 use bsmr_core::cells::name::CellName;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
-use bsmr_core::is_open_source;
 use bsmr_core::rollout_percentage::RolloutPercentage;
 use bsmr_core::tag_result;
 use bsmr_error::BsmrErrorContext;
@@ -61,6 +62,7 @@ use bsmr_execute::materialize::materializer::Materializer;
 use bsmr_execute::re::manager::ReConnectionManager;
 use bsmr_execute_impl::executors::local::ForkserverAccess;
 use bsmr_execute_impl::executors::namespace::NamespaceCache;
+use bsmr_execute_impl::executors::seatbelt::SeatbeltCache;
 use bsmr_execute_impl::materializers::deferred::AccessTimesUpdates;
 use bsmr_execute_impl::materializers::deferred::DeferredMaterializer;
 use bsmr_execute_impl::materializers::deferred::DeferredMaterializerConfigs;
@@ -106,9 +108,6 @@ use crate::daemon::tenting_provider::create_tenting_acl_provider;
 /// For a bsmrd process there is a single DaemonState created at startup and never destroyed.
 #[derive(Allocative)]
 pub struct DaemonState {
-    #[allocative(skip)]
-    fb: fbinit::FacebookInit,
-
     pub paths: InvocationPaths,
 
     /// This holds the main data shared across different commands.
@@ -154,6 +153,10 @@ pub struct DaemonStateData {
     /// Retains one private namespace runtime across commands without trusting source paths.
     #[allocative(skip)]
     pub(crate) namespace_cache: Arc<NamespaceCache>,
+
+    /// Retains one verified macOS Seatbelt probe across commands.
+    #[allocative(skip)]
+    pub(crate) seatbelt_cache: Arc<SeatbeltCache>,
 
     /// Whether to consult the offline-cache bsmr-out dir for network action
     /// outputs prior to running them. If no cached output exists, the action
@@ -217,6 +220,16 @@ pub struct DaemonStateData {
     #[allocative(skip)]
     pub named_semaphores_for_run_actions: Arc<NamedSemaphores>,
 
+    /// Machine-wide local action cache shared across commands in this daemon.
+    pub local_action_cache: Arc<LocalActionCache>,
+
+    /// Configured byte budget for the machine-wide local action cache.
+    pub local_action_cache_max_bytes: u64,
+
+    /// Active digest configuration used when collecting local cache closures.
+    #[allocative(skip)]
+    pub digest_config: DigestConfig,
+
     pub bsmrconfig_metadata: StdBsmrHashMap<String, String>,
 }
 
@@ -233,7 +246,6 @@ impl DaemonStateData {
 
 impl DaemonState {
     pub(crate) async fn new(
-        fb: fbinit::FacebookInit,
         paths: InvocationPaths,
         init_ctx: BsmrdServerInitPreferences,
         rt: &Handle,
@@ -243,7 +255,6 @@ impl DaemonState {
         daemon_id: DaemonId,
     ) -> Result<Self, bsmr_error::Error> {
         let data = Self::init_data(
-            fb,
             paths.clone(),
             init_ctx,
             rt,
@@ -260,7 +271,6 @@ impl DaemonState {
         tracing::info!("Daemon state is ready.");
 
         let state = DaemonState {
-            fb,
             paths,
             data,
             working_directory,
@@ -271,7 +281,6 @@ impl DaemonState {
     // Creates the initial DaemonStateData.
     // Starts up the watchman query.
     async fn init_data(
-        fb: fbinit::FacebookInit,
         paths: InvocationPaths,
         init_ctx: BsmrdServerInitPreferences,
         rt: &Handle,
@@ -292,7 +301,18 @@ impl DaemonState {
             let fs = paths.project_root().clone();
 
             tracing::info!("Reading config...");
-            let legacy_cells = BsmrConfigBasedCells::parse_with_config_args(&fs, &[]).await?;
+            // The client resolved `[bsmr_re_client]` with the command's `--config` and
+            // `--config-file`, and the daemon's one RE connection must use exactly those values.
+            let re_client_args: Vec<ConfigOverride> = init_ctx
+                .daemon_startup_config
+                .re_client
+                .iter()
+                .map(|(key, value)| {
+                    ConfigOverride::flag_no_cell(&format!("{RE_CLIENT_SECTION}.{key}={value}"))
+                })
+                .collect();
+            let legacy_cells =
+                BsmrConfigBasedCells::parse_with_config_args(&fs, &re_client_args).await?;
 
             tracing::info!("Starting...");
 
@@ -304,13 +324,8 @@ impl DaemonState {
             let default_digest_algorithm =
                 bsmr_env!("BSMR_DEFAULT_DIGEST_ALGORITHM", type=DigestAlgorithmFamily)?;
 
-            let default_digest_algorithm = default_digest_algorithm.unwrap_or_else(|| {
-                if bsmr_core::is_open_source() {
-                    DigestAlgorithmFamily::Sha256
-                } else {
-                    DigestAlgorithmFamily::Sha1
-                }
-            });
+            let default_digest_algorithm =
+                default_digest_algorithm.unwrap_or(DigestAlgorithmFamily::Sha256);
 
             let digest_algorithms = init_ctx
                 .daemon_startup_config
@@ -340,7 +355,7 @@ impl DaemonState {
                     .bsmr_error_context("Error initializing DigestConfig")?;
 
             // TODO(rafaelc): merge configs from all cells once they are consistent
-            let static_metadata = Arc::new(RemoteExecutionStaticMetadata::from_legacy_config(
+            let static_metadata = Arc::new(RemoteExecutionStaticMetadata::from_bsmr_config(
                 root_config,
             )?);
 
@@ -370,22 +385,12 @@ impl DaemonState {
                     Arc::new(BsmrBlockingExecutor::default_concurrency(fs.dupe())?)
                 };
 
-            let cache_collection = (blocking_executor.dupe() as Arc<dyn BlockingExecutor>)
-                .execute_io_inline(move || {
-                    let cache = LocalActionCache::open()?;
-                    cache.collect(cache.policy()?.max_bytes, false, digest_config)
-                })
-                .await?;
-            tracing::info!(
-                removed_action_results = cache_collection.removed_action_results,
-                removed_blobs = cache_collection.removed_blobs,
-                removed_bytes = cache_collection.removed_bytes,
-                remaining_bytes = cache_collection.remaining_bytes,
-                "collected local action cache"
-            );
+            let local_action_cache = Arc::new(LocalActionCache::open()?);
+            let local_action_cache_max_bytes = local_action_cache.policy()?.max_bytes;
 
             let cache_dir_path = paths.cache_dir_path();
             let valid_cache_dirs = paths.valid_cache_dirs();
+            let tmp_dir_path = paths.tmp_dir();
 
             let deferred_materializer_configs = {
                 let defer_write_actions = root_config
@@ -475,30 +480,44 @@ impl DaemonState {
             let eager_materialization_enabled =
                 deferred_materializer_configs.eager_materialization_enabled;
 
-            let use_eden_thrift_read = root_config
-                .parse(BsmrconfigKeyRef {
-                    section: "bsmr",
-                    property: "use_eden_thrift_read",
-                })?
-                .unwrap_or(cfg!(any(target_os = "macos", target_os = "windows")));
-
             tracing::info!("Creating materializer...");
             let (io, _, (materializer_db, materializer_state), incremental_db_state) =
                 futures::future::try_join4(
                     create_io_provider(
-                        fb,
                         fs.dupe(),
-                        root_config,
                         digest_config.cas_digest_config(),
                         init_ctx.enable_trace_io,
-                        use_eden_thrift_read,
                     ),
                     (blocking_executor.dupe() as Arc<dyn BlockingExecutor>).execute_io_inline(
                         || {
                             // Using `execute_io_inline` is just out of convenience.
                             // It doesn't really matter what's used here since there's no IO-heavy
                             // operations on daemon startup
-                            delete_unknown_disk_state(&cache_dir_path, &valid_cache_dirs)
+                            delete_unknown_disk_state(&cache_dir_path, &valid_cache_dirs)?;
+                            let report = bsmr_common::state_gc::maintain_state_root(
+                                fs.root(),
+                                &tmp_dir_path,
+                            )?;
+                            tracing::info!(
+                                removed_tmp_entries = report.removed_tmp_entries,
+                                removed_checkouts = report.removed_checkouts,
+                                removed_http_blobs = report.removed_http_blobs,
+                                reclaimed_bytes = report.reclaimed_bytes,
+                                "maintained user state root"
+                            );
+                            let cache_collection = local_action_cache.collect(
+                                local_action_cache_max_bytes,
+                                false,
+                                digest_config,
+                            )?;
+                            tracing::info!(
+                                removed_action_results = cache_collection.removed_action_results,
+                                removed_blobs = cache_collection.removed_blobs,
+                                removed_bytes = cache_collection.removed_bytes,
+                                remaining_bytes = cache_collection.remaining_bytes,
+                                "collected local action cache"
+                            );
+                            Ok(())
                         },
                     ),
                     maybe_initialize_materializer_sqlite_db(
@@ -531,7 +550,6 @@ impl DaemonState {
                 materializer_db.as_ref().map(|d| d.identity().clone());
 
             let re_client_manager = Arc::new(ReConnectionManager::new(
-                fb,
                 false,
                 10,
                 static_metadata.dupe(),
@@ -573,7 +591,7 @@ impl DaemonState {
             .await?;
 
             tracing::info!("Creating tenting ACL provider...");
-            let tenting_acl_provider = create_tenting_acl_provider(fb, paths.project_root());
+            let tenting_acl_provider = create_tenting_acl_provider(paths.project_root());
 
             tracing::info!("Constructing DICE...");
             let dice = init_ctx
@@ -582,7 +600,6 @@ impl DaemonState {
 
             tracing::info!("Creating file watcher...");
             let file_watcher = <dyn FileWatcher>::new(
-                fb,
                 paths.project_root(),
                 root_config,
                 cells.dupe(),
@@ -645,16 +662,10 @@ impl DaemonState {
                 ),
                 format!("paranoid:{}", paranoid.is_some()),
                 format!("remote-dep-files:{}", remote_dep_files_enabled),
-                #[cfg(fbcode_build)]
-                format!(
-                    "respect-file-symlinks:{}",
-                    static_metadata.respect_file_symlinks
-                ),
                 format!(
                     "disable-eager-write-dispatch-v2:{}",
                     disable_eager_write_dispatch,
                 ),
-                format!("use-eden-thrift-read:{}", use_eden_thrift_read),
                 format!("memory_tracker-enabled:{}", memory_tracker.is_some()),
                 format!("action-freezing-enabled:{}", action_freezing_enabled),
                 format!("has-cgroup:{}", memory_tracker.is_some()),
@@ -690,6 +701,7 @@ impl DaemonState {
                 materializer,
                 forkserver,
                 namespace_cache: Arc::new(NamespaceCache::default()),
+                seatbelt_cache: Arc::new(SeatbeltCache::default()),
                 use_network_action_output_cache,
                 disk_state_options,
                 start_time: std::time::Instant::now(),
@@ -707,6 +719,9 @@ impl DaemonState {
                 daemon_id: daemon_id.dupe(),
                 daemon_originating_cgroup: init_ctx.daemon_originating_cgroup,
                 named_semaphores_for_run_actions: Arc::new(NamedSemaphores::new()),
+                local_action_cache,
+                local_action_cache_max_bytes,
+                digest_config,
                 bsmrconfig_metadata: parse_bsmrconfig_metadata(root_config),
             }))
         };
@@ -795,7 +810,6 @@ impl DaemonState {
         dispatcher.instant_event(bsmr_data::IoProviderInfo { eden_version });
 
         Ok(BaseServerCommandContext {
-            _fb: self.fb,
             project_root: self.paths.project_root().clone(),
             events: dispatcher,
             daemon: data.dupe(), // FIXME: Remove the duplicative fields.
@@ -834,55 +848,6 @@ impl DaemonState {
     }
 
     pub fn validate_output_mount(&self) -> bsmr_error::Result<()> {
-        #[cfg(fbcode_build)]
-        {
-            use bsmr_core::soft_error;
-            use bsmr_fs::error::IoResultExt;
-            use bsmr_fs::fs_util;
-
-            let project_root = self.paths.project_root().root();
-            if !detect_eden::is_eden(project_root.to_path_buf())? {
-                return Ok(());
-            }
-
-            let output_root = project_root.join(InvocationPaths::output_dir_prefix());
-
-            if let Some(output_root_meta) = fs_util::symlink_metadata_if_exists(output_root)? {
-                // If bsmr-out is a symlink, we'll be happy with that.
-                if output_root_meta.is_symlink() {
-                    return Ok(());
-                }
-
-                // If we are on UNIX, then bsmr-out could also be on a different device from the repo.
-                // We don't check which kind of device, we just assume it's not mounted completely
-                // wrong.
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-
-                    let project_device = fs_util::symlink_metadata(project_root)
-                        .categorize_internal()?
-                        .dev();
-                    let output_device = output_root_meta.dev();
-
-                    if project_device != output_device {
-                        return Ok(());
-                    }
-                }
-            }
-
-            soft_error!(
-                "eden_output",
-                bsmr_error::bsmr_error!(
-                    bsmr_error::ErrorTag::Environment,
-                    "Bsmr is running in an Eden repository, but `bsmr-out` is not redirected. \
-                     This will likely lead to failed or slow builds. \
-                     To remediate, run `eden redirect fixup`."
-                ),
-                quiet:false
-            )?;
-        }
-
         Ok(())
     }
 }
@@ -892,23 +857,6 @@ fn convert_algorithm_kind(kind: DigestAlgorithmFamily) -> bsmr_error::Result<Dig
         DigestAlgorithmFamily::Sha1 => DigestAlgorithm::Sha1,
         DigestAlgorithmFamily::Sha256 => DigestAlgorithm::Sha256,
         DigestAlgorithmFamily::Blake3 => DigestAlgorithm::Blake3,
-        DigestAlgorithmFamily::Blake3Keyed => {
-            #[cfg(fbcode_build)]
-            {
-                DigestAlgorithm::Blake3Keyed
-            }
-
-            #[cfg(not(fbcode_build))]
-            {
-                // We probably should just add it as a separate bsmrconfig, there is
-                // zero reason not to.
-                return Err(bsmr_error::bsmr_error!(
-                    bsmr_error::ErrorTag::Input,
-                    "{} is not supported in the open source build",
-                    kind
-                ));
-            }
-        }
     })
 }
 
@@ -921,11 +869,7 @@ const DEFAULT_READ_TIMEOUT_MS: u64 = 10000;
 async fn http_client_from_startup_config(
     config: &DaemonStartupConfig,
 ) -> bsmr_error::Result<HttpClientBuilder> {
-    let mut builder = if is_open_source() {
-        HttpClientBuilder::oss().await?
-    } else {
-        HttpClientBuilder::internal().await?
-    };
+    let mut builder = HttpClientBuilder::oss().await?;
     builder.with_max_redirects(config.http.max_redirects.unwrap_or(DEFAULT_MAX_REDIRECTS));
     builder.with_http2(config.http.http2);
     builder.with_max_concurrent_requests(config.http.max_concurrent_requests);
@@ -961,7 +905,7 @@ async fn http_client_from_startup_config(
 #[cfg(test)]
 mod tests {
 
-    use bsmr_common::legacy_configs::configs::testing::parse;
+    use bsmr_common::config::configs::testing::parse;
     use indoc::indoc;
 
     use super::*;
@@ -972,10 +916,6 @@ mod tests {
         let builder =
             http_client_from_startup_config(&DaemonStartupConfig::testing_empty()).await?;
         assert_eq!(DEFAULT_MAX_REDIRECTS, builder.max_redirects().unwrap());
-        assert_eq!(
-            builder.supports_vpnless(),
-            bsmr_certs::certs::supports_vpnless()
-        );
         assert_eq!(
             Some(Duration::from_millis(DEFAULT_CONNECT_TIMEOUT_MS)),
             builder.connect_timeout()

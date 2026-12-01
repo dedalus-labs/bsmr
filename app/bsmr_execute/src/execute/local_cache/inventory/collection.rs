@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use super::CacheEntry;
 use super::cache_entries;
@@ -17,7 +16,6 @@ use super::read_action_result;
 use super::temporary_entries;
 use crate::digest_config::DigestConfig;
 use crate::execute::local_cache::LocalActionCache;
-use crate::execute::local_cache::LocalActionPin;
 use crate::execute::local_cache::io_error;
 
 /// Reports the exact entries selected or removed by one collection pass.
@@ -34,13 +32,13 @@ struct ActionRecord {
     entry: CacheEntry,
     paths: HashSet<PathBuf>,
     complete: bool,
-    pin: Option<Arc<LocalActionPin>>,
+    pinned: bool,
 }
 
 impl ActionRecord {
     /// Reports an action pinned by another process or deferred materialization.
     fn is_pinned(&self) -> bool {
-        self.pin.is_none()
+        self.pinned
     }
 }
 
@@ -66,7 +64,7 @@ impl LocalActionCache {
         let mut records = Vec::with_capacity(actions.len());
         let mut references = HashMap::<PathBuf, u64>::new();
         for entry in actions {
-            let pin = self.try_collect_action_path(&entry.path)?;
+            let pinned = self.is_action_pinned(&entry.path)?;
             let closure = self.result_closure(&read_action_result(&entry.path)?, digest_config)?;
             for path in &closure.paths {
                 *references.entry(path.clone()).or_default() += 1;
@@ -75,7 +73,7 @@ impl LocalActionCache {
                 entry,
                 paths: closure.paths,
                 complete: closure.complete,
-                pin,
+                pinned,
             });
         }
 
@@ -134,6 +132,7 @@ impl LocalActionCache {
                 &temporary.iter().map(|entry| entry.path.clone()).collect(),
                 "remove interrupted cache write",
             )?;
+            self.record_collected_bytes(remaining_bytes);
         }
         let removed_bytes = removed_actions
             .iter()

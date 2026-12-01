@@ -29,7 +29,6 @@ ThirdPartyBuild = record(
 
 # Work-around for bsmr bug causing "transitive values must be of the same
 # transitive set type" errors:
-# https://fb.prod.workplace.com/groups/bsmrusers/posts/3637287806527574/
 ThirdPartyBuildTSet = transitive_set()
 ThirdPartyBuildInfo = provider(
     fields = {

@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -15,9 +21,6 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
-# @oss-disable[end= ]: from ..meta_only.codesign_rust.check_adhoc_signature import (
-    # @oss-disable[end= ]: read_signature_info,
-# @oss-disable[end= ]: )
 from .apple_platform import ApplePlatform
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
@@ -72,8 +75,6 @@ def is_fast_adhoc_codesign_allowed(probe_enabled: bool) -> bool:
             )
             return False
         return True
-    # @oss-disable[end= ]: if probe_enabled:
-        # @oss-disable[end= ]: return True
     _LOGGER.info(f"Running on {sys.platform}, fast adhoc signing not allowed")
     return False
 
@@ -135,9 +136,6 @@ def _read_signature_info(
     """
     if sys.platform == "darwin":
         return _read_signature_info_macos(path, platform, check_entitlements)
-    # @oss-disable[end= ]: elif sys.platform == "linux":
-        # @oss-disable[end= ]: binary = _find_executable_for_signed_path(path, platform)
-        # @oss-disable[end= ]: return read_signature_info(binary, check_entitlements)
     return None
 
 

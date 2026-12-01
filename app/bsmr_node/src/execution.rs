@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_core::execution_types::execution::ExecutionPlatformResolutionPartial;
 use bsmr_core::execution_types::execution_platforms::ExecutionPlatforms;
 use bsmr_core::target::label::label::TargetLabel;

@@ -23,7 +23,6 @@ from bsmr.tests.e2e_util.helper.utils import read_what_ran
 
 # If this test fails, it means that a change that modifies action digest was made.
 # Background in this post:
-# https://fb.workplace.com/groups/bsmreng/permalink/3452581371706005/
 # Changes should instead be deployed by:
 #   1: Create a new bsmr flag and hide the changes behind it (Ex. D59503359)
 #   2: Wait for bvb that contains #1 to land. To be safe, wait for a second to land

@@ -1,0 +1,1156 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is dual-licensed under either the MIT license found in the
+ * LICENSE-MIT file in the root directory of this source tree or the Apache
+ * License, Version 2.0 found in the LICENSE-APACHE file in the root directory
+ * of this source tree. You may select, at your option, one of the
+ * above-listed licenses.
+ */
+
+use std::str::FromStr;
+use std::sync::Arc;
+
+use allocative::Allocative;
+use bsmr_core::bsmr_env;
+use bsmr_core::cells::CellAliasResolver;
+use bsmr_core::cells::CellResolver;
+use bsmr_core::cells::alias::NonEmptyCellAlias;
+use bsmr_core::cells::cell_root_path::CellRootPath;
+use bsmr_core::cells::cell_root_path::CellRootPathBuf;
+use bsmr_core::cells::external::ExternalCellOrigin;
+use bsmr_core::cells::external::GitCellSetup;
+use bsmr_core::cells::external::GitObjectFormat;
+use bsmr_core::cells::name::CellName;
+use bsmr_core::fs::project::ProjectRoot;
+use bsmr_core::fs::project_rel_path::ProjectRelativePath;
+use bsmr_error::BsmrErrorContext;
+use bsmr_fs::paths::RelativePath;
+use bsmr_fs::paths::abs_path::AbsPath;
+use bsmr_fs::paths::forward_rel_path::ForwardRelativePath;
+use bsmr_hash::StdBsmrHashSet;
+use dice::DiceComputations;
+use dupe::Dupe;
+use pagable::Pagable;
+
+use crate::config::aggregator::CellsAggregator;
+use crate::config::args::ResolvedConfigArg;
+use crate::config::args::resolve_config_args;
+use crate::config::args::to_proto_config_args;
+use crate::config::configs::BsmrConfig;
+use crate::config::dice::HasInjectedConfigs;
+use crate::config::file_ops::ConfigParserFileOps;
+use crate::config::file_ops::ConfigPath;
+use crate::config::file_ops::DefaultConfigParserFileOps;
+use crate::config::file_ops::DiceConfigFileOps;
+use crate::config::key::BsmrconfigKeyRef;
+use crate::config::parser::ConfigParser;
+use crate::config::path::DOT_BSMR;
+use crate::dice::cells::HasCellResolver;
+use crate::dice::data::HasIoProvider;
+use crate::external_cells::EXTERNAL_CELLS_IMPL;
+
+/// Bsmrconfigs can partially be loaded from within dice. However, some parts of what makes up the
+/// bsmrconfig comes from outside the buildgraph, and this type represents those parts.
+#[derive(Clone, PartialEq, Eq, Allocative, Pagable)]
+pub struct ExternalBsmrconfigData {
+    // The result of parsing external bsmrconfig files outside of the repo.
+    external_path_configs: Vec<ExternalPathBsmrconfigData>,
+    // The result of parsing the bsmrconfigs coming from command line args (e.g. --config or --config-file)
+    args: Vec<ResolvedConfigArg>,
+}
+
+#[derive(PartialEq, Eq, Allocative, Clone, Pagable)]
+pub struct ExternalPathBsmrconfigData {
+    pub(crate) parse_state: ConfigParser,
+    pub(crate) origin_path: ConfigPath,
+}
+
+impl ExternalBsmrconfigData {
+    pub fn testing_default() -> Self {
+        Self {
+            external_path_configs: Vec::new(),
+            args: Vec::new(),
+        }
+    }
+
+    pub fn filter_values<F>(self, filter: F) -> Self
+    where
+        F: Fn(&BsmrconfigKeyRef) -> bool,
+    {
+        Self {
+            external_path_configs: self
+                .external_path_configs
+                .into_iter()
+                .map(|o| ExternalPathBsmrconfigData {
+                    parse_state: o.parse_state.filter_values(&filter),
+                    origin_path: o.origin_path,
+                })
+                .collect(),
+            args: self
+                .args
+                .into_iter()
+                .filter(|arg| match arg {
+                    ResolvedConfigArg::Flag(flag) => {
+                        flag.cell.is_some()
+                            || filter(&BsmrconfigKeyRef {
+                                section: &flag.section,
+                                property: &flag.key,
+                            })
+                    }
+                    _ => true,
+                })
+                .collect(),
+        }
+    }
+
+    pub async fn get_bsmrconfig_components(
+        &self,
+        _project_root: &ProjectRoot,
+    ) -> Vec<bsmr_data::BsmrconfigComponent> {
+        use bsmr_data::bsmrconfig_component::Data::GlobalExternalConfigFile;
+        let mut res: Vec<bsmr_data::BsmrconfigComponent> = self
+            .external_path_configs
+            .clone()
+            .into_iter()
+            .map(|o| {
+                let external_file = bsmr_data::GlobalExternalConfig {
+                    values: o.parse_state.to_proto_external_config_values(false),
+                    origin_path: o.origin_path.to_string(),
+                };
+                bsmr_data::BsmrconfigComponent {
+                    data: Some(GlobalExternalConfigFile(external_file)),
+                }
+            })
+            .collect();
+
+        res.extend(to_proto_config_args(&self.args));
+        res
+    }
+}
+
+/// Used for creating a CellResolver in a legacy-compatible way based on values
+/// in .bsmr in each cell.
+///
+/// We'll traverse the structure of the `[cells]` sections starting from
+/// the root .bsmr. All aliases found in the root config will also be
+/// available in all other cells (v1 provides that same behavior).
+///
+/// We don't (currently) enforce that all aliases appear in the root config, but
+/// unlike v1, our cells implementation works just fine if that isn't the case.
+pub struct BsmrConfigBasedCells {
+    pub cell_resolver: CellResolver,
+    pub root_config: BsmrConfig,
+    pub config_paths: StdBsmrHashSet<ConfigPath>,
+    pub external_data: ExternalBsmrconfigData,
+}
+
+impl BsmrConfigBasedCells {
+    /// In the client and one place in the daemon, we need access to the alias resolver for the cwd
+    /// in some places where we don't have normal dice access
+    ///
+    /// This function reads bsmrconfigs to compute an appropriate cell alias resolver to make that
+    /// possible.
+    pub async fn get_cell_alias_resolver_for_cwd_fast(
+        &self,
+        project_fs: &ProjectRoot,
+        cwd: &ProjectRelativePath,
+    ) -> bsmr_error::Result<CellAliasResolver> {
+        self.get_cell_alias_resolver_for_cwd_fast_with_file_ops(
+            &mut DefaultConfigParserFileOps {
+                project_fs: project_fs.dupe(),
+            },
+            cwd,
+        )
+        .await
+    }
+
+    pub(crate) async fn get_cell_alias_resolver_for_cwd_fast_with_file_ops(
+        &self,
+        file_ops: &mut dyn ConfigParserFileOps,
+        cwd: &ProjectRelativePath,
+    ) -> bsmr_error::Result<CellAliasResolver> {
+        let cell_name = self.cell_resolver.find(cwd);
+        let cell_path = self.cell_resolver.get(cell_name)?.path();
+
+        let follow_includes = false;
+
+        let config_paths = get_project_bsmrconfig_paths(cell_path)?;
+        let config = BsmrConfig::finish_parse(
+            self.external_data.external_path_configs.clone(),
+            &config_paths,
+            cell_path,
+            file_ops,
+            &[],
+            follow_includes,
+            cell_path.as_project_relative_path().is_empty(),
+        )
+        .await?;
+
+        CellAliasResolver::new_for_non_root_cell(
+            cell_name,
+            self.cell_resolver.root_cell_cell_alias_resolver(),
+            BsmrConfigBasedCells::get_cell_aliases_from_config(&config)?,
+        )
+    }
+
+    pub async fn parse_with_config_args(
+        project_fs: &ProjectRoot,
+        config_args: &[bsmr_cli_proto::ConfigOverride],
+    ) -> bsmr_error::Result<Self> {
+        Self::parse_with_file_ops_and_options(
+            &mut DefaultConfigParserFileOps {
+                project_fs: project_fs.dupe(),
+            },
+            config_args,
+            false, /* follow includes */
+        )
+        .await
+    }
+
+    pub async fn testing_parse_with_file_ops(
+        file_ops: &mut dyn ConfigParserFileOps,
+        config_args: &[bsmr_cli_proto::ConfigOverride],
+    ) -> bsmr_error::Result<Self> {
+        Self::parse_with_file_ops_and_options(
+            file_ops,
+            config_args,
+            true, /* follow includes */
+        )
+        .await
+    }
+
+    async fn parse_with_file_ops_and_options(
+        file_ops: &mut dyn ConfigParserFileOps,
+        config_args: &[bsmr_cli_proto::ConfigOverride],
+        follow_includes: bool,
+    ) -> bsmr_error::Result<Self> {
+        Self::parse_with_file_ops_and_options_inner(file_ops, config_args, follow_includes)
+            .await
+            .bsmr_error_context("Parsing cells")
+    }
+
+    async fn parse_with_file_ops_and_options_inner(
+        file_ops: &mut dyn ConfigParserFileOps,
+        config_args: &[bsmr_cli_proto::ConfigOverride],
+        follow_includes: bool,
+    ) -> bsmr_error::Result<Self> {
+        // Tracing file ops to record config file accesses on command invocation.
+        struct TracingFileOps<'a> {
+            inner: &'a mut dyn ConfigParserFileOps,
+            trace: StdBsmrHashSet<ConfigPath>,
+        }
+
+        #[async_trait::async_trait]
+        impl ConfigParserFileOps for TracingFileOps<'_> {
+            async fn read_file_lines_if_exists(
+                &mut self,
+                path: &ConfigPath,
+            ) -> bsmr_error::Result<Option<Vec<String>>> {
+                let res = self.inner.read_file_lines_if_exists(path).await?;
+
+                if res.is_some() {
+                    self.trace.insert(path.clone());
+                }
+
+                Ok(res)
+            }
+        }
+
+        let mut file_ops = TracingFileOps {
+            inner: file_ops,
+            trace: Default::default(),
+        };
+
+        // NOTE: This will _not_ perform IO unless it needs to.
+        let processed_config_args = resolve_config_args(config_args, &mut file_ops).await?;
+
+        let external_paths = get_external_bsmrconfig_paths()?;
+        let started_parse = BsmrConfig::start_parse_for_external_files(
+            &external_paths,
+            &mut file_ops,
+            follow_includes,
+        )
+        .await?;
+
+        let root_path = CellRootPathBuf::new(ProjectRelativePath::empty().to_owned());
+
+        let bsmrconfig_paths = get_project_bsmrconfig_paths(&root_path)?;
+
+        let root_config = BsmrConfig::finish_parse(
+            started_parse.clone(),
+            bsmrconfig_paths.as_slice(),
+            &root_path,
+            &mut file_ops,
+            &processed_config_args,
+            follow_includes,
+            true,
+        )
+        .await?;
+
+        let mut cell_definitions = Vec::new();
+
+        // `cells` is preferred over `repositories` since it's more clear, however it's unlikely
+        // that we'll ever remove `repositories` since that's probably unnecessary breakage in OSS.
+        //
+        // Note that `cells` is bsmr-only
+        let repositories = root_config
+            .get_section("cells")
+            .or_else(|| root_config.get_section("repositories"));
+        if let Some(repositories) = repositories {
+            for (alias, alias_path) in repositories.iter() {
+                // Every cell lives in the project, which is what makes paths project-relative.
+                let alias_path = CellRootPathBuf::new(
+                    root_path.as_project_relative_path()
+                        .join_normalized(RelativePath::unchecked_new(alias_path.as_str()))
+                        .with_bsmr_error_context(|| {
+                            format!(
+                                "cell `{}` points at `{}`, which is outside the project root; \
+                                 cells must be directories inside the project",
+                                alias,
+                                alias_path.as_str(),
+                            )
+                        })?
+                );
+                let name = CellName::unchecked_new(alias)?;
+                cell_definitions.push((name, alias_path));
+            }
+        }
+
+        let root_aliases = Self::get_cell_aliases_from_config(&root_config)?.collect();
+
+        let mut aggregator = CellsAggregator::new(cell_definitions, root_aliases)?;
+
+        if let Some(external_cells) = root_config.get_section("external_cells") {
+            for (alias, origin) in external_cells.iter() {
+                if origin.as_str() == "disabled" {
+                    // Ignore this entry, treat it as a normal cell
+                    continue;
+                }
+                let alias = NonEmptyCellAlias::new(alias.to_owned())?;
+                let name = aggregator.resolve_root_alias(alias)?;
+                let origin = Self::parse_external_cell_origin(name, origin.as_str(), &root_config)?;
+                if let ExternalCellOrigin::Bundled(name) = origin {
+                    // This code is executed both in the client and in the daemon. When in the
+                    // client and using a client-only build, this late binding might not be bound,
+                    // and so we can't check this. That doesn't matter though, as we'll get an error
+                    // when this fails in the daemon anyway
+                    if let Ok(imp) = EXTERNAL_CELLS_IMPL.get() {
+                        imp.check_bundled_cell_exists(name)?;
+                    }
+                }
+                aggregator.mark_external_cell(name, origin)?;
+            }
+        }
+
+        let cell_resolver = aggregator.make_cell_resolver()?;
+
+        Ok(Self {
+            cell_resolver,
+            root_config,
+            config_paths: file_ops.trace,
+            external_data: ExternalBsmrconfigData {
+                external_path_configs: started_parse,
+                args: processed_config_args,
+            },
+        })
+    }
+
+    pub(crate) fn get_cell_aliases_from_config(
+        config: &BsmrConfig,
+    ) -> bsmr_error::Result<impl Iterator<Item = (NonEmptyCellAlias, NonEmptyCellAlias)> + use<>>
+    {
+        let mut aliases = Vec::new();
+        if let Some(section) = config
+            .get_section("cell_aliases")
+            .or_else(|| config.get_section("repository_aliases"))
+        {
+            for (alias, destination) in section.iter() {
+                let alias = NonEmptyCellAlias::new(alias.to_owned())?;
+                let destination = NonEmptyCellAlias::new(destination.as_str().to_owned())?;
+                aliases.push((alias, destination));
+            }
+        }
+        Ok(aliases.into_iter())
+    }
+
+    pub(crate) async fn parse_single_cell_with_dice(
+        ctx: &mut DiceComputations<'_>,
+        cell_path: &CellRootPath,
+    ) -> bsmr_error::Result<BsmrConfig> {
+        let resolver = ctx.get_cell_resolver().await?;
+        let io_provider = ctx.global_data().get_io_provider();
+        let project_fs = io_provider.project_root();
+        let external_data = ctx.get_injected_external_bsmrconfig_data().await?;
+
+        let mut file_ops = DiceConfigFileOps::new(ctx, project_fs, &resolver);
+
+        Self::parse_single_cell_with_file_ops_inner(&external_data, &mut file_ops, cell_path).await
+    }
+
+    pub async fn parse_single_cell(
+        &self,
+        cell: CellName,
+        project_fs: &ProjectRoot,
+    ) -> bsmr_error::Result<BsmrConfig> {
+        self.parse_single_cell_with_file_ops(
+            cell,
+            &mut DefaultConfigParserFileOps {
+                project_fs: project_fs.dupe(),
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn parse_single_cell_with_file_ops(
+        &self,
+        cell: CellName,
+        file_ops: &mut dyn ConfigParserFileOps,
+    ) -> bsmr_error::Result<BsmrConfig> {
+        Self::parse_single_cell_with_file_ops_inner(
+            &self.external_data,
+            file_ops,
+            self.cell_resolver.get(cell)?.path(),
+        )
+        .await
+    }
+
+    async fn parse_single_cell_with_file_ops_inner(
+        external_data: &ExternalBsmrconfigData,
+        file_ops: &mut dyn ConfigParserFileOps,
+        cell_path: &CellRootPath,
+    ) -> bsmr_error::Result<BsmrConfig> {
+        let config_paths = get_project_bsmrconfig_paths(cell_path)?;
+        BsmrConfig::finish_parse(
+            external_data.external_path_configs.clone(),
+            &config_paths,
+            cell_path,
+            file_ops,
+            external_data.args.as_ref(),
+            /* follow includes */ true,
+            cell_path.as_project_relative_path().is_empty(),
+        )
+        .await
+    }
+
+    fn parse_external_cell_origin(
+        cell: CellName,
+        value: &str,
+        config: &BsmrConfig,
+    ) -> bsmr_error::Result<ExternalCellOrigin> {
+        #[derive(bsmr_error::Error, Debug)]
+        #[bsmr(tag = Input)]
+        enum ExternalCellOriginParseError {
+            #[error("Unknown external cell origin `{0}`")]
+            Unknown(String),
+            #[error("Missing bsmrconfig `{0}.{1}` for external cell configuration")]
+            MissingConfiguration(String, String),
+        }
+
+        let get_config = |section: &str, property: &str| {
+            config
+                .get(crate::config::key::BsmrconfigKeyRef { section, property })
+                .ok_or_else(|| {
+                    ExternalCellOriginParseError::MissingConfiguration(
+                        section.to_owned(),
+                        property.to_owned(),
+                    )
+                })
+        };
+
+        if value == "bundled" {
+            Ok(ExternalCellOrigin::Bundled(cell))
+        } else if value == "git" {
+            let section = &format!("external_cell_{}", cell.as_str());
+            let commit = get_config(section, "commit_hash")?;
+            let object_format = match get_config(section, "object_format") {
+                Ok(s) => {
+                    let object_format = GitObjectFormat::from_str(s)?;
+                    object_format.check(commit)?;
+                    Option::Some(GitObjectFormat::from_str(s)?)
+                }
+                Err(_) => {
+                    // We pretend that the object format is SHA1 for this check only;
+                    // We do not use it when interacting with Git.
+                    GitObjectFormat::Sha1.check(commit)?;
+                    Option::None
+                }
+            };
+            Ok(ExternalCellOrigin::Git(GitCellSetup {
+                git_origin: get_config(section, "git_origin")?.into(),
+                commit: Arc::from(commit),
+                object_format,
+            }))
+        } else {
+            Err(ExternalCellOriginParseError::Unknown(value.to_owned()).into())
+        }
+    }
+}
+
+/// Name of the user config file inside `~/.bsmr`.
+const USER_CONFIG_FILE: &str = "config";
+
+fn get_external_bsmrconfig_paths() -> bsmr_error::Result<Vec<ConfigPath>> {
+    // The user's own settings, such as a remote cache, apply to every project and lose to
+    // each project's `.bsmr`. A missing file is skipped like any other config file.
+    let user_config = crate::invocation_roots::home_bsmr_dir()?.as_path().join(USER_CONFIG_FILE);
+    let mut bsmrconfig_paths = vec![ConfigPath::Global(AbsPath::new(&user_config)?.to_owned())];
+
+    let extra_external_config =
+        bsmr_env!("BSMR_TEST_EXTRA_EXTERNAL_CONFIG", applicability = testing)?;
+
+    if let Some(f) = extra_external_config {
+        bsmrconfig_paths.push(ConfigPath::Global(AbsPath::new(f)?.to_owned()));
+    }
+
+    Ok(bsmrconfig_paths)
+}
+
+fn get_project_bsmrconfig_paths(path: &CellRootPath) -> bsmr_error::Result<Vec<ConfigPath>> {
+    Ok(vec![ConfigPath::Project(
+        path.as_project_relative_path()
+            .join(ForwardRelativePath::new(DOT_BSMR)?),
+    )])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use bsmr_cli_proto::ConfigOverride;
+    use bsmr_core::cells::cell_root_path::CellRootPath;
+    use bsmr_core::cells::cell_root_path::CellRootPathBuf;
+    use bsmr_core::cells::external::ExternalCellOrigin;
+    use bsmr_core::cells::external::GitCellSetup;
+    use bsmr_core::cells::name::CellName;
+    use dice::DiceComputations;
+    use indoc::indoc;
+
+    use crate::config::cells::BsmrConfigBasedCells;
+    use crate::config::configs::testing::TestConfigParserFileOps;
+    use crate::config::configs::tests::assert_config_value;
+    use crate::config::key::BsmrconfigKeyRef;
+    use crate::external_cells::EXTERNAL_CELLS_IMPL;
+    use crate::external_cells::ExternalCellsImpl;
+    use crate::file_ops::delegate::FileOpsDelegate;
+
+    #[tokio::test]
+    async fn test_cells() -> bsmr_error::Result<()> {
+        let mut file_ops = TestConfigParserFileOps::new(&[
+            (
+                ".bsmr",
+                indoc!(
+                    r#"
+                            [cells]
+                                root = .
+                                other = other/
+                                other_alias = other/
+                                third_party = third_party/
+                        "#
+                ),
+            ),
+            (
+                "other/.bsmr",
+                indoc!(
+                    r#"
+                            [cells]
+                                root = ..
+                                other = .
+                                third_party = ../third_party/
+                        "#
+                ),
+            ),
+            (
+                "third_party/.bsmr",
+                indoc!(
+                    r#"
+                            [cells]
+                                third_party = .
+                        "#
+                ),
+            ),
+        ])?;
+
+        let cells = BsmrConfigBasedCells::testing_parse_with_file_ops(&mut file_ops, &[]).await?;
+
+        let resolver = &cells.cell_resolver;
+
+        let root_instance = resolver.get(CellName::testing_new("root"))?;
+        let other_instance = resolver.get(CellName::testing_new("other"))?;
+        let tp_instance = resolver.get(CellName::testing_new("third_party"))?;
+
+        assert_eq!("", root_instance.path().as_str());
+        assert_eq!("other", other_instance.path().as_str());
+        assert_eq!("third_party", tp_instance.path().as_str());
+
+        assert_eq!(
+            "other",
+            resolver
+                .root_cell_cell_alias_resolver()
+                .resolve("other_alias")?
+                .as_str()
+        );
+
+        let tp_resolver = cells
+            .get_cell_alias_resolver_for_cwd_fast_with_file_ops(
+                &mut file_ops,
+                tp_instance.path().as_project_relative_path(),
+            )
+            .await?;
+
+        assert_eq!("other", tp_resolver.resolve("other_alias")?.as_str());
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_multi_cell_with_config_file() -> bsmr_error::Result<()> {
+        let mut file_ops = TestConfigParserFileOps::new(&[
+            (
+                ".bsmr",
+                indoc!(
+                    r#"
+                            [cells]
+                                root = .
+                                other = other/
+                                other_alias = other/
+                                third_party = third_party/
+                        "#
+                ),
+            ),
+            (
+                "other/.bsmr",
+                indoc!(
+                    r#"
+                            [cells]
+                                root = ..
+                                other = .
+                                third_party = ../third_party/
+                            [buildfile]
+                                name = TARGETS
+                        "#
+                ),
+            ),
+            (
+                "third_party/.bsmr",
+                indoc!(
+                    r#"
+                            [cells]
+                                third_party = .
+                            [buildfile]
+                                name = OKAY
+                        "#
+                ),
+            ),
+            (
+                "other/cli-conf",
+                indoc!(
+                    r#"
+                            [foo]
+                                bar = blah
+                        "#
+                ),
+            ),
+        ])?;
+
+        let cells = BsmrConfigBasedCells::testing_parse_with_file_ops(
+            &mut file_ops,
+            &[ConfigOverride::file(
+                "cli-conf",
+                Some(CellRootPathBuf::testing_new("other")),
+            )],
+        )
+        .await?;
+
+        let root_config = cells
+            .parse_single_cell_with_file_ops(CellName::testing_new("root"), &mut file_ops)
+            .await?;
+        let other_config = cells
+            .parse_single_cell_with_file_ops(CellName::testing_new("other"), &mut file_ops)
+            .await?;
+        let tp_config = cells
+            .parse_single_cell_with_file_ops(CellName::testing_new("third_party"), &mut file_ops)
+            .await?;
+
+        assert_eq!(
+            root_config.get(BsmrconfigKeyRef {
+                section: "foo",
+                property: "bar"
+            }),
+            Some("blah")
+        );
+        assert_eq!(
+            other_config.get(BsmrconfigKeyRef {
+                section: "foo",
+                property: "bar"
+            }),
+            Some("blah")
+        );
+        assert_eq!(
+            tp_config.get(BsmrconfigKeyRef {
+                section: "foo",
+                property: "bar"
+            }),
+            Some("blah")
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_multi_cell_no_repositories_in_non_root_cell() -> bsmr_error::Result<()> {
+        let mut file_ops = TestConfigParserFileOps::new(&[
+            (
+                ".bsmr",
+                indoc!(
+                    r#"
+                            [cells]
+                                root = .
+                                other = other/
+                        "#
+                ),
+            ),
+            (
+                "other/.bsmr",
+                indoc!(
+                    r#"
+                            [foo]
+                                bar = baz
+                        "#
+                ),
+            ),
+        ])?;
+
+        let cells = BsmrConfigBasedCells::testing_parse_with_file_ops(&mut file_ops, &[]).await?;
+
+        let other_config = cells
+            .parse_single_cell_with_file_ops(CellName::testing_new("other"), &mut file_ops)
+            .await?;
+
+        assert_eq!(
+            other_config.get(BsmrconfigKeyRef {
+                section: "foo",
+                property: "bar"
+            }),
+            Some("baz")
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_multi_cell_with_cell_relative() -> bsmr_error::Result<()> {
+        let mut file_ops = TestConfigParserFileOps::new(&[
+            (
+                ".bsmr",
+                indoc!(
+                    r#"
+                            [cells]
+                                root = .
+                                other = other/
+                        "#
+                ),
+            ),
+            (
+                "global-conf",
+                indoc!(
+                    r#"
+                            [apple]
+                                test_tool = xctool
+                        "#
+                ),
+            ),
+            (
+                "other/.bsmr",
+                indoc!(
+                    r#"
+                            [cells]
+                                root = ..
+                                other = .
+                            [buildfile]
+                                name = TARGETS
+                        "#
+                ),
+            ),
+            (
+                "other/app-conf",
+                indoc!(
+                    r#"
+                            [apple]
+                                ide = Xcode
+                        "#
+                ),
+            ),
+        ])?;
+
+        let cells = BsmrConfigBasedCells::testing_parse_with_file_ops(
+            &mut file_ops,
+            &[
+                ConfigOverride::file("app-conf", Some(CellRootPathBuf::testing_new("other"))),
+                ConfigOverride::file("global-conf", Some(CellRootPathBuf::testing_new(""))),
+            ],
+        )
+        .await?;
+
+        let other_config = cells
+            .parse_single_cell_with_file_ops(CellName::testing_new("other"), &mut file_ops)
+            .await?;
+
+        assert_eq!(
+            other_config.get(BsmrconfigKeyRef {
+                section: "apple",
+                property: "ide"
+            }),
+            Some("Xcode")
+        );
+        assert_eq!(
+            other_config.get(BsmrconfigKeyRef {
+                section: "apple",
+                property: "test_tool"
+            }),
+            Some("xctool")
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_local_config_file_is_ignored() -> bsmr_error::Result<()> {
+        let mut file_ops = TestConfigParserFileOps::new(&[
+            (
+                ".bsmr",
+                indoc!(
+                    r#"
+                            [cells]
+                                root = .
+                            [apple]
+                                key = value1
+                                key2 = value2
+                        "#
+                ),
+            ),
+            (
+                ".bsmr.local",
+                indoc!(
+                    r#"
+                            [orange]
+                                key = value3
+                            [apple]
+                                key2 = value5
+                                key3 = value4
+                        "#
+                ),
+            ),
+        ])?;
+
+        let cells = BsmrConfigBasedCells::testing_parse_with_file_ops(&mut file_ops, &[]).await?;
+
+        let config = cells
+            .parse_single_cell_with_file_ops(CellName::testing_new("root"), &mut file_ops)
+            .await?;
+        assert_config_value(&config, "apple", "key", "value1");
+        assert_config_value(&config, "apple", "key2", "value2");
+        assert_eq!(
+            config.get(BsmrconfigKeyRef {
+                section: "apple",
+                property: "key3"
+            }),
+            None
+        );
+        assert_eq!(
+            config.get(BsmrconfigKeyRef {
+                section: "orange",
+                property: "key"
+            }),
+            None
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_config_arg_with_no_bsmrconfig() -> bsmr_error::Result<()> {
+        let mut file_ops = TestConfigParserFileOps::new(&[(
+            ".bsmr",
+            indoc!(
+                r#"
+                        [repositories]
+                            root = .
+                            other = other
+                    "#
+            ),
+        )])?;
+
+        let cells = BsmrConfigBasedCells::testing_parse_with_file_ops(
+            &mut file_ops,
+            &[ConfigOverride::flag_no_cell("some_section.key=value1")],
+        )
+        .await?;
+        let config = cells
+            .parse_single_cell_with_file_ops(CellName::testing_new("other"), &mut file_ops)
+            .await?;
+
+        assert_config_value(&config, "some_section", "key", "value1");
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_cell_config_section_name() -> bsmr_error::Result<()> {
+        let mut file_ops = TestConfigParserFileOps::new(&[(
+            ".bsmr",
+            indoc!(
+                r#"
+                            [repositories]
+                                root = .
+                                other = other/
+                            [repository_aliases]
+                                other_alias = other
+                        "#
+            ),
+        )])?;
+
+        let resolver = BsmrConfigBasedCells::testing_parse_with_file_ops(&mut file_ops, &[])
+            .await?
+            .cell_resolver;
+
+        assert_eq!(
+            "other",
+            resolver
+                .root_cell_cell_alias_resolver()
+                .resolve("other_alias")?
+                .as_str(),
+        );
+
+        Ok(())
+    }
+
+    fn initialize_external_cells_impl() {
+        struct TestExternalCellsImpl;
+
+        #[async_trait::async_trait]
+        impl ExternalCellsImpl for TestExternalCellsImpl {
+            async fn get_file_ops_delegate(
+                &self,
+                _ctx: &mut DiceComputations<'_>,
+                _cell_name: CellName,
+                _origin: ExternalCellOrigin,
+            ) -> bsmr_error::Result<Arc<dyn FileOpsDelegate>> {
+                // Not used in these tests
+                unreachable!()
+            }
+
+            fn check_bundled_cell_exists(&self, cell_name: CellName) -> bsmr_error::Result<()> {
+                if cell_name.as_str() == "test_bundled_cell" {
+                    Ok(())
+                } else {
+                    Err(bsmr_error::bsmr_error!(
+                        bsmr_error::ErrorTag::Input,
+                        "No bundled cell with name `{}`",
+                        cell_name
+                    ))
+                }
+            }
+
+            async fn expand(
+                &self,
+                _ctx: &mut DiceComputations<'_>,
+                _cell_name: CellName,
+                _origin: ExternalCellOrigin,
+                _path: &CellRootPath,
+            ) -> bsmr_error::Result<()> {
+                // Not used in these tests
+                unreachable!()
+            }
+        }
+
+        static INIT: std::sync::Once = std::sync::Once::new();
+
+        // Sometimes multiple unittests are run in the same process
+        INIT.call_once(|| {
+            EXTERNAL_CELLS_IMPL.init(&TestExternalCellsImpl);
+        });
+    }
+
+    #[tokio::test]
+    async fn test_external_cell_configs() -> bsmr_error::Result<()> {
+        initialize_external_cells_impl();
+
+        let mut file_ops = TestConfigParserFileOps::new(&[(
+            ".bsmr",
+            indoc!(
+                r#"
+                    [cells]
+                        root = .
+                        test_bundled_cell = other1/
+                        other2 = other2/
+                    [cell_aliases]
+                        other_alias = test_bundled_cell
+                    [external_cells]
+                        other_alias = bundled
+                "#
+            ),
+        )])?;
+
+        let resolver = BsmrConfigBasedCells::testing_parse_with_file_ops(&mut file_ops, &[])
+            .await?
+            .cell_resolver;
+
+        let other1 = resolver
+            .root_cell_cell_alias_resolver()
+            .resolve("other_alias")
+            .unwrap();
+        let other2 = resolver
+            .root_cell_cell_alias_resolver()
+            .resolve("other2")
+            .unwrap();
+
+        assert_eq!(
+            resolver.get(other1).unwrap().external(),
+            Some(&ExternalCellOrigin::Bundled(CellName::testing_new(
+                "test_bundled_cell"
+            ))),
+        );
+        assert_eq!(resolver.get(other2).unwrap().external(), None,);
+        assert_eq!(
+            resolver
+                .root_cell_cell_alias_resolver()
+                .resolve("other_alias")
+                .unwrap()
+                .as_str(),
+            "test_bundled_cell",
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_nested_external_cell_configs() -> bsmr_error::Result<()> {
+        initialize_external_cells_impl();
+
+        let mut file_ops = TestConfigParserFileOps::new(&[(
+            ".bsmr",
+            indoc!(
+                r#"
+                    [cells]
+                        root = .
+                        test_bundled_cell = foo/
+                        bar = foo/bar/
+                    [external_cells]
+                        test_bundled_cell = bundled
+                "#
+            ),
+        )])?;
+
+        BsmrConfigBasedCells::testing_parse_with_file_ops(&mut file_ops, &[])
+            .await
+            .err()
+            .unwrap();
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_missing_bundled_cell() -> bsmr_error::Result<()> {
+        initialize_external_cells_impl();
+
+        let mut file_ops = TestConfigParserFileOps::new(&[(
+            ".bsmr",
+            indoc!(
+                r#"
+                    [cells]
+                        root = .
+                        foo = foo/
+                        bar = foo/bar/
+                    [external_cells]
+                        foo = bundled
+                "#
+            ),
+        )])?;
+
+        let e = BsmrConfigBasedCells::testing_parse_with_file_ops(&mut file_ops, &[])
+            .await
+            .err()
+            .unwrap();
+
+        let e = format!("{e:?}");
+        assert!(e.contains("No bundled cell"), "error: {e}");
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_git_external_cell() -> bsmr_error::Result<()> {
+        initialize_external_cells_impl();
+
+        let mut file_ops = TestConfigParserFileOps::new(&[(
+            ".bsmr",
+            indoc!(
+                r#"
+                    [cells]
+                        root = .
+                        libfoo = foo/
+                    [external_cells]
+                        libfoo = git
+                    [external_cell_libfoo]
+                        git_origin = https://github.com/jeff/libfoo.git
+                        commit_hash = aaaaaaaabbbbbbbbccccccccddddddddeeeeeeee
+                "#
+            ),
+        )])?;
+
+        let resolver = BsmrConfigBasedCells::testing_parse_with_file_ops(&mut file_ops, &[])
+            .await?
+            .cell_resolver;
+
+        let instance = resolver.get(CellName::testing_new("libfoo")).unwrap();
+
+        assert_eq!(
+            instance.external(),
+            Some(&ExternalCellOrigin::Git(GitCellSetup {
+                git_origin: "https://github.com/jeff/libfoo.git".into(),
+                commit: "aaaaaaaabbbbbbbbccccccccddddddddeeeeeeee".into(),
+                object_format: None,
+            })),
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_git_external_cell_invalid_sha1() -> bsmr_error::Result<()> {
+        initialize_external_cells_impl();
+
+        let mut file_ops = TestConfigParserFileOps::new(&[(
+            ".bsmr",
+            indoc!(
+                r#"
+                    [cells]
+                        root = .
+                        libfoo = foo/
+                    [external_cells]
+                        libfoo = git
+                    [external_cell_libfoo]
+                        git_origin = https://github.com/jeff/libfoo.git
+                        commit_hash = abcde
+                "#
+            ),
+        )])?;
+
+        let e = BsmrConfigBasedCells::testing_parse_with_file_ops(&mut file_ops, &[])
+            .await
+            .err()
+            .unwrap();
+
+        let e = format!("{e:?}");
+        assert!(e.contains("not a valid SHA1 digest"), "error: {e}");
+
+        Ok(())
+    }
+}

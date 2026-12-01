@@ -25,7 +25,6 @@ use bsmr_common::argv::ArgFileKind;
 use bsmr_common::argv::ArgFilePath;
 use bsmr_common::argv::ExpandedArgv;
 use bsmr_common::argv::ExpandedArgvBuilder;
-use bsmr_core::is_open_source;
 use bsmr_error::BsmrErrorContext;
 use bsmr_fs::error::IoResultExt;
 use bsmr_fs::fs_util;
@@ -211,11 +210,7 @@ fn expand_argfile_contents(
             Ok(lines)
         }
         ArgFileKind::PythonExecutable(path, flag) => {
-            let mut cmd = background_command(if is_open_source() {
-                "python3"
-            } else {
-                "fbpython"
-            });
+            let mut cmd = background_command("python3");
             cmd.env("BSMR_ARG_FILE", "1");
             cmd.arg(argfile_abs_path(context, path)?.as_os_str());
             if let Some(flag) = flag.as_deref() {

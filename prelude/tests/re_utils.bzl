@@ -42,13 +42,9 @@ def _network_access_kwargs(network_access: str | None) -> dict[str, str]:
     return {"network_access": network_access}
 
 def _get_re_arg(ctx: AnalysisContext) -> ReArg:
-    force_local = read_config("fbcode", "disable_re_tests", default = False)
-    if force_local or not hasattr(ctx.attrs, "remote_execution"):
-        # NOTE: this is kinda weird, we take this path if the attr is missing completely
-        # Even if the value is None we still follow. Adding force.local to give users
-        # some means of bypassing.
-        # Example usecase: SGW wants to run kotlin_test targets on MBP/OSX locally
-        # eg: bsmr test --local-only -c fbcode.disable_re_tests=True //signals/cloudbridge/v2/libs/cb-meters:test
+    if not hasattr(ctx.attrs, "remote_execution"):
+        # A rule without the attribute runs locally; a rule whose value is None
+        # continues below.
         return ReArg(re_props = None, default_run_as_bundle = False)
 
     if ctx.attrs.remote_execution != None:
@@ -81,7 +77,7 @@ def maybe_add_run_as_bundle_label(ctx: AnalysisContext, labels: list[str]) -> No
     if re_arg.default_run_as_bundle or read_config("tpx", "force_run_as_bundle") == "True":
         labels.extend(["run_as_bundle"])
 
-def get_re_executors_from_props(ctx: AnalysisContext, dynamic_image_override: [dict, None] = None) -> RemoteTestExecutorConfig:
+def get_re_executors_from_props(ctx: AnalysisContext) -> RemoteTestExecutorConfig:
     """
     Convert the `remote_execution` properties param into `CommandExecutorConfig` objects to use with test providers.
 
@@ -94,9 +90,6 @@ def get_re_executors_from_props(ctx: AnalysisContext, dynamic_image_override: [d
 
     Args:
         ctx: The analysis context.
-        dynamic_image_override: If provided, overrides the `remote_execution_dynamic_image`
-            from `remote_execution` props. Use this to inject a resolved snapshotted fbpkg
-            image (with pinned uuid) at analysis time.
 
     Returns a `RemoteTestExecutorConfig`.
     """
@@ -131,16 +124,12 @@ def get_re_executors_from_props(ctx: AnalysisContext, dynamic_image_override: [d
     listing_capabilities = re_props_copy.pop("listing_capabilities", None)
     remote_cache_enabled = re_props_copy.pop("remote_cache_enabled", None)
     re_dependencies = re_props_copy.pop("dependencies", [])
-    re_gang_workers = re_props_copy.pop("gang_workers", [])
     re_gang = re_props_copy.pop("gang", None)
     local_enabled = re_props_copy.pop("local_enabled", False)
     local_listing_enabled = re_props_copy.pop("local_listing_enabled", None)
     re_resource_units = re_props_copy.pop("resource_units", None)
     re_listing_resource_units = re_props_copy.pop("listing_resource_units", re_resource_units)
-    re_dynamic_image = re_props_copy.pop("remote_execution_dynamic_image", None)
     meta_internal_extra_params = re_props_copy.pop("meta_internal_extra_params", None)
-    if dynamic_image_override != None:
-        re_dynamic_image = dynamic_image_override
     if re_props_copy:
         unexpected_props = ", ".join(re_props_copy.keys())
         fail("found unexpected re props: " + unexpected_props)
@@ -156,9 +145,7 @@ def get_re_executors_from_props(ctx: AnalysisContext, dynamic_image_override: [d
         remote_execution_use_case = use_case or "tpx-default",
         remote_cache_enabled = remote_cache_enabled,
         remote_execution_dependencies = re_dependencies,
-        remote_execution_gang_workers = re_gang_workers,
         remote_execution_resource_units = re_resource_units,
-        remote_execution_dynamic_image = re_dynamic_image,
         meta_internal_extra_params = meta_internal_extra_params,
         **_network_access_kwargs(network_access),
     )
@@ -172,7 +159,6 @@ def get_re_executors_from_props(ctx: AnalysisContext, dynamic_image_override: [d
             remote_execution_use_case = use_case or "tpx-default",
             remote_cache_enabled = remote_cache_enabled,
             remote_execution_resource_units = re_listing_resource_units,
-            remote_execution_dynamic_image = re_dynamic_image,
             meta_internal_extra_params = meta_internal_extra_params,
             **_network_access_kwargs(network_access),
         )

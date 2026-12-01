@@ -225,7 +225,7 @@ const measure = (config: RunnerConfig, regime: string, iteration: number): Obser
 	const executionLog = join(logs, `${regime}-${iteration}-bazel-execution.json`);
 	rmSync(executionLog, { force: true });
 	const args = config.runner === "bsmr"
-		? ["--isolation-dir", "go-bench", "build", "-M", "all", ...applicationTargets, "--show-full-json-output", "--console=simple"]
+		? ["--isolation-dir", "go-bench", "build", "-M", "all", ...applicationTargets, "--show-output=json", "--console=simple"]
 		: [...bazelStartup(config), "build", ...applicationTargets, ...bazelCache(config), `--execution_log_json_file=${executionLog}`, "--color=no", "--curses=no", "--noshow_progress", "--show_result=0"];
 	const executable = config.runner === "bsmr" ? bsmr : bazel;
 	const start = performance.now();

@@ -41,7 +41,7 @@ try {
 		const cargo = await run("rustup", ["run", "1.97.1", "cargo", "run", "--locked", "--offline", "--release", "-p", "app", "-q"], options);
 		assert.equal(cargo.stdout.trim(), expected);
 		if (cached) await run(binary, ["clean"], options);
-		const { stdout, stderr } = await run(binary, ["build", "app", "-c", "rust.profile=release", "--show-full-json-output", "--console", "simple"], options);
+		const { stdout, stderr } = await run(binary, ["build", "app", "-c", "rust.profile=release", "--show-output=json", "--console", "simple"], options);
 		const executable = Object.values(JSON.parse(stdout) as Record<string, string>)[0]!;
 		assert.equal((await run(executable, [], options)).stdout.trim(), expected, lto);
 		const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];

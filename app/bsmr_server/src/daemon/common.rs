@@ -15,7 +15,6 @@
  */
 
 use std::sync::Arc;
-use std::sync::OnceLock;
 
 use bsmr_build_api::actions::execute::dice_data::CommandExecutorResponse;
 use bsmr_build_api::actions::execute::dice_data::HasCommandExecutor;
@@ -30,7 +29,6 @@ use bsmr_core::execution_types::executor_config::HybridExecutionLevel;
 use bsmr_core::execution_types::executor_config::LocalExecutorOptions;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
 use bsmr_core::execution_types::executor_config::PathSeparatorKind;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RePlatformFields;
 use bsmr_core::execution_types::executor_config::RemoteEnabledExecutor;
 use bsmr_core::execution_types::executor_config::RemoteEnabledExecutorOptions;
@@ -79,10 +77,8 @@ use host_sharing::HostSharingBroker;
 /// state used by all command executor strategies.
 pub struct CommandExecutorFactory {
     re_connection: Arc<ReConnectionHandle>,
-    // TODO(cjhopman): This should probably be a global limit, otherwise simultaneous commands may
-    // use more resources than intended (this might no longer be accurate since only instances
-    // sharing the same DICE context should be allowed to proceed concurrently, and we only have
-    // one CommandExecutorFactory per DICE context).
+    /// Shared across concurrent commands executing within the same DICE context to bound local
+    /// resource usage.
     host_sharing_broker: Arc<HostSharingBroker>,
     low_pass_filter: Arc<LowPassFilter>,
     materializer: Arc<dyn Materializer>,
@@ -108,6 +104,8 @@ pub struct CommandExecutorFactory {
     output_trees_download_config: OutputTreesDownloadConfig,
     daemon_id: DaemonId,
     backend: LocalExecutionBackend,
+    declared_inputs: Result<LocalExecutionBackend, String>,
+    local_action_cache: Arc<LocalActionCache>,
 }
 
 impl CommandExecutorFactory {
@@ -135,6 +133,8 @@ impl CommandExecutorFactory {
         output_trees_download_config: OutputTreesDownloadConfig,
         daemon_id: DaemonId,
         backend: LocalExecutionBackend,
+        declared_inputs: Result<LocalExecutionBackend, String>,
+        local_action_cache: Arc<LocalActionCache>,
     ) -> Self {
         let cache_upload_permission_checker = Arc::new(ActionCacheUploadPermissionChecker::new());
 
@@ -164,6 +164,8 @@ impl CommandExecutorFactory {
             output_trees_download_config,
             daemon_id,
             backend,
+            declared_inputs,
+            local_action_cache,
         }
     }
 
@@ -217,13 +219,21 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 self.memory_tracker.dupe(),
                 self.daemon_id.dupe(),
             )
+            .with_declared_inputs(Some(self.declared_inputs.clone()))
         };
+
+        let declared_inputs_platform = Some(
+            self.declared_inputs
+                .as_ref()
+                .map(LocalExecutionBackend::platform)
+                .map_err(Clone::clone),
+        );
 
         let local_cache_new = || -> bsmr_error::Result<(
             Arc<dyn PreparedCommandOptionalExecutor>,
             Arc<dyn bsmr_execute::execute::cache_uploader::UploadCache>,
         )> {
-            let cache = Arc::new(LocalActionCache::open()?);
+            let cache = self.local_action_cache.dupe();
             let checker: Arc<dyn PreparedCommandOptionalExecutor> = if self.skip_cache_read {
                 Arc::new(NoOpCommandOptionalExecutor {})
             } else {
@@ -253,7 +263,9 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 return Err(ExecutorCompatibilityError::LocalIncompatible(self.strategy).into());
             }
             let (action_cache_checker, cache_uploader) = match &self.backend {
-                LocalExecutionBackend::Namespace(_) => local_cache_new()?,
+                LocalExecutionBackend::Namespace(_) | LocalExecutionBackend::Seatbelt(_) => {
+                    local_cache_new()?
+                }
                 LocalExecutionBackend::Firecracker(_) => (
                     Arc::new(NoOpCommandOptionalExecutor {})
                         as Arc<dyn PreparedCommandOptionalExecutor>,
@@ -270,27 +282,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                     .with_backend(self.backend.clone()),
                 ),
                 platform: self.backend.platform(),
-                action_cache_checker,
-                remote_dep_file_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
-                cache_uploader,
-                output_trees_download_config: self.output_trees_download_config.dupe(),
-            });
-        }
-
-        if !bsmr_core::is_open_source() && !cfg!(fbcode_build) {
-            static WARN: OnceLock<()> = OnceLock::new();
-            WARN.get_or_init(|| {
-                tracing::warn!("Cargo build detected: disabling remote execution and caching!")
-            });
-
-            if self.strategy.ban_local() {
-                return Err(ExecutorCompatibilityError::LocalIncompatible(self.strategy).into());
-            }
-
-            let (action_cache_checker, cache_uploader) = local_cache_new()?;
-            return Ok(CommandExecutorResponse {
-                executor: Arc::new(local_executor_new(&LocalExecutorOptions::default())),
-                platform: Default::default(),
+                declared_inputs_platform: None,
                 action_cache_checker,
                 remote_dep_file_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
                 cache_uploader,
@@ -303,7 +295,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                                    re_action_key: &Option<String>,
                                    remote_cache_enabled: bool,
                                    dependencies: &[RemoteExecutorDependency],
-                                   gang_workers: &[ReGangWorker],
                                    priority: Option<i32>| {
             ReExecutor {
                 artifact_fs: artifact_fs.clone(),
@@ -321,7 +312,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 materialize_failed_inputs: self.materialize_failed_inputs,
                 materialize_failed_outputs: self.materialize_failed_outputs,
                 dependencies: dependencies.to_vec(),
-                gang_workers: gang_workers.to_vec(),
                 deduplicate_get_digests_ttl_calls: self.deduplicate_get_digests_ttl_calls,
                 output_trees_download_config: self.output_trees_download_config.dupe(),
                 priority,
@@ -338,6 +328,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                     Some(CommandExecutorResponse {
                         executor: Arc::new(local_executor_new(local)),
                         platform: Default::default(),
+                        declared_inputs_platform,
                         action_cache_checker,
                         remote_dep_file_cache_checker: Arc::new(NoOpCommandOptionalExecutor {}),
                         cache_uploader,
@@ -424,7 +415,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                                 &remote_options.re_action_key,
                                 remote_options.remote_cache_enabled,
                                 &remote_options.dependencies,
-                                &remote_options.gang_workers,
                                 remote_options.priority,
                             )))
                         }
@@ -443,7 +433,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                                 &remote_options.re_action_key,
                                 remote_options.remote_cache_enabled,
                                 &remote_options.dependencies,
-                                &remote_options.gang_workers,
                                 remote_options.priority,
                             );
                             let executor_preference = self.strategy.hybrid_preference();
@@ -528,6 +517,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 executor.map(|executor| CommandExecutorResponse {
                     executor,
                     platform: remote_options.re_properties.to_re_platform(),
+                    declared_inputs_platform,
                     action_cache_checker,
                     remote_dep_file_cache_checker,
                     cache_uploader,
@@ -574,29 +564,26 @@ impl ExecutionStrategyExt for ExecutionStrategy {
     }
 }
 
-/// This is used when execution platforms are not configured.
-pub fn get_default_executor_config(host_platform: HostPlatformOverride) -> CommandExecutorConfig {
-    let executor = if bsmr_core::is_open_source() {
-        Executor::Local(LocalExecutorOptions::default())
-    } else {
+/// Returns the fallback executor configuration used when `build.execution_platforms` is unset.
+pub fn get_default_executor_config(
+    host_platform: HostPlatformOverride,
+    remote_cache_enabled: bool,
+) -> CommandExecutorConfig {
+    let executor = if remote_cache_enabled {
         Executor::RemoteEnabled(RemoteEnabledExecutorOptions {
-            executor: RemoteEnabledExecutor::Hybrid {
-                local: LocalExecutorOptions::default(),
-                remote: RemoteExecutorOptions::default(),
-                level: HybridExecutionLevel::Limited,
-            },
-            re_properties: get_default_re_properties(host_platform),
+            executor: RemoteEnabledExecutor::Local(LocalExecutorOptions::default()),
+            re_properties: RePlatformFields::default(),
             re_use_case: RemoteExecutorUseCase::bsmr_default(),
             re_action_key: None,
-            cache_upload_behavior: CacheUploadBehavior::Disabled,
+            cache_upload_behavior: CacheUploadBehavior::Enabled { max_bytes: None },
             remote_cache_enabled: true,
             remote_dep_file_cache_enabled: false,
             dependencies: vec![],
-            gang_workers: vec![],
-            custom_image: None,
             meta_internal_extra_params: MetaInternalExtraParams::default_arc(),
             priority: None,
         })
+    } else {
+        Executor::Local(LocalExecutorOptions::default())
     };
 
     CommandExecutorConfig {
@@ -607,33 +594,6 @@ pub fn get_default_executor_config(host_platform: HostPlatformOverride) -> Comma
             use_bazel_protocol_remote_persistent_workers: false,
             network_access: None,
         },
-    }
-}
-
-fn get_default_re_properties(host_platform: HostPlatformOverride) -> RePlatformFields {
-    let linux = &[("platform", "linux-remote-execution")];
-    let macos = &[("platform", "mac"), ("subplatform", "any")];
-    let windows = &[("platform", "windows")];
-
-    let props = match host_platform {
-        HostPlatformOverride::Linux => linux.as_slice(),
-        HostPlatformOverride::MacOs => macos.as_slice(),
-        HostPlatformOverride::Windows => windows.as_slice(),
-        HostPlatformOverride::DefaultPlatform => match std::env::consts::OS {
-            "linux" => linux.as_slice(),
-            "macos" => macos.as_slice(),
-            "windows" => windows.as_slice(),
-            v => unimplemented!("no support yet for operating system `{}`", v),
-        },
-    };
-
-    RePlatformFields {
-        properties: Arc::new(
-            props
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
-        ),
     }
 }
 

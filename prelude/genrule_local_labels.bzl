@@ -81,7 +81,6 @@ _GENRULE_LOCAL_LABELS = set([
     # Unity license client needs to be set up on RE workers for this to work, and maybe further debugging.
     "uses_unity",
     # mksquashfs isn't available in RE, so run these locally
-    # (https://fb.workplace.com/groups/bsmrusers/permalink/3023630007893360/)
     "uses_mksquashfs",
     # PXL rules can't yet run on RE.
     "pxl",

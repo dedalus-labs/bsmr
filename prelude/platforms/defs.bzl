@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -21,6 +27,8 @@ def _execution_platform_impl(ctx: AnalysisContext) -> list[Provider]:
         executor_config = CommandExecutorConfig(
             local_enabled = True,
             remote_enabled = False,
+            remote_cache_enabled = ctx.attrs.remote_cache_enabled,
+            allow_cache_uploads = ctx.attrs.allow_cache_uploads,
             use_windows_path_separators = ctx.attrs.use_windows_path_separators,
         ),
     )
@@ -38,11 +46,21 @@ def _execution_platform_impl(ctx: AnalysisContext) -> list[Provider]:
 execution_platform = rule(
     impl = _execution_platform_impl,
     attrs = {
+        "allow_cache_uploads": attrs.bool(default = False),
         "cpu_configuration": attrs.dep(providers = [ConfigurationInfo]),
         "os_configuration": attrs.dep(providers = [ConfigurationInfo]),
+        "remote_cache_enabled": attrs.bool(default = False),
         "use_windows_path_separators": attrs.bool(),
     },
 )
+
+def has_re_client_address() -> bool:
+    """Return whether `[bsmr_re_client]` in the root `.bsmr` configures an endpoint address."""
+    for key in ("address", "cas_address", "action_cache_address", "engine_address"):
+        value = read_root_config("bsmr_re_client", key)
+        if value and value.strip():
+            return True
+    return False
 
 def _host_cpu_configuration() -> str:
     arch = host_info().arch

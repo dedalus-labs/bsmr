@@ -36,8 +36,8 @@ use dupe::Dupe;
 use pagable::Pagable;
 use pagable::pagable_typetag;
 
-use crate::legacy_configs::cells::BsmrConfigBasedCells;
-use crate::legacy_configs::dice::HasLegacyConfigs;
+use crate::config::cells::BsmrConfigBasedCells;
+use crate::config::dice::HasConfigs;
 
 #[async_trait]
 pub trait HasCellResolver {
@@ -131,7 +131,7 @@ impl Key for CellAliasResolverKey {
     ) -> Self::Value {
         let resolver = ctx.get_cell_resolver().await?;
         let root_aliases = resolver.root_cell_cell_alias_resolver();
-        let config = ctx.get_legacy_config_for_cell(self.0).await?;
+        let config = ctx.get_config_for_cell(self.0).await?;
         // Cell alias resolvers that are parsed within dice differ from those outside of dice in
         // that they cannot create new cells, and so respect only their `cell_aliases` section, not
         // their `cells` section. This is the expected behavior for external cells, moving other

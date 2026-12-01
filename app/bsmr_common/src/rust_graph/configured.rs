@@ -33,15 +33,16 @@ use super::unsupported;
 pub(super) enum CodeExecution {
     /// Compilation may not execute code supplied by a package.
     CompilerOnly,
-    /// Package code sees frozen inputs and its descendants end with the action.
+    /// Every action runs inside a verified declared-input sandbox.
     DeclaredInputs,
+    /// Per-action isolation is available for graphs that run package code or configured linkers.
+    PerActionDeclaredInputs,
 }
 
 /// Reject an unsupported execution contract before returning any build rules.
 pub(super) fn render(
     bytes: &[u8],
     root: &Path,
-    cell: &str,
     toolchain: &str,
     execution: CodeExecution,
 ) -> Result<String, RustGraphError> {
@@ -55,12 +56,18 @@ pub(super) fn render(
     if graph.workspace_root != root {
         return Err(unsupported("planner", "workspace root mismatch"));
     }
-    let sources = Sources::render(&graph, cell)?;
+    let isolate_actions = matches!(execution, CodeExecution::PerActionDeclaredInputs)
+        && graph.units.iter().any(Unit::needs_isolation);
+    let checkout_root = toolchain
+        .rsplit_once(':')
+        .map_or(toolchain, |(package, _)| package);
+    let sources = Sources::render(&graph, &format!("{checkout_root}:__bsmr_checkout"))?;
     let renderer = Renderer {
         graph: &graph,
         sources: &sources.targets,
         toolchain,
         execution,
+        isolate_actions,
     };
     let mut rules = sources.rules;
     rules.push_str("load(\"@prelude//toolchains:cxx.bzl\", \"system_cxx_toolchain\")\n");
@@ -94,6 +101,8 @@ struct Renderer<'a> {
     toolchain: &'a str,
     /// Verified execution policy captured before analysis reuse.
     execution: CodeExecution,
+    /// Whether emitted rules opt into per-action declared-input isolation.
+    pub(super) isolate_actions: bool,
 }
 
 /// A compiler consumes extern crates and at most one output from its own build script.
@@ -173,8 +182,13 @@ impl Renderer<'_> {
             .iter()
             .any(|&root| self.graph.units[root].package_id == unit.package_id);
         let environment = unit.environment(primary);
+        let isolated = if self.isolate_actions {
+            ", declared_inputs_only = True"
+        } else {
+            ""
+        };
         Ok(format!(
-            "{declarations}{rule}(name = \"unit_{index}\", crate = {}, crate_root = {}, edition = {}, srcs_filegroup = \":sources_{index}\", named_deps = {}, features = {}, literal_rustc_flags = {}, literal_env = {}, verify_inputs = True, _rust_toolchain = {}, visibility = [\"PUBLIC\"]{output})\n",
+            "{declarations}{rule}(name = \"unit_{index}\", crate = {}, crate_root = {}, edition = {}, srcs_filegroup = \":sources_{index}\", named_deps = {}, features = {}, literal_rustc_flags = {}, literal_env = {}, verify_inputs = True{isolated}, _rust_toolchain = {}, visibility = [\"PUBLIC\"]{output})\n",
             json(&unit.target.name.replace('-', "_"))?,
             json(&layout.root)?,
             json(&unit.target.edition)?,
@@ -342,20 +356,26 @@ impl Unit {
         Ok(output)
     }
 
-    /// Admit only compiler modes whose execution requirements are represented natively.
-    fn rule(&self, execution: CodeExecution) -> Result<&'static str, RustGraphError> {
-        let macro_target = self.target.kind == ["proc-macro"];
-        let script = self.target.kind == ["custom-build"];
-        let linker = self.linker.is_some()
+    /// Whether this unit executes package code or uses a configured linker.
+    fn needs_isolation(&self) -> bool {
+        self.target.kind == ["proc-macro"]
+            || self.target.kind == ["custom-build"]
+            || self.linker.is_some()
             || self.rustflags.iter().any(|flag| {
                 ["link-arg=", "-Clink-arg=", "--codegen=link-arg="]
                     .iter()
                     .any(|prefix| flag.starts_with(prefix))
-            });
-        if (macro_target || script || linker) && matches!(execution, CodeExecution::CompilerOnly) {
+            })
+    }
+
+    /// Admit only compiler modes whose execution requirements are represented natively.
+    fn rule(&self, execution: CodeExecution) -> Result<&'static str, RustGraphError> {
+        let macro_target = self.target.kind == ["proc-macro"];
+        let script = self.target.kind == ["custom-build"];
+        if self.needs_isolation() && matches!(execution, CodeExecution::CompilerOnly) {
             return Err(unsupported(
                 &self.package_name,
-                "package code or configured linking requires a verified declared-input executor",
+                "package code or configured linking requires a verified declared-input executor (supported on Linux with `--sandbox` or the namespace runtime; on macOS, build with `cargo`)",
             ));
         }
         let library = libraries::is_library(&self.target.kind) || macro_target;
@@ -476,7 +496,6 @@ mod tests {
         let rules = render(
             GRAPH,
             Path::new("/workspace"),
-            "root",
             "root//:rust",
             CodeExecution::CompilerOnly,
         )
@@ -493,7 +512,6 @@ mod tests {
             render(
                 GRAPH,
                 Path::new("/other"),
-                "root",
                 "root//:rust",
                 CodeExecution::CompilerOnly
             )
@@ -509,7 +527,6 @@ mod tests {
                 render(
                     &serde_json::to_vec(&graph).unwrap(),
                     Path::new("/workspace"),
-                    "root",
                     "root//:rust",
                     CodeExecution::CompilerOnly,
                 )
@@ -530,7 +547,6 @@ mod tests {
             render(
                 &bytes,
                 Path::new("/workspace"),
-                "root",
                 "root//:rust",
                 execution,
             )
@@ -563,7 +579,6 @@ mod tests {
                 render(
                     &bytes,
                     Path::new("/workspace"),
-                    "root",
                     "root//:rust",
                     execution,
                 )

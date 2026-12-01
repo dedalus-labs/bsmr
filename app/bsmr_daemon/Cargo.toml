@@ -33,7 +33,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 bsmr_certs.workspace = true
-fbinit.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix.workspace = true

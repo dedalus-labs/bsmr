@@ -13,7 +13,8 @@ use bsmr_artifact::artifact::artifact_dump::FileInfo;
 use bsmr_common::cas_digest::CasDigest;
 use bsmr_common::cas_digest::DigestAlgorithm;
 use bsmr_common::cas_digest::RawDigest;
-use bsmr_common::dependency_set::ComponentManifest;
+use bsmr_common::dependency_set::PROJECT_MANIFEST_FILE;
+use bsmr_common::dependency_set::ProjectManifest;
 use bsmr_common::file_ops::metadata::FileDigestKind;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
@@ -23,13 +24,13 @@ use super::BuildOutcome;
 use super::BuildReport;
 use super::EntryLabel;
 
-/// An experimental output snapshot, not a certification or a complete RFC 0004 lock.
+/// An experimental output snapshot, not a certification or a `bsmr.lock`.
 #[derive(Serialize)]
 struct DependencyLock {
     schema: &'static str,
     digest_algorithm: &'static str,
     dependency_set: String,
-    component: ComponentManifest,
+    project: ProjectManifest,
     targets: BTreeMap<String, BTreeMap<String, BTreeMap<String, LockedArtifact>>>,
 }
 
@@ -43,22 +44,19 @@ struct LockedArtifact {
 }
 
 /// Reject declarations whose semantics this prototype cannot fulfill.
-fn manifest(text: &str) -> bsmr_error::Result<ComponentManifest> {
-    let value = ComponentManifest::from_toml_str(text)?;
-    if !value.requires.is_empty() {
+fn manifest(text: &str) -> bsmr_error::Result<ProjectManifest> {
+    let value = ProjectManifest::parse(text, PROJECT_MANIFEST_FILE)?;
+    if !value.deps.is_empty() {
         return Err(bsmr_error::bsmr_error!(
             bsmr_error::ErrorTag::Input,
-            "snapshot does not yet verify external component requirements"
+            "snapshot does not yet verify external dependencies"
         ));
     }
     Ok(value)
 }
 
 /// Convert the collector's typed results, never paths reread from mutable output files.
-fn capture(
-    report: &BuildReport,
-    component: ComponentManifest,
-) -> bsmr_error::Result<DependencyLock> {
+fn capture(report: &BuildReport, project: ProjectManifest) -> bsmr_error::Result<DependencyLock> {
     if !report.success || report.results.is_empty() {
         return Err(bsmr_error::bsmr_error!(
             bsmr_error::ErrorTag::Input,
@@ -66,7 +64,7 @@ fn capture(
         ));
     }
     let mut rules = b"bsmr.dependency-set.experimental.v0\0".to_vec();
-    rules.extend(serde_json::to_vec(&component)?);
+    rules.extend(serde_json::to_vec(&project)?);
     let dependency_set = format!(
         "sha256:{}",
         CasDigest::<FileDigestKind>::from_content_for_algorithm(&rules, DigestAlgorithm::Sha256)
@@ -126,14 +124,14 @@ fn capture(
         }
         targets.insert(label.to_string(), configurations);
     }
-    // TODO(builder, RFC 0004): bind reviewed source trees and exact external locks.
+    // TODO(builder): bind reviewed source trees and exact external locks.
     // TODO(cache, #221): prove identical snapshots after remote action-cache restoration.
-    // TODO(publisher, RFC 0004): retain artifact closures durably with separate CI receipts.
+    // TODO(publisher): retain artifact closures durably with separate CI receipts.
     Ok(DependencyLock {
         schema: "bsmr.dependency-lock.experimental.v0",
         digest_algorithm: "sha256",
         dependency_set,
-        component,
+        project,
         targets,
     })
 }
@@ -146,11 +144,12 @@ pub(super) fn write(
     filename: &str,
 ) -> bsmr_error::Result<()> {
     let directory = root.resolve(cwd);
-    let declaration = std::fs::read_to_string(directory.as_path().join("bsmr.component.toml"))
+    let declaration = std::fs::read_to_string(directory.as_path().join(PROJECT_MANIFEST_FILE))
         .map_err(|e| {
             bsmr_error::bsmr_error!(
                 bsmr_error::ErrorTag::Input,
-                "read bsmr.component.toml: {}",
+                "read {}: {}",
+                PROJECT_MANIFEST_FILE,
                 e
             )
         })?;
@@ -192,17 +191,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_unimplemented_contracts_and_unknown_fields() {
-        assert!(manifest("schema=2\nname='hello'").is_err());
-        assert!(manifest("schema=1\nname='hello'\nunknown=true").is_err());
-        assert!(manifest("schema=1\nname='hello'\n[requires]\nhttp={ min = 1, max = 1 }").is_err());
+    fn rejects_unimplemented_dependencies_and_unknown_fields() {
+        assert!(manifest("version='one'").is_err());
+        assert!(manifest("version='1.0.0'\nunknown=true").is_err());
+        assert!(
+            manifest("version='1.0.0'\n[deps]\nhttp={ dir = '../http', version = '^1' }").is_err()
+        );
     }
 
     #[test]
     fn manifest_identity_ignores_toml_formatting() {
-        let a = manifest("schema=1\nname='hello'\n[provides]\nb=2\na=1").unwrap();
-        let b =
-            manifest("# same declaration\nname='hello'\nschema=1\n[provides]\na=1\nb=2").unwrap();
+        let a = manifest("version='1.2.0'").unwrap();
+        let b = manifest("# same declaration\nversion = \"1.2.0\"   ").unwrap();
         assert_eq!(
             serde_json::to_vec(&a).unwrap(),
             serde_json::to_vec(&b).unwrap()
