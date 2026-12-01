@@ -462,15 +462,16 @@ impl EvaluationResult {
                         target_info.to_owned(),
                     );
                 }
-                let missing = self.missing_rust_toolchain.as_ref().map(|channel| {
-                    MissingTargets {
+                let missing = self
+                    .missing_rust_toolchain
+                    .as_ref()
+                    .map(|channel| MissingTargets {
                         missing_targets: Vec::new(),
                         package: self.package(),
                         buildfile_path: self.buildfile_path().dupe(),
                         all_target_nodes: Vec::new(),
                         missing_rust_toolchain: Some(channel.clone()),
-                    }
-                });
+                    });
                 (label_to_node, missing)
             }
             PackageSpec::Targets(targets) => {

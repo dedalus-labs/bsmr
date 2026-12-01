@@ -208,8 +208,7 @@ impl<'c> UqueryEnvironment<'c> {
             .get_interpreter_results(target.pkg())
             .await
             .with_bsmr_error_context(|| format!("Error looking up `{target}`"))?;
-        if package.get_target(target.name()).is_none()
-            && package.missing_rust_toolchain().is_some()
+        if package.get_target(target.name()).is_none() && package.missing_rust_toolchain().is_some()
         {
             package = self
                 .delegate
@@ -314,19 +313,20 @@ impl QueryEnvironment for UqueryEnvironment<'_> {
                             .get_interpreter_results(package.dupe())
                             .await?;
 
-                        let collect_owners = |eval: &bsmr_node::nodes::eval_result::EvaluationResult| {
-                            eval.targets()
-                                .values()
-                                .filter_map(|node| {
-                                    for input in node.inputs() {
-                                        if &input == path {
-                                            return Some(node.to_owned());
+                        let collect_owners =
+                            |eval: &bsmr_node::nodes::eval_result::EvaluationResult| {
+                                eval.targets()
+                                    .values()
+                                    .filter_map(|node| {
+                                        for input in node.inputs() {
+                                            if &input == path {
+                                                return Some(node.to_owned());
+                                            }
                                         }
-                                    }
-                                    None
-                                })
-                                .collect::<Vec<Self::Target>>()
-                        };
+                                        None
+                                    })
+                                    .collect::<Vec<Self::Target>>()
+                            };
 
                         let mut owner_targets = collect_owners(&targets);
                         if owner_targets.is_empty() && targets.missing_rust_toolchain().is_some() {
@@ -657,7 +657,10 @@ async fn top_level_imports_by_build_file(
                         let res = delegate.ctx().get_interpreter_results(label.dupe()).await;
                         let res = match res {
                             Ok(eval_result) if eval_result.missing_rust_toolchain().is_some() => {
-                                delegate.ctx().get_interpreter_results_with_rust(label).await
+                                delegate
+                                    .ctx()
+                                    .get_interpreter_results_with_rust(label)
+                                    .await
                             }
                             other => other,
                         };

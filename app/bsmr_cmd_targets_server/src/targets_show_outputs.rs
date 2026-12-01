@@ -198,10 +198,10 @@ async fn retrieve_artifacts_for_spec(
     let todo_targets: Vec<(ProvidersLabel, &GlobalCfgOptions)> = match spec {
         PackageSpec::All() => {
             if let Some(channel) = res.missing_rust_toolchain() {
-                return Err(
-                    bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel.to_owned())
-                        .into(),
-                );
+                return Err(bsmr_common::rust_graph::RustGraphError::MissingToolchain(
+                    channel.to_owned(),
+                )
+                .into());
             }
             available_targets
                 .keys()
