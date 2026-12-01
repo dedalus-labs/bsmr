@@ -22,6 +22,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict, cast
 
+PRELOAD_CONFIG = Path("/etc/ld.so.preload")
+LOADER_NAMES = frozenset(
+    {
+        "ld-linux-x86-64.so.2",
+        "ld-linux-aarch64.so.1",
+        "ld-linux-riscv64-lp64d.so.1",
+    }
+)
+
 
 class Identity(TypedDict):
     """Content identity and executable selected for one command."""
@@ -29,6 +38,7 @@ class Identity(TypedDict):
     compiler: str
     version: str
     files: list[tuple[str, str, str]]
+    preloads: list[tuple[str, str, str]]
 
 
 class UnsupportedToolchainError(RuntimeError):
@@ -47,13 +57,27 @@ def system_library(path: Path, resolved: Path) -> bool:
         "libstdc++.so.6",
         "libz.so.1",
         "libutil.so.1",
-        "ld-linux-x86-64.so.2",
-        "ld-linux-aarch64.so.1",
-        "ld-linux-riscv64-lp64d.so.1",
+        *LOADER_NAMES,
     }
     ret = path.name in names and any(
         resolved.is_relative_to(root) for root in ["/lib", "/lib64", "/usr/lib", "/usr/lib64"]
     )
+    return ret
+
+
+def parse_loader_trace(trace: str) -> list[Path]:
+    """Parse native loader trace output into declared library paths."""
+    if not trace.strip():
+        raise UnsupportedToolchainError("loader did not report its dependency paths")
+    ret: list[Path] = []
+    for line in trace.splitlines():
+        stripped = line.strip()
+        if re.fullmatch(r"linux-vdso(?:64)?\.so\.1 \(0x[0-9a-fA-F]+\)", stripped):
+            continue
+        match = re.fullmatch(r"(?:\S+ => )?(/.*) \(0x[0-9a-fA-F]+\)", stripped)
+        if match is None:
+            raise UnsupportedToolchainError(f"unresolved or unrecognized loader record: {line}")
+        ret.append(Path(match[1]))
     return ret
 
 
@@ -63,19 +87,25 @@ class Io:
 
     sysroot: Path
 
+    def hash_file(self, path: Path, resolved: Path) -> str:
+        """Hash one regular runtime file with SHA-256."""
+        if not resolved.is_file():
+            raise UnsupportedToolchainError(f"runtime entry is not a regular file: {path}")
+        with path.open("rb") as file:
+            sha = hashlib.file_digest(file, "sha256")
+        ret = sha.hexdigest()
+        return ret
+
     def file(self, path: Path) -> tuple[str, str, str]:
         """Hash one file and bind both its name and its in-sysroot resolution."""
         resolved = path.resolve(strict=True)
         if not resolved.is_relative_to(self.sysroot):
             raise UnsupportedToolchainError(f"runtime file escapes sysroot: {path}")
-        if not resolved.is_file():
-            raise UnsupportedToolchainError(f"runtime entry is not a regular file: {path}")
-        with path.open("rb") as file:
-            sha = hashlib.file_digest(file, "sha256")
+        digest = self.hash_file(path=path, resolved=resolved)
         ret = (
             str(path.relative_to(self.sysroot)),
             str(resolved.relative_to(self.sysroot)),
-            sha.hexdigest(),
+            digest,
         )
         return ret
 
@@ -91,7 +121,42 @@ class Io:
                 ret.append(self.file(path=path))
         return ret
 
-    def loaded_libraries(self, compiler: Path, files: list[tuple[str, str, str]]) -> None:
+    def host_preloads(
+        self,
+        loader: Path,
+        libc: Path,
+        tracked: set[Path],
+    ) -> list[tuple[str, str, str]]:
+        """Trace and hash libraries loaded solely because of `/etc/ld.so.preload`."""
+        # Probing libc with the same loader resolves every preload entry and its
+        # transitive dependencies without loading any compiler library.
+        res = subprocess.run(
+            [loader, "--list", libc],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+        seen: dict[Path, tuple[str, str, str]] = {}
+        for path in parse_loader_trace(trace=res.stdout):
+            resolved = path.resolve(strict=True)
+            if system_library(path=path, resolved=resolved) or resolved in tracked:
+                continue
+            if resolved.is_relative_to(self.sysroot):
+                raise UnsupportedToolchainError(
+                    f"loaded library is not a hashed runtime file: {path}"
+                )
+            if resolved not in seen:
+                digest = self.hash_file(path=path, resolved=resolved)
+                seen[resolved] = (str(path), str(resolved), digest)
+        ret = sorted(seen.values())
+        return ret
+
+    def loaded_libraries(
+        self,
+        compiler: Path,
+        files: list[tuple[str, str, str]],
+    ) -> list[tuple[str, str, str]]:
         """Ask the native loader to resolve dependencies and reject untracked compiler libraries."""
         res = subprocess.run(
             [compiler, "-vV"],
@@ -100,24 +165,41 @@ class Io:
             text=True,
             env={**os.environ, "LC_ALL": "C", "LD_TRACE_LOADED_OBJECTS": "1"},
         )
-        trace = res.stdout
-        if not trace.strip():
-            raise UnsupportedToolchainError("loader did not report its dependency paths")
+        entries = [
+            (path, path.resolve(strict=True)) for path in parse_loader_trace(trace=res.stdout)
+        ]
         tracked = {self.sysroot / resolved for _, resolved, _ in files}
-        for line in trace.splitlines():
-            if re.fullmatch(r"linux-vdso(?:64)?\.so\.1 \(0x[0-9a-fA-F]+\)", line.strip()):
-                continue
-            match = re.fullmatch(r"(?:\S+ => )?(/.*) \(0x[0-9a-fA-F]+\)", line.strip())
-            if match is None:
-                raise UnsupportedToolchainError(f"unresolved or unrecognized loader record: {line}")
-            path = Path(match[1])
-            resolved = path.resolve(strict=True)
+        preloads: list[tuple[str, str, str]] = []
+        if PRELOAD_CONFIG.exists():
+            loader = next(
+                (
+                    resolved
+                    for path, resolved in entries
+                    if path.name in LOADER_NAMES and system_library(path=path, resolved=resolved)
+                ),
+                None,
+            )
+            libc = next(
+                (
+                    resolved
+                    for path, resolved in entries
+                    if path.name == "libc.so.6" and system_library(path=path, resolved=resolved)
+                ),
+                None,
+            )
+            if loader is None:
+                raise UnsupportedToolchainError("loader did not report its own path")
+            if libc is None:
+                raise UnsupportedToolchainError("loader did not report libc.so.6")
+            preloads = self.host_preloads(loader=loader, libc=libc, tracked=tracked)
+        preloaded = {Path(resolved) for _, resolved, _ in preloads}
+        for path, resolved in entries:
             if system_library(path=path, resolved=resolved):
                 continue
-            if resolved not in tracked:
-                raise UnsupportedToolchainError(
-                    f"loaded library is not a hashed runtime file: {path}"
-                )
+            if resolved in tracked or resolved in preloaded:
+                continue
+            raise UnsupportedToolchainError(f"loaded library is not a hashed runtime file: {path}")
+        return preloads
 
     def record(self, target: str, output: Path) -> None:
         """Record the Linux rustup compiler and host/target runtime trees."""
@@ -150,8 +232,13 @@ class Io:
                     f"{self.sysroot} has no standard library for {triple}"
                 )
             files.extend(self.tree(root=runtime))
-        self.loaded_libraries(compiler=compiler, files=files)
-        identity: Identity = {"compiler": str(compiler), "version": res.stdout, "files": files}
+        preloads = self.loaded_libraries(compiler=compiler, files=files)
+        identity: Identity = {
+            "compiler": str(compiler),
+            "version": res.stdout,
+            "files": files,
+            "preloads": preloads,
+        }
         output.write_text(json.dumps(identity, indent=1) + "\n")
 
     @staticmethod
