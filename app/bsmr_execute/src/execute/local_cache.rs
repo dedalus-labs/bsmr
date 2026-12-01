@@ -274,15 +274,18 @@ impl LocalActionCache {
         })
     }
 
+    /// Reports whether local publications have pushed estimated usage past `max_bytes`.
+    pub fn needs_collection(&self, max_bytes: u64) -> bool {
+        self.dirty.load(Ordering::Relaxed) && self.estimated_bytes.load(Ordering::Relaxed) > max_bytes
+    }
+
     /// Runs collection only after local publications push estimated usage past `max_bytes`.
     pub fn collect_if_over_budget(
         &self,
         max_bytes: u64,
         digest_config: DigestConfig,
     ) -> bsmr_error::Result<Option<LocalCacheCollection>> {
-        if !self.dirty.load(Ordering::Relaxed)
-            || self.estimated_bytes.load(Ordering::Relaxed) <= max_bytes
-        {
+        if !self.needs_collection(max_bytes) {
             return Ok(None);
         }
         Ok(Some(self.collect(max_bytes, false, digest_config)?))
