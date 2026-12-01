@@ -12,6 +12,7 @@ use std::fs::TryLockError;
 use std::path::Path;
 use std::sync::Arc;
 
+use super::CacheLock;
 use super::LocalActionCache;
 use super::LocalActionResult;
 use super::LocalCacheError;
@@ -48,7 +49,8 @@ impl LocalActionCache {
         let Some(lease) = self.try_reserve_flight(action)? else {
             return Ok(None);
         };
-        let pin = self.pin_action(action)?;
+        let _lock = CacheLock::shared(&self.root)?;
+        let pin = self.pin_action_unlocked(action)?;
         let reservation = match (self.action_result(action)?, pin) {
             (Some(result), Some(pin)) => LocalActionReservation::Hit { result, pin },
             (None, _) => LocalActionReservation::Lease(lease),
@@ -61,6 +63,15 @@ impl LocalActionCache {
 
     /// Pins one existing action root against collection.
     pub fn pin_action(
+        &self,
+        action: &ActionDigest,
+    ) -> bsmr_error::Result<Option<Arc<LocalActionPin>>> {
+        let _lock = CacheLock::shared(&self.root)?;
+        self.pin_action_unlocked(action)
+    }
+
+    /// Pins one existing action root while the caller holds the shared cache lock.
+    fn pin_action_unlocked(
         &self,
         action: &ActionDigest,
     ) -> bsmr_error::Result<Option<Arc<LocalActionPin>>> {

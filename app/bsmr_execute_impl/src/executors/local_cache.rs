@@ -347,11 +347,12 @@ async fn restore_result(
         )
         .await?;
     materializer
-        .declare_local_cache_many(cache.dupe(), pin, digest_config, declarations)
+        .declare_local_cache_many(cache.dupe(), pin.dupe(), digest_config, declarations)
         .await?;
 
     let stdout = read_stream(&cache, &result.stdout, digest_config)?;
     let stderr = read_stream(&cache, &result.stderr, digest_config)?;
+    drop(pin);
     Ok((
         outputs,
         CommandStdStreams::Local { stdout, stderr },
