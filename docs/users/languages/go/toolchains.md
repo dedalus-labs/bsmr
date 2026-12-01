@@ -29,8 +29,7 @@ names, SHA-256 digests, and byte lengths for supported hosts outside every
 checkout, in `~/.bsmr/bootstrap/go/go<version>.json`, then builds the verified
 archive for the current host and checks its SDK version. A valid record is
 reused without network access and never replaced. The check command is offline:
-it requires a valid record for the pin and rejects the lock and SDK copies that
-earlier releases left in the source tree. Package evaluation reads the record
+it requires a valid record for the pin without modifying the checkout. Package evaluation reads the record
 for the root `go.work` or `go.mod` pin, and a missing or invalid record fails
 and names `bsmr go toolchain`.
 

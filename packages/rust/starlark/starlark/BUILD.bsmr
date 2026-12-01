@@ -8,8 +8,6 @@
 load("@bsmr_build//rules:native_rules.bzl", "alias", "bsmr_filegroup")
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 # Constraint controlling the "pagable" Cargo feature of the starlark crate.
 # When enabled, pagable serialization/deserialization support for starlark values is enabled.
 # Bessemer internal targets set this to "enabled" via package modifier in bsmr/PACKAGE.

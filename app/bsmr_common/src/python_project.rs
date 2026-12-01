@@ -173,6 +173,45 @@ pub struct PythonWorkspaceMember {
     pub dynamic_optional_dependencies: bool,
 }
 
+/// Pinning requirements extracted from a `pyproject.toml` during `bsmr init`.
+pub struct PythonInitMetadata {
+    pub has_project: bool,
+    pub needs_requires_python: bool,
+    pub needs_build_system: bool,
+    pub build_requirements: Vec<String>,
+}
+
+/// Inspects a `pyproject.toml` to determine the pins `bsmr init` must supply.
+pub fn python_init_metadata(manifest: &str) -> Result<PythonInitMetadata, NativePythonBuildError> {
+    let parsed =
+        toml::from_str::<Manifest>(manifest).map_err(NativePythonBuildError::InvalidManifest)?;
+    let has_project = parsed.project.is_some();
+    let needs_requires_python = parsed
+        .project
+        .as_ref()
+        .is_some_and(|project| project.requires_python.is_none());
+    let needs_build_system = has_project && parsed.build_system.is_none();
+    // PEP 517 defaults an omitted `[build-system]` table to setuptools.
+    let mut build_requirements = parsed
+        .build_system
+        .map_or_else(|| vec!["setuptools".to_owned()], |build| build.requires);
+    build_requirements.extend(
+        parsed
+            .tool
+            .uv
+            .extra_build_dependencies
+            .into_values()
+            .flatten()
+            .map(|dep| dep.requirement().to_owned()),
+    );
+    Ok(PythonInitMetadata {
+        has_project,
+        needs_requires_python,
+        needs_build_system,
+        build_requirements,
+    })
+}
+
 /// Returns the canonical target name when a manifest declares a Python project.
 #[must_use = "the generated target name determines whether this manifest joins the build graph"]
 pub fn python_project_name(manifest: &str) -> Result<Option<String>, NativePythonBuildError> {

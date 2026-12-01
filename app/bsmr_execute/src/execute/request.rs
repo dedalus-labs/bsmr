@@ -22,8 +22,6 @@ use bsmr_common::file_ops::metadata::TrackedFileDigest;
 use bsmr_common::local_resource_state::LocalResourceState;
 use bsmr_core::content_hash::ContentBasedPathHash;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
-use bsmr_core::execution_types::executor_config::RemoteExecutorCustomImage;
 use bsmr_core::execution_types::executor_config::RemoteExecutorDependency;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::output_path::BuildArtifactPath;
@@ -387,18 +385,11 @@ pub struct CommandExecutionRequest {
     worker: Option<WorkerSpec>,
     /// Persistent remote worker to use for execution
     remote_worker: Option<RemoteWorkerSpec>,
-    /// Whether the executor should guarantee that the inodes for all inputs are unique (i.e. avoid
-    /// hardlinking identical input files, for example)
-    unique_input_inodes: bool,
     /// Remote dep file key, if the action has a dep file.
     /// If this key is set and remote dep file caching is enabled, it will be used to query the cache.
     pub remote_dep_file_key: Option<DepFileDigest>,
-    /// RE gang workers for gang scheduling.
-    re_gang_workers: Vec<ReGangWorker>,
     /// RE dependencies to pass in action metadata.
     remote_execution_dependencies: Vec<RemoteExecutorDependency>,
-    /// RE custom tupperware image.
-    remote_execution_custom_image: Option<RemoteExecutorCustomImage>,
     /// RE execution policy.
     meta_internal_extra_params: Arc<MetaInternalExtraParams>,
     /// Failed action outputs to materialize
@@ -418,6 +409,9 @@ pub struct CommandExecutionRequest {
     /// ignoring the inherited `network_access` policy; no effect on RE. Set by the test
     /// orchestrator's `disable_local_network_isolation`, which explains the rationale.
     disable_local_network_isolation: bool,
+
+    /// When set, this action must execute inside a verified declared-input sandbox.
+    declared_inputs_only: bool,
 }
 
 impl CommandExecutionRequest {
@@ -445,11 +439,8 @@ impl CommandExecutionRequest {
             required_local_resources: SortedSet::new(),
             worker: None,
             remote_worker: None,
-            unique_input_inodes: false,
             remote_dep_file_key: None,
-            re_gang_workers: Vec::new(),
             remote_execution_dependencies: Vec::new(),
-            remote_execution_custom_image: None,
             meta_internal_extra_params: MetaInternalExtraParams::default_arc(),
             outputs_for_error_handler: Vec::new(),
             run_action_key: None,
@@ -457,6 +448,7 @@ impl CommandExecutionRequest {
             skip_resource_control: false,
             network_access: None,
             disable_local_network_isolation: false,
+            declared_inputs_only: false,
         }
     }
 
@@ -617,6 +609,15 @@ impl CommandExecutionRequest {
         self.local_environment_inheritance.as_ref()
     }
 
+    pub fn with_declared_inputs_only(mut self, declared_inputs_only: bool) -> Self {
+        self.declared_inputs_only = declared_inputs_only;
+        self
+    }
+
+    pub fn declared_inputs_only(&self) -> bool {
+        self.declared_inputs_only
+    }
+
     pub fn with_force_full_hybrid_if_capable(mut self, force_full_hybrid_if_capable: bool) -> Self {
         self.force_full_hybrid_if_capable = force_full_hybrid_if_capable;
         self
@@ -654,24 +655,6 @@ impl CommandExecutionRequest {
         &self.required_local_resources
     }
 
-    pub fn with_unique_input_inodes(mut self, unique_input_inodes: bool) -> Self {
-        self.unique_input_inodes = unique_input_inodes;
-        self
-    }
-
-    pub fn unique_input_inodes(&self) -> bool {
-        self.unique_input_inodes
-    }
-
-    pub fn with_re_gang_workers(mut self, re_gang_workers: Vec<ReGangWorker>) -> Self {
-        self.re_gang_workers = re_gang_workers;
-        self
-    }
-
-    pub fn re_gang_workers(&self) -> &Vec<ReGangWorker> {
-        &self.re_gang_workers
-    }
-
     pub fn with_remote_execution_dependencies(
         mut self,
         remote_execution_dependencies: Vec<RemoteExecutorDependency>,
@@ -694,18 +677,6 @@ impl CommandExecutionRequest {
 
     pub fn outputs_for_error_handler(&self) -> &Vec<BuildArtifactPath> {
         &self.outputs_for_error_handler
-    }
-
-    pub fn with_remote_execution_custom_image(
-        mut self,
-        remote_execution_custom_image: Option<RemoteExecutorCustomImage>,
-    ) -> Self {
-        self.remote_execution_custom_image = remote_execution_custom_image;
-        self
-    }
-
-    pub fn remote_execution_custom_image(&self) -> &Option<RemoteExecutorCustomImage> {
-        &self.remote_execution_custom_image
     }
 
     pub fn with_meta_internal_extra_params(

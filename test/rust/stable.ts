@@ -40,7 +40,7 @@ for (const [path, source] of Object.entries(files)) {
 
 /** Build the dependency chain and return the executed compiler-action identities. */
 async function build(): Promise<string[]> {
-	const { stdout, stderr } = await run(binary, ["build", "app", "--show-full-json-output", "--console", "simple"], options);
+	const { stdout, stderr } = await run(binary, ["build", "app", "--show-output=json", "--console", "simple"], options);
 	const output = Object.values(JSON.parse(stdout) as Record<string, string>)[0]!;
 	assert.equal((await run(output, [], options)).stdout.trim(), "42");
 	const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];

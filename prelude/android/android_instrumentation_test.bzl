@@ -270,7 +270,7 @@ def _compute_emulator_abi(labels: list[str]):
     else:  # len(emulator_abi_labels) == 1:
         return emulator_abi_labels[0].replace(ANDROID_EMULATOR_ABI_LABEL_PREFIX, "")
 
-# replicating the logic in https://fburl.com/code/1fqowxu4 to match legacy's behavior
+# Matches legacy behavior
 def _compute_emulator_subplatform(labels: list[str]) -> str:
     emulator_subplatform_labels = [label for label in labels if label.startswith("re_emulator_")]
     expect(

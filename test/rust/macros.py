@@ -51,7 +51,7 @@ def build(project: Path, binary: str, expected: str) -> list[str]:
         '--sandbox',
         '--console',
         'simple',
-        '--show-full-json-output',
+        '--show-output=json',
     )
     assert result.returncode == 0, result.stderr
     executable = next(iter(json.loads(result.stdout).values()))

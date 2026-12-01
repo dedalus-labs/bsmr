@@ -30,7 +30,6 @@ use bsmr_client_ctx::daemon::client::StdoutPartialResultHandler;
 use bsmr_client_ctx::events_ctx::EventsCtx;
 use bsmr_client_ctx::exit_result::ExitResult;
 use bsmr_client_ctx::streaming::StreamingCommand;
-use bsmr_core::if_else_opensource;
 
 use crate::commands::query::common::CommonQueryOptions;
 use crate::commands::query::profile::QueryProfileOptions;
@@ -54,10 +53,7 @@ target literal in the `cquery`.
 
 Run `bsmr docs cquery` or
 "#,
-        if_else_opensource!(
-            "https://oss.dedaluslabs.ai/bsmr/users/query/cquery/",
-            "https://www.internalfb.com/intern/staticdocs/bsmr/docs/users/query/cquery/",
-        ),
+        "https://oss.dedaluslabs.ai/bsmr/users/query/cquery/",
         r#"
 for more documentation about the functions available in cquery
 expressions.

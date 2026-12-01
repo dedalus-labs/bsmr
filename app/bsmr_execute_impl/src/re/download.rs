@@ -54,7 +54,6 @@ use bsmr_execute::materialize::materializer::CasDownloadInfo;
 use bsmr_execute::materialize::materializer::DeclareArtifactPayload;
 use bsmr_execute::materialize::materializer::Materializer;
 use bsmr_execute::re::action_identity::ReActionIdentity;
-use bsmr_execute::re::error::RemoteExecutionError;
 use bsmr_execute::re::manager::ManagedRemoteExecutionClient;
 use bsmr_execute::re::output_trees_download_config::OutputTreesDownloadConfig;
 use bsmr_execute::re::remote_action_result::RemoteActionResult;
@@ -76,7 +75,6 @@ use remote_execution as RE;
 
 use crate::executors::local::materialize_inputs;
 use crate::re::paranoid_download::ParanoidDownloader;
-use crate::storage_resource_exhausted::is_storage_resource_exhausted;
 
 pub async fn download_action_results<'a>(
     request: &CommandExecutionRequest,
@@ -304,18 +302,12 @@ impl CasDownloader<'_> {
                     Err(e) => {
                         let error: bsmr_error::Error =
                             e.context(format!("action_digest={}", details.action_digest));
-                        let is_storage_resource_exhausted = error
-                            .find_typed_context::<RemoteExecutionError>()
-                            .is_some_and(|re_client_error| {
-                                is_storage_resource_exhausted(re_client_error.as_ref())
-                            });
-                        let error_type = if is_storage_resource_exhausted {
-                            CommandExecutionErrorType::StorageResourceExhausted
-                        } else {
-                            CommandExecutionErrorType::Other
-                        };
                         return ControlFlow::Break(DownloadResult::Result(
-                            manager.error_classified("extract_artifacts", error, error_type),
+                            manager.error_classified(
+                                "extract_artifacts",
+                                error,
+                                CommandExecutionErrorType::Other,
+                            ),
                         ));
                     }
                 };

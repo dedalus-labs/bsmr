@@ -941,7 +941,7 @@ again.]
 1. **Read the reference materials**: This skill includes detailed documentation:
    - `references/concepts.md` - Deep dive into Bessemer core concepts (build model, targets, artifacts, actions, providers, configurations, build graph)
    - `references/advanced_patterns.md` - Production-ready patterns (custom providers, transitive sets, toolchains, multiple outputs, testing rules)
-2. **Explore Bessemer's prelude**: See real production rules in `fbcode/bsmr/prelude/`
+2. **Explore Bessemer's prelude**: See real production rules in `prelude/`
 3. **Try more complex rules**: Multiple outputs, custom providers, transitive dependencies
 4. **Learn BXL**: Bsmr Extension Language for build introspection
 5. **Build something real**: Apply what you learned to your project

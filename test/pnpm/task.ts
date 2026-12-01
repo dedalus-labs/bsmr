@@ -54,7 +54,7 @@ async function phase<T>(name: string, operation: () => Promise<T>): Promise<T> {
 
 /** Build the complete package and consume its output outside the workspace. */
 async function build(name: string, executed: boolean): Promise<void> {
-	const { stdout, stderr } = await phase(`${name}/build`, () => run(binary, ["build", "tasks:build", "--show-full-json-output", "--console", "simple"], options));
+	const { stdout, stderr } = await phase(`${name}/build`, () => run(binary, ["build", "tasks:build", "--show-output=json", "--console", "simple"], options));
 	const paths: string[] = Object.values(JSON.parse(stdout));
 	assert.equal(paths.length, 1);
 	const output = paths[0];
@@ -90,7 +90,7 @@ try {
 	}
 	await build("cold", true);
 	await build("warm", false);
-	const selected = await phase("select", () => run(binary, ["build", "tasks:build[web/index.html]", "--show-full-json-output", "--console", "simple"], options));
+	const selected = await phase("select", () => run(binary, ["build", "tasks:build[web/index.html]", "--show-output=json", "--console", "simple"], options));
 	const files: string[] = Object.values(JSON.parse(selected.stdout));
 	assert.ok(files[0]);
 	assert.equal(readFileSync(files[0], "utf8"), "complete", "consumers can select individual declared artifacts");

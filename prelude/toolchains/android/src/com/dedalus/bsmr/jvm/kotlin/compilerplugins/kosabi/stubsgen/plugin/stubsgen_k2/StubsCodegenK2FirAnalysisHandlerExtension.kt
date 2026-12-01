@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
  *
@@ -10,9 +16,8 @@
 
 package com.facebook.kotlin.compilerplugins.kosabi.stubsgen.plugin.stubsgen_k2
 
-import com.facebook.kotlin.compilerplugins.kosabi.stubsgen.generators.StubsGenAPI // @oss-enable
+import com.facebook.kotlin.compilerplugins.kosabi.stubsgen.generators.StubsGenAPI
 import com.facebook.kotlin.compilercompat.FirAnalysisHandlerExtensionCompat
-// @oss-disable: import com.facebook.kotlin.compilerplugins.kosabi.stubsgen.generators.meta_only.StubsGenApiImpl
 import java.io.File
 import org.jetbrains.kotlin.cli.common.config.kotlinSourceRoots
 import org.jetbrains.kotlin.cli.jvm.compiler.createSourceFilesFromSourceRoots
@@ -38,8 +43,7 @@ class StubsCodegenK2FirAnalysisHandlerExtension(
       // KotlinCoreEnvironment-based K1 source lookup.
       val ktFiles =
           createSourceFilesFromSourceRoots(configuration, project, configuration.kotlinSourceRoots)
-      StubsGenAPI( // @oss-enable
-      // @oss-disable: StubsGenApiImpl(
+      StubsGenAPI(
           stubsDumpDir,
           stubsClassOutputDir,
           classPaths,

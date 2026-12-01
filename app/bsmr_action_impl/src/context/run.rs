@@ -29,14 +29,12 @@ use bsmr_build_api::interpreter::rule_defs::cmd_args::SimpleCommandLineArtifactV
 use bsmr_build_api::interpreter::rule_defs::cmd_args::StarlarkCmdArgs;
 use bsmr_build_api::interpreter::rule_defs::cmd_args::StarlarkCommandLineValueUnpack;
 use bsmr_build_api::interpreter::rule_defs::cmd_args::value_as::ValueAsCommandLineLike;
-use bsmr_build_api::interpreter::rule_defs::command_executor_config::parse_custom_re_image;
 use bsmr_build_api::interpreter::rule_defs::command_executor_config::parse_meta_internal_extra_params;
 use bsmr_build_api::interpreter::rule_defs::context::AnalysisActions;
 use bsmr_build_api::interpreter::rule_defs::provider::builtin::run_info::RunInfo;
 use bsmr_build_api::interpreter::rule_defs::provider::builtin::worker_run_info::WorkerRunInfo;
 use bsmr_core::category::CategoryRef;
 use bsmr_core::deferred::base_deferred_key::BaseDeferredKey;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RemoteExecutorDependency;
 use bsmr_error::BsmrErrorContext;
 use bsmr_error::conversion::from_any_with_tag;
@@ -53,7 +51,6 @@ use starlark::eval::Evaluator;
 use starlark::starlark_module;
 use starlark::values::StringValue;
 use starlark::values::UnpackAndDiscard;
-use starlark::values::Value;
 use starlark::values::ValueOf;
 use starlark::values::ValueTyped;
 use starlark::values::dict::DictRef;
@@ -75,6 +72,10 @@ use crate::actions::impls::run::new_executor_preference;
 #[derive(Debug, bsmr_error::Error)]
 #[bsmr(tag = Input)]
 pub(crate) enum RunActionError {
+    #[error(
+        "`always_run` requires `local_only` and does not support depfiles, offline caching, or incremental outputs"
+    )]
+    InvalidAlwaysRun,
     #[error("expected at least one output artifact, did not get any")]
     NoOutputsSpecified,
     #[error("`weight` must be a positive integer, got `{0}`")]
@@ -133,6 +134,10 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
     /// * `arguments`: must be of type `cmd_args`, or a type convertible to such (such as a list of
     ///   strings and artifacts). See below for detailed description of artifact arguments.
     /// * `env`: environment variables to set when the command is executed.
+    /// * `always_run`: reobserve external state after idle admission, bypassing all result caches
+    ///   and uploads. Requires `local_only` and forbids depfiles, offline caching and incremental
+    ///   outputs. Unchanged output bytes still allow dependent actions to reuse their results.
+    ///   Overlapping commands share one observation and must not mutate the external state.
     /// * `category`: category and identifier - when used together, identify the action in Bessemer's
     ///   event stream, and must be unique for a given target
     /// * `weight`: used to note how heavy the command is and will typically be set to a higher
@@ -190,14 +195,6 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
     ///   Each dependency is dictionary with the following keys:
     ///     * `smc_tier`: name of the SMC tier to call by RE Scheduler.
     ///     * `id`: name of the dependency.
-    /// * `remote_execution_dynamic_image`: a custom Tupperware image which is passed to Remote Execution.
-    ///   It takes a dictionary with the following keys:
-    ///     * `identifier`: name of the SMC tier to call by RE Scheduler.
-    ///         * `name`: name of the image.
-    ///         * `uuid`: uuid of the image.
-    ///     * `drop_host_mount_globs`: list of strings containing file
-    ///     globs. Any mounts globs specified will not be bind mounted
-    ///     from the host.
     /// * `timeout_seconds`: an optional timeout for the action, in seconds. If
     ///   the action takes longer than this, it will be cancelled and behave as if
     ///   it has failed. Must be a positive number. The default is no timeout.
@@ -262,6 +259,7 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
         #[starlark(require = named, default = false)] prefer_remote: bool,
         #[starlark(require = named, default = true)] low_pass_filter: bool,
         #[starlark(require = named, default = false)] always_print_stderr: bool,
+        #[starlark(require = named, default = false)] always_run: bool,
         #[starlark(require = named)] weight: Option<u32>,
         #[starlark(require = named)] weight_percentage: Option<u32>,
         #[starlark(require = named)] dep_files: Option<SmallMap<&'v str, &'v ArtifactTag>>,
@@ -280,17 +278,12 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
         #[starlark(require = named)] exe: Option<
             Either<ValueOf<'v, &'v WorkerRunInfo<'v>>, ValueOf<'v, &'v RunInfo<'v>>>,
         >,
-        #[starlark(require = named, default = false)] unique_input_inodes: bool,
         #[starlark(require = named, default = NoneOr::None)] error_handler: NoneOr<
             StarlarkCallable<'v>,
         >,
         eval: &mut Evaluator<'v, '_, '_>,
         #[starlark(require = named, default=UnpackList::default())]
         remote_execution_dependencies: UnpackList<SmallMap<&'v str, &'v str>>,
-        #[starlark(require = named, default=UnpackList::default())] re_gang_workers: UnpackList<
-            SmallMap<&'v str, &'v str>,
-        >,
-        #[starlark(default = NoneType, require = named)] remote_execution_dynamic_image: Value<'v>,
         #[starlark(require = named, default = NoneOr::None)] timeout_seconds: NoneOr<u32>,
         #[starlark(require = named, default = NoneOr::None)] meta_internal_extra_params: NoneOr<
             DictRef<'v>,
@@ -304,7 +297,17 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
             bool,
         >,
         #[starlark(require = named, default = false)] eager_materialization_enabled: bool,
+        #[starlark(require = named, default = false)] declared_inputs_only: bool,
     ) -> starlark::Result<NoneType> {
+        if always_run
+            && (!local_only
+                || dep_files.is_some()
+                || allow_offline_output_cache
+                || no_outputs_cleanup
+                || incremental_remote_outputs)
+        {
+            return Err(bsmr_error::Error::from(RunActionError::InvalidAlwaysRun).into());
+        }
         if incremental_remote_outputs && !no_outputs_cleanup {
             // Precaution to make sure content-based paths are not involved.
             return Err(bsmr_error::Error::from(
@@ -565,16 +568,6 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
             .map(RemoteExecutorDependency::parse)
             .collect::<bsmr_error::Result<ThinBoxSlice<RemoteExecutorDependency>>>()?;
 
-        let re_gang_workers = re_gang_workers
-            .into_iter()
-            .map(ReGangWorker::parse)
-            .collect::<bsmr_error::Result<ThinBoxSlice<ReGangWorker>>>()?;
-
-        let re_custom_image = parse_custom_re_image(
-            "remote_execution_dynamic_image",
-            remote_execution_dynamic_image,
-        )?;
-
         let extra_params =
             parse_meta_internal_extra_params(meta_internal_extra_params.into_option())?;
 
@@ -604,6 +597,7 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
         let action = UnregisteredRunAction {
             executor_preference,
             always_print_stderr,
+            always_run,
             eager_materialization_enabled,
             weight,
             low_pass_filter,
@@ -616,13 +610,11 @@ pub(crate) fn analysis_actions_methods_run(methods: &mut MethodsBuilder) {
             allow_dep_file_cache_upload,
             allow_offline_output_cache,
             force_full_hybrid_if_capable,
-            unique_input_inodes,
             remote_execution_dependencies: re_dependencies,
-            re_gang_workers,
-            remote_execution_custom_image: re_custom_image,
             meta_internal_extra_params: extra_params,
             expected_eligible_for_dedupe: expect_eligible_for_dedupe.into_option(),
             timeout,
+            declared_inputs_only,
         };
 
         let expect_eligible_for_dedupe = expect_eligible_for_dedupe.into_option().unwrap_or(false);

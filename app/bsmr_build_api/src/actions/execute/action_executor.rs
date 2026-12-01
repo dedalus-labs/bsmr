@@ -165,9 +165,9 @@ pub enum ActionExecutionKind {
     #[display("local_dep_files")]
     LocalDepFile,
 
-    /// This action was served by the local action cache and not executed.
-    #[display("local_action_cache")]
-    LocalActionCache,
+    /// This action's outputs already matched its last local result and were reused unchanged.
+    #[display("up_to_date")]
+    UpToDate,
 }
 
 pub struct CommandExecutionRef<'a> {
@@ -205,9 +205,7 @@ impl ActionExecutionKind {
             ActionExecutionKind::Simple => bsmr_data::ActionExecutionKind::Simple,
             ActionExecutionKind::Deferred => bsmr_data::ActionExecutionKind::Deferred,
             ActionExecutionKind::LocalDepFile => bsmr_data::ActionExecutionKind::LocalDepFile,
-            ActionExecutionKind::LocalActionCache => {
-                bsmr_data::ActionExecutionKind::LocalActionCache
-            }
+            ActionExecutionKind::UpToDate => bsmr_data::ActionExecutionKind::UpToDate,
         }
     }
 
@@ -239,7 +237,7 @@ impl ActionExecutionKind {
                 scheduling_mode: *scheduling_mode.dupe(),
                 incremental_kind: *incremental_kind,
             }),
-            Self::Simple | Self::Deferred | Self::LocalDepFile | Self::LocalActionCache => None,
+            Self::Simple | Self::Deferred | Self::LocalDepFile | Self::UpToDate => None,
         }
     }
 }
@@ -307,6 +305,7 @@ impl HasActionExecutor for DiceComputations<'_> {
         let CommandExecutorResponse {
             executor,
             platform,
+            declared_inputs_platform,
             action_cache_checker,
             remote_dep_file_cache_checker,
             cache_uploader,
@@ -331,7 +330,8 @@ impl HasActionExecutor for DiceComputations<'_> {
                 artifact_fs,
                 executor_config.options,
                 platform,
-            ),
+            )
+            .with_declared_inputs_platform(declared_inputs_platform),
             blocking_executor,
             materializer,
             events,
@@ -506,13 +506,10 @@ impl ActionExecutionCtx for BsmrActionExecutionContext<'_> {
     fn prepare_action(
         &mut self,
         request: &CommandExecutionRequest,
-        re_outputs_required: bool,
     ) -> bsmr_error::Result<PreparedAction> {
-        self.executor.command_executor.prepare_action(
-            request,
-            self.digest_config(),
-            re_outputs_required,
-        )
+        self.executor
+            .command_executor
+            .prepare_action(request, self.digest_config())
     }
 
     async fn action_cache(
@@ -1058,7 +1055,7 @@ mod tests {
                 );
 
                 // on fake executor, this does nothing
-                let prepared_action = ctx.prepare_action(&req, true)?;
+                let prepared_action = ctx.prepare_action(&req)?;
                 let manager = ctx.command_execution_manager(waiting_data);
                 let res = ctx.exec_cmd(manager, &req, &prepared_action).await;
 

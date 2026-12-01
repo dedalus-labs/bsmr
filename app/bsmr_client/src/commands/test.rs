@@ -141,17 +141,7 @@ If include patterns are present, regardless of whether exclude patterns are pres
         long = "build-filtered",
         help = "Whether to build tests that are excluded via labels."
     )]
-    build_filtered_targets: bool, // TODO(bobyf) this flag should always override the bsmrconfig option when we use it
-
-    /// Will allow tests that are compatible with RE (setup to run from the repo root and
-    /// use relative paths) to run from RE.
-    #[clap(long, group = "re_options", alias = "unstable-allow-tests-on-re")]
-    unstable_allow_compatible_tests_on_re: bool,
-
-    /// Will run tests to on RE even if they are missing required settings (running from the root +
-    /// relative paths). Those required settings just get overridden.
-    #[clap(long, group = "re_options", alias = "unstable-force-tests-on-re")]
-    unstable_allow_all_tests_on_re: bool,
+    build_filtered_targets: bool,
 
     #[clap(name = "TARGET_PATTERNS", default_value = ".", help = "Patterns to test", value_hint = clap::ValueHint::Other)]
     patterns: Vec<String>,
@@ -226,6 +216,13 @@ If include patterns are present, regardless of whether exclude patterns are pres
     #[clap(flatten)]
     common_opts: CommonCommandOptions,
 }
+
+#[derive(Debug, bsmr_error::Error)]
+#[bsmr(tag = Input)]
+#[error(
+    "No tests ran. Check that the selected targets define tests or adjust your target pattern and label filters."
+)]
+struct NoTestsRanError;
 
 #[derive(Debug, bsmr_error::Error)]
 #[bsmr(tag = TestExecutor)]
@@ -389,6 +386,7 @@ impl StreamingCommand for TestCommand {
             console.print_warning(&message)?;
         }
 
+        crate::commands::go::ensure_synced_for_patterns(&self.patterns, ctx).await?;
         let context = ctx.client_context(matches, &self)?;
         let response = bsmrd
             .with_flushing()
@@ -406,10 +404,9 @@ impl StreamingCommand for TestCommand {
                     concurrency: self.build_opts.num_threads.unwrap_or(0),
                     build_opts: Some(self.build_opts.to_proto()),
                     session_options: Some(TestSessionOptions {
-                        allow_re: self.unstable_allow_compatible_tests_on_re
-                            || self.unstable_allow_all_tests_on_re,
-                        force_use_project_relative_paths: self.unstable_allow_all_tests_on_re,
-                        force_run_from_project_root: self.unstable_allow_all_tests_on_re,
+                        allow_re: false,
+                        force_use_project_relative_paths: false,
+                        force_run_from_project_root: false,
                     }),
                     timeout: self.timeout_options.overall_timeout()?,
                     ignore_tests_attribute: self.ignore_tests_attribute,
@@ -497,16 +494,22 @@ impl StreamingCommand for TestCommand {
         print_error_counter(&console, fatals, "TESTS FATALS", "⚠")?;
         print_error_counter(&console, infra_failure, "TESTS Infra Failed", "🛠")?;
 
-        if passed.count
+        let no_tests_ran = passed.count
             + failed.count
             + timeout.count
             + fatals.count
             + skipped.count
             + omitted.count
             + infra_failure.count
-            == 0
-        {
-            console.print_warning("NO TESTS RAN")?;
+            == 0;
+        if no_tests_ran {
+            if statuses.build_errors == 0 && listing_failed.count == 0 {
+                console.print_error(
+                    "NO TESTS RAN. Check that the selected targets define tests or adjust your target pattern and label filters.",
+                )?;
+            } else {
+                console.print_error("NO TESTS RAN")?;
+            }
         }
 
         let info_messages = response.executor_info_messages;
@@ -541,6 +544,11 @@ impl StreamingCommand for TestCommand {
             // If exit code is set in response, it should be used and not derived from command errors.
             let exit_code = if let Ok(code) = response.executor_exit_code.try_into() {
                 match code {
+                    0 if no_tests_ran => {
+                        let error = bsmr_error::Error::from(NoTestsRanError);
+                        errors.push((&error).into());
+                        ExitCode::UserError
+                    }
                     0 => ExitCode::Success,
                     _ => ExitCode::TestRunner(code),
                 }

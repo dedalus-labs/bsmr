@@ -27,7 +27,7 @@
 //!
 //! Example:
 //! ```ignore
-//! fbsource
+//! repo
 //! +-- .bsmr
 //! +-- package1
 //! |   +-- TARGETS

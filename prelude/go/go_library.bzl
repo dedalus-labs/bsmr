@@ -50,7 +50,7 @@ load(
 load(":cgo_builder.bzl", "get_cgo_build_context")
 load(":compile.bzl", "GoPkgCompileInfo", "GoTestInfo")
 load(":coverage.bzl", "GoCoverageMode")
-load(":link.bzl", "GoPkgLinkInfo", "get_inherited_link_pkgs")
+load(":link.bzl", "GoPkgLinkInfo", "get_inherited_link_pkgs", "merge_link_modules")
 load(":package_builder.bzl", "GoBuildConfig", "GoSourceInputs", "declare_package_build")
 load(":packages.bzl", "cgo_exported_preprocessor", "go_attr_pkg_name", "merge_pkgs")
 load(":toolchain.bzl", "GoToolchainInfo", "evaluate_cgo_enabled", "get_toolchain_env_vars")
@@ -97,7 +97,8 @@ def go_library_impl(ctx: AnalysisContext) -> list[Provider]:
             pkgs = merge_pkgs([
                 pkgs,
                 get_inherited_link_pkgs(ctx.attrs.deps),
-            ])
+            ]),
+            modules = merge_link_modules(ctx.attrs.deps, ctx.attrs.modules),
         ),
         GoTestInfo(
             deps = ctx.attrs.deps,

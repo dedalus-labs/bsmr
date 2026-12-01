@@ -579,28 +579,7 @@ impl FallbackTracker {
     }
 
     pub fn can_fallback(&self) -> bool {
-        let retried = self.count_fallbacks.fetch_add(1, Ordering::Relaxed);
-
-        #[cfg(all(fbcode_build, target_os = "linux"))]
-        let max = if hostcaps::is_prod() {
-            justknobs::get("bsmr/bsmr:max_fallback", None).ok()
-        } else {
-            None
-        };
-
-        #[cfg(not(all(fbcode_build, target_os = "linux")))]
-        let max = None::<i64>;
-
-        if let Some(max) = max {
-            if retried >= max {
-                tracing::warn!(
-                    "Not falling back to local because too many actions have fallen back already.  \
-                    If you would like to proceed anyway, pass `--prefer-local`."
-                );
-                return false;
-            }
-        }
-
+        self.count_fallbacks.fetch_add(1, Ordering::Relaxed);
         true
     }
 }

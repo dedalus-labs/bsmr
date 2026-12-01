@@ -201,7 +201,7 @@ def _link_deps(link_infos: dict[Label, LinkableNode], deps: list[Label], pic_beh
     """
     Return transitive deps required to link dynamically against the given deps.
     This will following through deps of statically linked inputs and exported
-    deps of everything else (see https://fburl.com/diffusion/rartsbkw from v1).
+    deps of everything else ( from v1).
     """
 
     def find_deps(node: Label):
@@ -582,7 +582,6 @@ def _create_omnibus(
             category_suffix = "omnibus",
             # TODO(T110378138): As with static C++ links, omnibus links are
             # currently too large for RE, so run them locally for now (e.g.
-            # https://fb.prod.workplace.com/groups/bsmrdev/posts/2953023738319012/).
             # NB: We explicitly pass a value here to override
             # the linker_info.link_libraries_locally that's used by `cxx_link_shared_library`.
             # That's because we do not want to apply the linking behavior universally,

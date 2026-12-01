@@ -130,11 +130,12 @@ impl TargetGraphCalculation for DiceComputations<'_> {
             .get_interpreter_results(self, target.pkg())
             .map(move |res| {
                 let res = res.with_bsmr_error_context(|| {
-                    format!(
-                        "Error loading targets in package `{}` for target `{}`",
-                        target.pkg(),
-                        target
-                    )
+                    let display_target =
+                        bsmr_core::deferred::base_deferred_key::format_user_target_label(
+                            &target.pkg().to_string(),
+                            target.name().as_str(),
+                        );
+                    format!("Error loading targets for `{display_target}`")
                 })?;
                 bsmr_error::Ok((
                     res.resolve_target(target.name())?.to_owned(),

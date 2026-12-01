@@ -7,8 +7,6 @@
 load("@prelude//toolchains/android/tools:build_rules.bzl", "bsmr_java_binary", "bsmr_java_library")
 load("@prelude//utils:source_listing.bzl", "source_listing")
 
-oncall("android_devxx")
-
 source_listing()
 
 bsmr_java_binary(
@@ -22,7 +20,6 @@ bsmr_java_binary(
         "prelude//toolchains/android/src/com/dedalus/bsmr/jvm/java/stepsbuilder/javacd/worker:",
         "prelude//toolchains/android/src/com/dedalus/bsmr/jvm/kotlin/cd/worker:",
         "toolchains//...",
-        # @oss-disable[end= ]: "wa_android//bsmr/toolchains/...",
     ],
     deps = [
         ":bootstrapper_lib",

@@ -18,9 +18,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::file_ops::metadata::FileType;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::liveliness_observer::LivelinessGuard;
 use bsmr_common::liveliness_observer::LivelinessObserverSync;
 use bsmr_core::fs::project::ProjectRoot;
@@ -177,7 +177,7 @@ impl<T: IoHandler> ExtensionCommand<T> for CleanStaleArtifactsExtensionCommand {
         let fut = self
             .cmd
             .create_clean_fut(processor, Some(trace_id), daemon_id);
-        let _ignored = self.sender.send(fut);
+        drop(self.sender.send(fut));
     }
 }
 
@@ -305,7 +305,7 @@ impl CleanStaleArtifactsCommand {
                     params.min_access_time,
                 ),
                 Err(e) => {
-                    let _unused = soft_error!("disk_space_stats", e);
+                    drop(soft_error!("disk_space_stats", e));
                 }
             }
         }
@@ -828,13 +828,13 @@ pub enum LowDiskCleanMode {
 }
 
 impl CleanStaleConfig {
-    pub fn from_bsmr_config(root_config: &LegacyBsmrConfig) -> bsmr_error::Result<Option<Self>> {
+    pub fn from_bsmr_config(root_config: &BsmrConfig) -> bsmr_error::Result<Option<Self>> {
         let clean_stale_enabled = root_config
             .parse(BsmrconfigKeyRef {
                 section: "bsmr",
                 property: "clean_stale_enabled",
             })?
-            .unwrap_or(false);
+            .unwrap_or(true);
         let clean_stale_artifact_ttl_hours = root_config
             .parse(BsmrconfigKeyRef {
                 section: "bsmr",
