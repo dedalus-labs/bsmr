@@ -52,7 +52,6 @@ This procedure starts a local NativeLink server and runs a remote build with rem
 
    [bsmr_re_client]
    address = grpc://127.0.0.1:50051
-   tls = false
    instance_name = main
 
    [build]
@@ -75,11 +74,10 @@ To execute actions locally while reading from and uploading to a remote REAPI ca
 [bsmr_re_client]
 cas_address = grpc://127.0.0.1:50051
 action_cache_address = grpc://127.0.0.1:50051
-tls = false
 instance_name = main
 ```
 
-When `[bsmr_re_client]` configures an endpoint address, `prelude//platforms:default` enables remote cache reads and local cache uploads automatically. Cache-only builds do not require `engine_address`; Bessemer queries `Capabilities.GetCapabilities` on `cas_address` when `engine_address` is unset. `tls` defaults to `true`, so local plaintext servers require `tls = false`.
+When `[bsmr_re_client]` configures an endpoint address, `prelude//platforms:default` enables remote cache reads and local cache uploads automatically. Cache-only builds do not require `engine_address`; Bessemer queries `Capabilities.GetCapabilities` on `cas_address` when `engine_address` is unset. An address's scheme sets its transport: `grpc://` is plaintext and `grpcs://` is TLS.
 
 You can also set `address` as a shorthand when the same endpoint serves CAS and ActionCache. To disable automatic per-action upload opt-in while keeping remote cache reads, set `[bsmr] default_allow_cache_upload = false`.
 
@@ -89,11 +87,11 @@ Configure the REAPI client under `[bsmr_re_client]` in the project root `.bsmr`.
 
 ### Connection and authentication keys
 
-- `address`: default gRPC endpoint used for execution, action cache, and CAS when per-service addresses are unset. Omit the scheme or use `grpc://`, `dns://`, `ipv4:`, or `ipv6:`. Do not pass `http://` or `https://`; control encryption with `tls`. Supports `$VAR` environment variable substitution.
+- `address`: default gRPC endpoint used for execution, action cache, and CAS when per-service addresses are unset. `grpc://` connects in plaintext and `grpcs://` over TLS, as in Bazel. Without a scheme, or with `dns:`, `ipv4:` or `ipv6:`, `tls` decides. `http://` and `https://` are rejected. Supports `$VAR` environment variable substitution.
 - `engine_address`: overrides `address` for the REAPI Execution service (and `Capabilities` when set). Optional for cache-only builds (`remote_enabled = False`), which query `Capabilities` on `cas_address`.
 - `action_cache_address`: overrides `address` for the REAPI ActionCache service.
 - `cas_address`: overrides `address` for the REAPI ContentAddressableStorage and ByteStream services.
-- `tls`: enables TLS (`true` by default). Set `tls = false` for plaintext local servers; omitting `tls` attempts a TLS handshake.
+- `tls`: enables TLS for addresses without a `grpc://` or `grpcs://` scheme (`true` by default). A `tls` value that contradicts the addresses' scheme, or addresses that mix `grpc://` and `grpcs://`, are errors.
 - `tls_ca_certs`: path to a PEM-encoded CA certificate bundle. Uses system root certificates when unset. Supports `$VAR` substitution.
 - `tls_client_cert`: path to a PEM file containing the client certificate chain and private key for mTLS. Supports `$VAR` substitution.
 - `http_headers`: comma-separated `Header: Value` pairs attached as gRPC metadata on every request. Supports `$VAR` substitution.
@@ -152,7 +150,6 @@ Use [examples/remote_execution/buildbarn](https://github.com/dedalus-labs/bsmr/t
 ```ini
 [bsmr_re_client]
 address = grpc://127.0.0.1:8980
-tls = false
 instance_name = hardlinking
 ```
 
@@ -167,10 +164,9 @@ For a local self-hosted `buildbuddy-enterprise` and `buildbuddy-executor` instan
 ```ini
 [bsmr_re_client]
 address = grpc://127.0.0.1:1985
-tls = false
 ```
 
-For BuildBuddy Cloud, keep `tls = true` (the default), set `address` and `http_headers` using environment variables, and add `container-image` to `remote_execution_properties` in `platforms/defs.bzl`:
+For BuildBuddy Cloud, use a `grpcs://` address, set `address` and `http_headers` using environment variables, and add `container-image` to `remote_execution_properties` in `platforms/defs.bzl`:
 
 ```ini
 [bsmr_re_client]

@@ -16,9 +16,6 @@ none = none
 [cell_aliases]
 config = prelude
 bsmr = none
-fbcode = none
-fbcode_macros = none
-fbsource = none
 
 [external_cells]
   prelude = bundled

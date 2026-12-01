@@ -8,10 +8,6 @@ title: From Tutorial to Concepts
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly, OssOnly, isInternal } from
-'docusaurus-plugin-internaldocs-fb/internal';
-
 import TargetDiagram from '@site/src/components/TargetDiagram'; import
 TutorialMermaidDiagram from '@site/src/components/TutorialMermaidDiagram';
 
@@ -27,24 +23,9 @@ This is one of the most important concepts to understand when using Bessemer. It
 a precise way to identify any buildable unit in your codebase.
 
 In the tutorials, you encountered the following target label like
-[<FbInternalOnly> `upstream//scripts/$USER/bsmr_lab/greeter_bin:main` </FbInternalOnly> <OssOnly> `root//bsmr_lab/greeter_bin:main` </OssOnly>](../tutorial_adding_dependencies/#step-5-run-the-binary).
+[  `root//bsmr_lab/greeter_bin:main` ](../tutorial_adding_dependencies/#step-5-run-the-binary).
 
 Here is the anatomy of a target label:
-
-<FbInternalOnly>
-
-<TargetDiagram
-    cell_name="fbcode"
-    pkg_name="scripts/$USER/bsmr_lab/greeter_bin"
-    target_name="main"
-    cell_href="#cell"
-    pkg_href="#package"
-    target_href="#target-name"
-/>
-
-</FbInternalOnly>
-
-<OssOnly>
 
 <TargetDiagram
     cell_name="root"
@@ -55,8 +36,6 @@ Here is the anatomy of a target label:
     target_href="#target-name"
 />
 
-</OssOnly>
-
 ## Cell
 
 [Cell](../../concepts/key_concepts/#cells) defines a directory tree of one or
@@ -64,31 +43,12 @@ more bsmr [packages](../../concepts/key_concepts/#packages). The root of a bsmr
 cell contains a global configuration file called
 [**`.bsmr`**](../../concepts/bsmrconfig).
 
-<FbInternalOnly>
-
-For the lab you just did, fbcode is the cell root where .bsmr resides. If
-you are developing in other projects like ARVR, android and ios, then fbsource
-is the bsmr cell root.
-
-#### Tips:
-
-- Do not modify .bsmr and do not create .bsmr without consulting
-  bsmr or devx team!
-- Be aware that bsmr does enforce package boundaries, so a source file only
-  belongs to its nearest BUILD.bsmr file.
-
-</FbInternalOnly>
-
 You can run `bsmr audit cell` to inspect the abs path of each cell root.
 
 ## Package
 
-The existence of a [build manifest](#build-manifest) ({ isInternal() ?
-<code>scripts/$USER/bsmr_lab/greeter_bin/BUILD.bsmr</code> :
-<code>bsmr_lab/greeter_bin/BUILD.bsmr</code> }) defines a bsmr
-[package](../../concepts/key_concepts/#packages) { isInternal() ?
-<code>scripts/$USER/bsmr_lab/greeter_bin</code> :
-<code>bsmr_lab/greeter_bin</code> } isn't just a directory. If a bsmr target
+The existence of a [build manifest](#build-manifest) (`bsmr_lab/greeter_bin/BUILD.bsmr`) defines a bsmr
+[package](../../concepts/key_concepts/#packages) `bsmr_lab/greeter_bin` isn't just a directory. If a bsmr target
 uses the source file as input, that target is regarded as the **owner** of the
 source.
 
@@ -117,8 +77,6 @@ In the lab, you’ve already created three
 - `logging_lib/BUILD.bsmr`
 
 Although configurable, the name of the build file normally is just BUILD.bsmr.
-<FbInternalOnly> Build files within Meta could be `BUILD.bsmr` or `TARGETS` (fbcode
-only)</FbInternalOnly>
 
 In these BUILD.bsmr files, you’ve written a couple of
 [bsmr targets](../../concepts/build_target/), `:main`, `:library`,
@@ -144,12 +102,7 @@ you will soon become very familiar with these patterns during daily development.
 - Bsmr targets can be either build rules or
   [macros](https://oss.dedaluslabs.ai/bsmr/extending/macros.html), which are
   wrappers/extensions around native build rules, macros are usually defined .bzl
-  files. <FbInternalOnly> The `rust_binary`, `rust_library` and `rust_unittest`
-  used in the lab are actually fbcode macros, not native rules as defined in this
-  doc. You may notice that when we run
-  [`bsmr targets`](../tutorial_first_build/#step-6-inspecting-your-target-optional)
-  there are several other targets except `:main` in the outputs. These are
-  defined in macros. </FbInternalOnly>
+  files.
 - Bsmr uses [starlark](../../concepts/glossary/#starlark) language which is a
   dialect of python, to define build rules and macros.
 
@@ -162,8 +115,6 @@ these files as packages and targets.
 ### File Structure Overview
 
 Here's the complete project structure you built through the tutorials:
-<FbInternalOnly> For simplicity, we show `logging_lib` as a subdirectory of
-`bsmr_lab` in the diagram below. </FbInternalOnly>
 
 <TutorialMermaidDiagram>
 {`
@@ -251,7 +202,6 @@ graph TD
     B2 --> B3["📄 main.rs"]
     B1 -.-> B4(("🎯 **:main**<br/>(rust_binary)"))
     B5@{ shape: braces, label: "srcs: main.rs<br/>deps: :library, :logging_lib"}
-
 
     %% greeter_lib package
     C --> C1["📄 BUILD.bsmr"]
@@ -346,27 +296,10 @@ graph TD
 
 ## Load Function and Attributes
 
-<FbInternalOnly>
-You might have noticed that the first line in the main BUILD.bsmr file is a load function:
-
-<code>load("@bsmr_build//rules:rust.bzl", "rust_binary")</code>
-
-Load imports the <code>rust_binary</code> macro from a rust_binary.bzl file. You
-can inspect the content of it under
-
-<code>fbsource/tools/build_defs/fbcode_macros/build_defs/rust_binary.bzl </code>
-
-using the right rule/macro is the first step for a successful build.
-</FbInternalOnly>
-
-<OssOnly>
-
 Some build files start with one or more load functions, which load macros from
 .bzl files for that build file to use. This is similar to load or include
 functions in other programming languages, load function takes the following
 syntax: <code>load("@cell//path/to/bzl:some_bzl.bzl", "some_macro")</code>
-
-</OssOnly>
 
 Each bsmr target has a set of attributes, which provide powerful ways to define
 and customize how the build should be done, you can inspect the
@@ -383,12 +316,6 @@ common ones such as `name`, `srcs`, `deps` and
 - One load function can load multiple macros from the same `.bzl` file
 - Deps and visibility are important attributes to understand, please read the
   docs!
-
-<FbInternalOnly>
-
-- Using macro is mandatory in some repos, like Fbcode.
-
-</FbInternalOnly>
 
 ## Dependencies and Dependency Graph
 
@@ -480,16 +407,6 @@ As you become more adept, you can explore other powerful bsmr commands, such as:
 - Bsmr offers help menus for all commands, try the -h option, you can bsmr -h or
   bsmr build -h to see all available commands and options
 
-<FbInternalOnly>
-
-- Sometimes you’ll see options like `@mode/opt` in the command, the mode file
-  (path is `cell/mode/opt`) contains a set of bsmr configs that are extensions
-  of `.bsmr`, see some examples in
-  [this wiki](https://www.internalfb.com/wiki/Bsmr/Bsmr-users/fbcode-repo/C++/running-bsmr-in-different-modes/)
-  for C++ build mode;
-
-</FbInternalOnly>
-
 ### Bessemer Command Flow
 
 Here's how Bessemer commands work in your tutorial workflow:
@@ -556,21 +473,3 @@ bsmr-out,it has the following characteristics:
   to rebuild them, bsmr doesn’t track things under bsmr-out, use bsmr clean
   instead;
 
-<FbInternalOnly>
-
-- **Do NOT** use bsmr-out directory path in your source or BUILD.bsmr file, you should
-  not assume where artifacts will be stored, see more information in
-  [this wiki](https://www.internalfb.com/wiki/Bsmr/Bsmr-users/faq_trick_tip/Dealing_with-bsmr-out/);
-- Bsmr-out can grow very big and consumes your disk space, you can run bsmr
-  clean or [bsmr clean --stale](../../users/commands/clean/) as the remedy
-
-<h2>Bsmr UI</h2>
-
-Bsmr is mostly a command line tool but bsmr team does offer a
-[web-based UI](../../users/build_observability/observability/#bsmrs-web-ui) for
-users to inspect the build afterwards. To access the UI, the simplest way is to
-type “bsmr” in the browser URL and it should bring you to your latest build
-history. Clicking on the uuid of the build will take you to the individual
-build.
-
-</FbInternalOnly>

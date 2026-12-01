@@ -70,7 +70,7 @@ enum RemoteExecutorDependencyErrors {
     UnsupportedFields(String),
 }
 
-/// A Remote Action can specify a list of dependencies that are required before starting the execution `https://fburl.com/wiki/offzl3ox`
+/// A Remote Action can specify a list of dependencies that are required before starting the execution.
 #[derive(Debug, Eq, PartialEq, Clone, Hash, Pagable, Allocative)]
 pub struct RemoteExecutorDependency {
     /// The SMC tier that the Remote Executor will query to try to acquire the dependency
@@ -262,13 +262,16 @@ impl PathSeparatorKind {
 }
 
 /// Controls how we implement output_dirs, output_files, output_paths in RE actions.
-#[derive(Debug, Eq, PartialEq, Clone, Copy, Dupe, Hash, Pagable, Allocative)]
+#[derive(
+    Debug, Default, Eq, PartialEq, Clone, Copy, Dupe, Hash, Pagable, Allocative
+)]
 pub enum OutputPathsBehavior {
     /// Ask for things as either files or directories.
     Strict,
     /// Ask for things as either directories when certain or files AND directories.
     Compatibility,
     /// Ask for things using output_paths.
+    #[default]
     OutputPaths,
 }
 
@@ -285,16 +288,6 @@ impl FromStr for OutputPathsBehavior {
                 "Invalid OutputPathsBehavior: `{}`",
                 s
             )),
-        }
-    }
-}
-
-impl Default for OutputPathsBehavior {
-    fn default() -> Self {
-        if crate::is_open_source() {
-            Self::OutputPaths
-        } else {
-            Self::Compatibility
         }
     }
 }

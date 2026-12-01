@@ -175,10 +175,14 @@ async fn build(
 
     let cwd = server_ctx.working_dir();
 
-    // A stale `bsmr.lock` fails the build before any target is resolved.
-    bsmr_common::dependency_set::verify_project_before_build(
-        server_ctx.project_root().root().as_path(),
-    )?;
+    // A stale `bsmr.lock` fails the build before any target is resolved. Verifying it
+    // runs git and may fetch, so it stays off the async workers.
+    let project_root = server_ctx.project_root().root().as_path().to_path_buf();
+    tokio::task::spawn_blocking(move || -> bsmr_error::Result<()> {
+        bsmr_common::dependency_set::verify_project_before_build(&project_root)?;
+        Ok(())
+    })
+    .await??;
 
     let build_opts: &CommonBuildOptions = expect_build_opts(request);
 

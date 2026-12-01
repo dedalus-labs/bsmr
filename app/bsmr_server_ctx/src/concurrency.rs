@@ -839,7 +839,6 @@ mod tests {
     use bsmr_build_signals::env::FILE_WATCHER_WAIT;
     use bsmr_common::config::dice::SetConfigs;
     use bsmr_core::fs::project::ProjectRootTemp;
-    use bsmr_core::is_open_source;
     use bsmr_events::BsmrEvent;
     use bsmr_events::create_source_sink_pair;
     use bsmr_events::daemon_id::DaemonId;
@@ -921,87 +920,6 @@ mod tests {
         drop(updater.set_none_config_external_data());
         updater.commit().await;
         dice
-    }
-
-    #[tokio::test]
-    async fn nested_invocation_same_transaction() {
-        // FIXME: This times out on open source, and we don't know why
-        if is_open_source() {
-            return;
-        }
-        let dice = make_default_dice().await;
-        let concurrency = ConcurrencyHandler::new(dice);
-
-        let traces1 = TraceId::new();
-        let traces2 = TraceId::new();
-        let traces3 = TraceId::new();
-
-        let barrier = Arc::new(Barrier::new(3));
-
-        let project_root_temp: ProjectRootTemp = ProjectRootTemp::new().unwrap();
-
-        let fut1 = concurrency.enter(
-            null_sink_with_trace(traces1),
-            &NoChanges,
-            |_, _timing| {
-                let b = barrier.dupe();
-                async move {
-                    b.wait().await;
-                }
-            },
-            true,
-            Vec::new(),
-            None,
-            CancellationContext::testing(),
-            PreemptibleWhen::Never,
-            LockedPreviousCommandData::default().into(),
-            project_root_temp.path(),
-            ExitWhen::ExitNever,
-            EarlyCommandTimingBuilder::new(Instant::now()),
-        );
-        let fut2 = concurrency.enter(
-            null_sink_with_trace(traces2),
-            &NoChanges,
-            |_, _timing| {
-                let b = barrier.dupe();
-                async move {
-                    b.wait().await;
-                }
-            },
-            true,
-            Vec::new(),
-            None,
-            CancellationContext::testing(),
-            PreemptibleWhen::Never,
-            LockedPreviousCommandData::default().into(),
-            project_root_temp.path(),
-            ExitWhen::ExitNever,
-            EarlyCommandTimingBuilder::new(Instant::now()),
-        );
-        let fut3 = concurrency.enter(
-            null_sink_with_trace(traces3),
-            &NoChanges,
-            |_, _timing| {
-                let b = barrier.dupe();
-                async move {
-                    b.wait().await;
-                }
-            },
-            true,
-            Vec::new(),
-            None,
-            CancellationContext::testing(),
-            PreemptibleWhen::Never,
-            LockedPreviousCommandData::default().into(),
-            project_root_temp.path(),
-            ExitWhen::ExitNever,
-            EarlyCommandTimingBuilder::new(Instant::now()),
-        );
-
-        let (r1, r2, r3) = futures::future::join3(fut1, fut2, fut3).await;
-        r1.unwrap();
-        r2.unwrap();
-        r3.unwrap();
     }
 
     #[tokio::test]

@@ -26,6 +26,7 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bsmr_cli_proto::ConfigOverride;
 use bsmr_cli_proto::DaemonProcessInfo;
 use bsmr_cli_proto::daemon_api_client::DaemonApiClient;
 use bsmr_common::client_utils::RetryError;
@@ -139,6 +140,7 @@ impl DaemonConstraintsRequest {
     pub fn new(
         immediate_config: &ImmediateConfigContext<'_>,
         desired_trace_io_state: DesiredTraceIoState,
+        config_overrides: &[ConfigOverride],
     ) -> bsmr_error::Result<Self> {
         Ok(Self {
             version: daemon_constraints::version()?,
@@ -147,7 +149,7 @@ impl DaemonConstraintsRequest {
             nested_invocation_daemon_uuid: get_possibly_nested_invocation_daemon_uuid(),
             reject_daemon: None,
             reject_materializer_state: None,
-            daemon_startup_config: immediate_config.daemon_startup_config()?.clone(),
+            daemon_startup_config: immediate_config.daemon_startup_config_for(config_overrides)?,
         })
     }
 

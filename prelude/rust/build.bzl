@@ -1706,11 +1706,15 @@ def _rustc_invoke(
         identifier = identifier,
         no_outputs_cleanup = incremental_enabled,
         allow_cache_upload = action_allow_cache_upload,
+        # A link reads the system linker and libraries. Inside the declared-input sandbox
+        # those reads are confined, and the sandbox's runtime digest names that linker and
+        # SDK in the action key, so a sandboxed link result is safe to reuse.
         allow_local_cache_upload = True if (
             toolchain_info.allow_local_cache_upload and
             ctx.attrs.verify_inputs and
             not is_clippy and
-            not (crate_type_linked(common_args.crate_type) and common_args.emit == Emit("link"))
+            (ctx.attrs.declared_inputs_only or
+             not (crate_type_linked(common_args.crate_type) and common_args.emit == Emit("link")))
         ) else None,
         error_handler = toolchain_info.rust_error_handler,
         declared_inputs_only = ctx.attrs.declared_inputs_only,

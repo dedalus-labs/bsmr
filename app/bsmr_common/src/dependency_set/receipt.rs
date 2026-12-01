@@ -178,8 +178,8 @@ impl ReleaseReceipt {
         let local: Vec<&str> = self
             .deps
             .iter()
-            .filter(|dep| dep.dir.is_some())
-            .map(|dep| dep.name.as_str())
+            .filter(|dep| matches!(dep, LockedDependency::Dir { .. }))
+            .map(LockedDependency::name)
             .collect();
         if !local.is_empty() {
             return Err(DependencySetError::LocalDependency {

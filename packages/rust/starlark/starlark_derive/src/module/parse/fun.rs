@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright 2019 The Starlark in Rust Authors.
  * Copyright (c) Facebook, Inc. and its affiliates.
@@ -767,7 +773,6 @@ fn parse_arg(
         //   We want to change that: either make it positional by default,
         //   or require explicit `#[starlark(pos, named)]`.
         //   Discussion there:
-        //   https://fb.workplace.com/groups/1267349253953900/posts/1299495914072567
         (false, false, false, false, false) => StarArgPassStyle::PosOrNamed,
         (false, false, false, true, false) => StarArgPassStyle::PosOnly,
         (false, false, false, false, true) => StarArgPassStyle::NamedOnly,

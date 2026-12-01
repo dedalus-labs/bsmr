@@ -35,7 +35,6 @@ pub fn setup_cryptography_or_fail() {
 }
 
 fn setup_cryptography() -> std::result::Result<(), std::sync::Arc<rustls::crypto::CryptoProvider>> {
-    // https://fb.workplace.com/groups/rust.language/permalink/29117966747825230/
     // Note that all but the first call will fail, so we callers should only use
     // this function as early as possible in their lifetime
     // Note that the use of 'ring' here is arbitrary and should not be

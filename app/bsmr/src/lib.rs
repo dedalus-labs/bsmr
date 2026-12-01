@@ -140,8 +140,7 @@ struct BeforeSubcommandOptions {
     no_daemon: bool,
 
     /// Print bsmr wrapper help.
-    #[clap(skip)] // @oss-enable
-    // @oss-disable: #[clap(long)]
+    #[clap(skip)]
     help_wrapper: bool,
 }
 
@@ -150,8 +149,7 @@ fn help() -> &'static str {
     concat!(
         "Bessemer build system\n",
         "\n",
-        "Documentation: https://oss.dedaluslabs.ai/bsmr\n", // @oss-enable
-        // @oss-disable: "Documentation: https://internalfb.com/intern/staticdocs/bsmr/docs/\n",
+        "Documentation: https://oss.dedaluslabs.ai/bsmr\n",
     )
 }
 

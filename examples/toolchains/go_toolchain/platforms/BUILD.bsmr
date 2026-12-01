@@ -4,8 +4,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # ===----------------------------------------------------------------------===
 
-oncall("golang")
-
 platform(
     name = "linux_x86_64",
     constraint_values = [

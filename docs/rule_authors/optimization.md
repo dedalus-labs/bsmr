@@ -8,9 +8,6 @@ title: Observability and Optimization
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly } from 'docusaurus-plugin-internaldocs-fb/internal';
-
 Optimization involves the use of techniques for determining and improving the
 performance of Bessemer and specific actions performed by Bessemer. This page covers
 the internals for developers of Bessemer and provides details of Starlark that are
@@ -139,13 +136,6 @@ The flame profiling modes produces a `.svg` flamegraph showing either time spent
 or allocations. You can open it in Google chrome and inspect the resulting flame
 graph.
 
-<FbInternalOnly>
-
-The flame profile provides a list of how time is used based on call stacks (you
-can download an example [here](https://www.internalfb.com/intern/px/p/1Mz2W)).
-
-</FbInternalOnly>
-
 ## Native profiling
 
 - Profiling on Linux can be done with
@@ -153,9 +143,7 @@ can download an example [here](https://www.internalfb.com/intern/px/p/1Mz2W)).
   - Don't profile the `bsmr` process directly unless you are interested in
     profiling the CLI; you likely want to profile the `bsmr` daemon process.
     You can find the pid with `bsmr status` and attach `perf` to that PID.
-- Profiling on Mac can be done with `Instruments`<FbInternalOnly> (for details,
-  see the Wiki article
-  [Running and Testing Builds](https://www.internalfb.com/intern/wiki/GraphQL/Build_Infra/Running_and_Testing_Builds/#profiling-the-rust-code))</FbInternalOnly>.
+- Profiling on Mac can be done with `Instruments`.
 
 ## Benchmarking
 

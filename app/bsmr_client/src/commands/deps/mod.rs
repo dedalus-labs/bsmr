@@ -16,6 +16,8 @@ use bsmr_common::argv::Argv;
 use bsmr_common::argv::SanitizedArgv;
 use bsmr_common::dependency_set::DEPENDENCY_LOCK_FILE;
 use bsmr_common::dependency_set::DependencyLock;
+use bsmr_common::dependency_set::DependencySetError;
+use bsmr_common::dependency_set::LockedDependency;
 use bsmr_common::dependency_set::Resolution;
 use bsmr_common::dependency_set::resolve;
 use bsmr_common::dependency_set::verify;
@@ -38,8 +40,11 @@ enum DepsSubcommand {
     /// Check `bsmr.lock` against the dependency checkouts on disk.
     Verify(DepsOutputOptions),
 
-    /// Read every dependency checkout and write `bsmr.lock`.
+    /// Resolve every dependency, the only step that reads image registries, and write `bsmr.lock`.
     Update(DepsUpdateCommand),
+
+    /// Print locked pins for Terraform, CI and compose files to read.
+    Show(DepsShowCommand),
 
     /// Create or verify an immutable release receipt.
     Receipt(DepsReceiptCommand),
@@ -51,6 +56,16 @@ struct DepsOutputOptions {
     /// Print machine-readable JSON output.
     #[clap(long)]
     json: bool,
+}
+
+/// Options for `bsmr deps show`.
+#[derive(Debug, clap::Parser)]
+struct DepsShowCommand {
+    /// Print only this dependency, as one object.
+    name: Option<String>,
+
+    #[clap(flatten)]
+    output: DepsOutputOptions,
 }
 
 /// Options for `bsmr deps update`.
@@ -75,6 +90,7 @@ impl DepsCommand {
         match self.command {
             DepsSubcommand::Verify(output) => run_verify(&root, &output),
             DepsSubcommand::Update(cmd) => run_update(&root, &cmd),
+            DepsSubcommand::Show(cmd) => run_show(&root, &cmd),
             DepsSubcommand::Receipt(cmd) => cmd.exec(&root),
         }
     }
@@ -123,21 +139,51 @@ fn print(
         return Ok(());
     }
     for dep in &resolution.lock.deps {
-        let dirty = if resolution.dirty.contains(&dep.name) {
+        let dirty = if resolution.dirty.iter().any(|name| name == dep.name()) {
             " (uncommitted changes)"
         } else {
             ""
         };
-        bsmr_client_ctx::println!(
-            "{} {} {} from {} ({}){}",
-            verb,
-            dep.name,
-            dep.version,
-            dep.location(),
-            &dep.revision[..12],
-            dirty
-        )?;
+        bsmr_client_ctx::println!("{} {} {}{}", verb, dep.name(), dep.describe(), dirty)?;
     }
     bsmr_client_ctx::println!("DependencyLock: {}", resolution.lock_digest)?;
     Ok(())
+}
+
+/// Runs `bsmr deps show`. Reads `bsmr.lock` only, so it needs no network.
+fn run_show(root: &Path, cmd: &DepsShowCommand) -> bsmr_error::Result<()> {
+    let lock = DependencyLock::read(&root.join(DEPENDENCY_LOCK_FILE))?;
+    let entries: Vec<&LockedDependency> = match &cmd.name {
+        Some(name) => vec![
+            lock.dependency(name)
+                .ok_or_else(|| DependencySetError::UnknownDependency(name.clone()))?,
+        ],
+        None => lock.deps.iter().collect(),
+    };
+    if !cmd.output.json {
+        for dep in &entries {
+            bsmr_client_ctx::println!("{} {}", dep.name(), dep.describe())?;
+        }
+        return Ok(());
+    }
+    let values = entries
+        .iter()
+        .map(|dep| show_value(dep))
+        .collect::<Result<Vec<_>, _>>()?;
+    let json = match (&cmd.name, values.as_slice()) {
+        (Some(_), [one]) => serde_json::to_string_pretty(one)?,
+        _ => serde_json::to_string_pretty(&values)?,
+    };
+    bsmr_client_ctx::println!("{}", json)?;
+    Ok(())
+}
+
+/// Returns one entry as a flat object of strings, the shape Terraform's `external` data source
+/// requires, with `reference` added for images.
+fn show_value(dep: &LockedDependency) -> bsmr_error::Result<serde_json::Value> {
+    let mut value = serde_json::to_value(dep)?;
+    if let (Some(reference), Some(object)) = (dep.reference(), value.as_object_mut()) {
+        object.insert("reference".to_owned(), serde_json::Value::String(reference));
+    }
+    Ok(value)
 }

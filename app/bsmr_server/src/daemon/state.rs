@@ -24,6 +24,7 @@ use allocative::Allocative;
 use bsmr_build_api::interpreter::rule_defs::context::init_action_has_content_based_path_default;
 use bsmr_build_api::interpreter::rule_defs::context::init_declare_output_has_content_based_path_default;
 use bsmr_build_api::spawner::BsmrSpawner;
+use bsmr_cli_proto::ConfigOverride;
 use bsmr_cli_proto::unstable_dice_dump_request::DiceDumpFormat;
 use bsmr_common::cas_digest::DigestAlgorithm;
 use bsmr_common::cas_digest::DigestAlgorithmFamily;
@@ -32,6 +33,7 @@ use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::config::parse_bsmrconfig_metadata;
 use bsmr_common::ignores::ignore_set::IgnoreSet;
 use bsmr_common::init::DaemonStartupConfig;
+use bsmr_common::init::RE_CLIENT_SECTION;
 use bsmr_common::init::SystemWarningConfig;
 use bsmr_common::init::Timeout;
 use bsmr_common::invocation_paths::InvocationPaths;
@@ -42,7 +44,6 @@ use bsmr_core::bsmr_env;
 use bsmr_core::cells::name::CellName;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
-use bsmr_core::is_open_source;
 use bsmr_core::rollout_percentage::RolloutPercentage;
 use bsmr_core::tag_result;
 use bsmr_error::BsmrErrorContext;
@@ -289,7 +290,18 @@ impl DaemonState {
             let fs = paths.project_root().clone();
 
             tracing::info!("Reading config...");
-            let legacy_cells = BsmrConfigBasedCells::parse_with_config_args(&fs, &[]).await?;
+            // The client resolved `[bsmr_re_client]` with the command's `--config` and
+            // `--config-file`, and the daemon's one RE connection must use exactly those values.
+            let re_client_args: Vec<ConfigOverride> = init_ctx
+                .daemon_startup_config
+                .re_client
+                .iter()
+                .map(|(key, value)| {
+                    ConfigOverride::flag_no_cell(&format!("{RE_CLIENT_SECTION}.{key}={value}"))
+                })
+                .collect();
+            let legacy_cells =
+                BsmrConfigBasedCells::parse_with_config_args(&fs, &re_client_args).await?;
 
             tracing::info!("Starting...");
 
@@ -301,13 +313,8 @@ impl DaemonState {
             let default_digest_algorithm =
                 bsmr_env!("BSMR_DEFAULT_DIGEST_ALGORITHM", type=DigestAlgorithmFamily)?;
 
-            let default_digest_algorithm = default_digest_algorithm.unwrap_or_else(|| {
-                if bsmr_core::is_open_source() {
-                    DigestAlgorithmFamily::Sha256
-                } else {
-                    DigestAlgorithmFamily::Sha1
-                }
-            });
+            let default_digest_algorithm =
+                default_digest_algorithm.unwrap_or(DigestAlgorithmFamily::Sha256);
 
             let digest_algorithms = init_ctx
                 .daemon_startup_config
@@ -833,11 +840,7 @@ const DEFAULT_READ_TIMEOUT_MS: u64 = 10000;
 async fn http_client_from_startup_config(
     config: &DaemonStartupConfig,
 ) -> bsmr_error::Result<HttpClientBuilder> {
-    let mut builder = if is_open_source() {
-        HttpClientBuilder::oss().await?
-    } else {
-        HttpClientBuilder::internal().await?
-    };
+    let mut builder = HttpClientBuilder::oss().await?;
     builder.with_max_redirects(config.http.max_redirects.unwrap_or(DEFAULT_MAX_REDIRECTS));
     builder.with_http2(config.http.http2);
     builder.with_max_concurrent_requests(config.http.max_concurrent_requests);

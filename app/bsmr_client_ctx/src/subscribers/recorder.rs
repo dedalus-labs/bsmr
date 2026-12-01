@@ -2108,7 +2108,6 @@ impl InvocationRecorder {
         _event: &BsmrEvent,
     ) -> bsmr_error::Result<()> {
         // We might receive this event twice, so ... deal with it by merging the two.
-        // See: https://fb.workplace.com/groups/bsmrdev/permalink/3396726613948720/
         self.file_watcher_stats =
             merge_file_watcher_stats(self.file_watcher_stats.take(), file_watcher.stats.clone());
         if let Some(duration) = duration.copied().and_then(|x| Duration::try_from(x).ok()) {

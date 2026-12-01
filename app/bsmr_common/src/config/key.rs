@@ -17,7 +17,6 @@
 use dupe::Dupe;
 
 // TODO(nga): implement `bsmr help-bsmrconfig`
-//   https://www.internalfb.com/tasks/?t=183528129
 #[derive(derive_more::Display, Debug, Copy, Clone, Dupe, Eq, PartialEq)]
 #[display("{}.{}", section, property)]
 pub struct BsmrconfigKeyRef<'a> {

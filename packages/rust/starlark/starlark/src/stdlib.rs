@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright 2018 The Starlark in Rust Authors.
  * Copyright (c) Facebook, Inc. and its affiliates.
@@ -63,7 +69,7 @@ pub enum LibraryExtension {
     /// intended use and stricter
     NamespaceType,
     /// A function `map(f, xs)` which applies `f` to each element of `xs` and returns the result.
-    // TODO(nga): add set: https://www.internalfb.com/tasks/?t=184017710
+    // TODO(nga): add set.
     Map,
     /// A function `filter(f, xs)` which applies `f` to each element of `xs` and returns those for which `f` returns `True`.
     /// As a special case, `filter(None, xs)` removes all `None` values.

@@ -5,15 +5,22 @@
 
 """Qualify `bsmr.toml` dependencies: locking, version checks, the build gate, and receipts."""
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 SOURCE_COMMIT = "1" * 40
+# registry:2.8.3, pinned by its multi-platform index digest.
+REGISTRY_IMAGE = (
+    "registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+)
+OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 ARTIFACT_DIGEST = "sha256:" + "3" * 64
 
 
@@ -136,7 +143,16 @@ def verify_versions(cli: CliRunner, workspace: Path) -> None:
         'version = "1.4.0"\n\n[deps]\nkernel = { dir = "../kernel-fork", version = "^7" }\n',
     )
     conflict = cli.run("deps", "update", expect_ok=False)
-    assert "points at both" in conflict.stderr, conflict.stderr
+    assert "in `bsmr.toml` and at" in conflict.stderr, conflict.stderr
+    assert "in `../web/bsmr.toml`" in conflict.stderr, conflict.stderr
+    commit_change(
+        web,
+        "bsmr.toml",
+        'version = "1.4.0"\n\n[deps]\nkernel = { dir = "../kernel", version = "^7.3" }\n',
+    )
+    disagree = cli.run("deps", "update", expect_ok=False)
+    assert "resolved to 7.2.0 for `bsmr.toml`" in disagree.stderr, disagree.stderr
+    assert "`../web/bsmr.toml` requires ^7.3" in disagree.stderr, disagree.stderr
     commit_change(
         web,
         "bsmr.toml",
@@ -213,7 +229,10 @@ def verify_local_dependencies(cli: CliRunner, workspace: Path) -> None:
     ):
         manifest.write_text(declared + entry)
         rejected = cli.run("deps", "update", expect_ok=False)
-        assert "exactly one of `dir` or `git`" in rejected.stderr, rejected.stderr
+        assert "exactly one of `dir`, `git`, `image` or `managed`" in rejected.stderr, rejected.stderr
+    manifest.write_text(declared + 'extra = { git = "--upload-pack=touch", version = "*" }\n')
+    option = cli.run("deps", "update", expect_ok=False)
+    assert "starting with `-`" in option.stderr, option.stderr
     manifest.write_text(declared)
 
 
@@ -252,6 +271,7 @@ def verify_git_dependency(cli: CliRunner, workspace: Path) -> None:
         text=True,
     ).stdout.strip()
     assert locked[0]["revision"] == tagged
+    assert locked[0]["tag"] == "v6.19.1"
     assert "dir" not in locked[0]
 
     receipt = project / "release-receipt.json"
@@ -291,6 +311,10 @@ def verify_git_dependency(cli: CliRunner, workspace: Path) -> None:
         assert "has tree" in tampered.stderr, tampered.stderr
         clone.run("build", "//:ok", expect_ok=False)
         lock_path.write_text(original)
+
+        verify_git_environment_ignored(clone, workspace)
+        verify_parallel_first_use(clone, workspace)
+        verify_moved_tag(clone, workspace, remote)
     finally:
         for runner in (app, clone):
             subprocess.run(
@@ -301,6 +325,213 @@ def verify_git_dependency(cli: CliRunner, workspace: Path) -> None:
                 timeout=60,
                 check=False,
             )
+
+
+def git_output(repo: Path, *args: str) -> str:
+    """Return git's stdout in `repo`."""
+    return subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout
+
+
+def verify_git_environment_ignored(clone: CliRunner, workspace: Path) -> None:
+    """`GIT_DIR` and `GIT_INDEX_FILE` from a git hook never reach the user's repository."""
+    victim = workspace / "victim"
+    make_checkout(victim, 'version = "1.0.0"\n')
+    git(victim, "tag", "v1.0.0")
+    index = victim / ".git" / "index"
+    before = (git_output(victim, "for-each-ref"), index.read_bytes())
+    home = workspace / "hook-home"
+    home.mkdir()
+    hooked = CliRunner(
+        binary=clone.binary,
+        root=clone.root,
+        env=dict(
+            clone.env,
+            HOME=str(home),
+            GIT_DIR=str(victim / ".git"),
+            GIT_INDEX_FILE=str(index),
+        ),
+    )
+    lock = clone.root / "bsmr.lock"
+    locked = lock.read_text()
+    hooked.run("deps", "update")
+    hooked.run("deps", "verify")
+    lock.write_text(locked)
+    assert git_output(victim, "rev-parse", "--is-bare-repository").strip() == "false"
+    assert (git_output(victim, "for-each-ref"), index.read_bytes()) == before
+    assert (home / ".bsmr" / "git-v1").is_dir()
+
+
+def verify_parallel_first_use(clone: CliRunner, workspace: Path) -> None:
+    """Concurrent verifies on an empty cache all create or share one repository."""
+    home = workspace / "parallel-home"
+    home.mkdir()
+    env = dict(clone.env, HOME=str(home))
+    runs = [
+        subprocess.Popen(
+            [clone.binary, "deps", "verify"],
+            cwd=clone.root,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(8)
+    ]
+    for run in runs:
+        _, err = run.communicate(timeout=120)
+        assert run.returncode == 0, err
+    assert len(list((home / ".bsmr" / "git-v1").iterdir())) == 1
+
+
+def verify_moved_tag(clone: CliRunner, workspace: Path, remote: Path) -> None:
+    """A tag moved after locking fails a fresh fetch, while the checked cache stays usable."""
+    source = workspace / "lynx-src"
+    commit_change(source, "lib.txt", "retagged\n")
+    git(source, "tag", "-f", "v6.19.1")
+    git(source, "push", "-q", "-f", str(remote), "v6.19.1")
+    clone.run("deps", "verify")
+    home = workspace / "moved-home"
+    home.mkdir()
+    moved = CliRunner(binary=clone.binary, root=clone.root, env=dict(clone.env, HOME=str(home)))
+    failed = moved.run("deps", "verify", expect_ok=False)
+    assert "names commit" in failed.stderr, failed.stderr
+
+
+class LocalRegistry:
+    """A registry:2 container on a loopback port, written through the distribution API."""
+
+    def __init__(self) -> None:
+        self.container = subprocess.run(
+            ["docker", "run", "-d", "--rm", "-p", "127.0.0.1::5000", REGISTRY_IMAGE],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        port = subprocess.run(
+            ["docker", "port", self.container, "5000/tcp"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split()[0]
+        self.host = port
+        # The registry logs this line once its listener accepts connections.
+        with subprocess.Popen(
+            ["docker", "logs", "-f", self.container],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        ) as logs:
+            assert logs.stdout is not None
+            for line in logs.stdout:
+                if "listening on" in line:
+                    break
+            logs.kill()
+
+    def request(self, method: str, url: str, body: bytes, headers: dict[str, str]) -> dict[str, str]:
+        """Send one request and return the response headers."""
+        req = urllib.request.Request(url, data=body, method=method, headers=headers)
+        with urllib.request.urlopen(req) as response:
+            return dict(response.headers)
+
+    def push(self, repository: str, tag: str) -> str:
+        """Push a distinct empty image under `tag` and return its manifest digest."""
+        base = f"http://{self.host}/v2/{repository}"
+        config = b"{}"
+        config_digest = "sha256:" + hashlib.sha256(config).hexdigest()
+        octets = {"Content-Type": "application/octet-stream"}
+        upload = self.request("POST", f"{base}/blobs/uploads/", b"", octets)["Location"]
+        separator = "&" if "?" in upload else "?"
+        location = upload if upload.startswith("http") else f"http://{self.host}{upload}"
+        self.request("PUT", f"{location}{separator}digest={config_digest}", config, octets)
+        manifest = json.dumps(
+            {
+                "schemaVersion": 2,
+                "mediaType": OCI_MANIFEST,
+                "config": {
+                    "mediaType": "application/vnd.oci.image.config.v1+json",
+                    "digest": config_digest,
+                    "size": len(config),
+                },
+                "layers": [],
+                "annotations": {"tag": tag},
+            }
+        ).encode()
+        self.request("PUT", f"{base}/manifests/{tag}", manifest, {"Content-Type": OCI_MANIFEST})
+        return "sha256:" + hashlib.sha256(manifest).hexdigest()
+
+    def stop(self) -> None:
+        """Remove the container, so later commands prove they need no registry."""
+        subprocess.run(["docker", "kill", self.container], check=False, capture_output=True)
+
+
+def verify_images_and_managed(cli: CliRunner, workspace: Path) -> None:
+    """Image tags resolve to digests on update only; managed versions pass through unchanged."""
+    registry = LocalRegistry()
+    project = workspace / "imageapp"
+    project.mkdir()
+    app = CliRunner(binary=cli.binary, root=project, env=cli.env)
+    try:
+        digests = {tag: registry.push("valkey", tag) for tag in ("9.0.3", "9.1.0", "v9.1.2", "10.0.0", "latest")}
+        for name in ("ok.bzl", "BUILD.bsmr"):
+            (project / name).write_text((cli.root / name).read_text())
+        manifest = project / "bsmr.toml"
+        declared = (
+            'version = "0.1.0"\n\n[deps]\n'
+            f'valkey = {{ image = "{registry.host}/valkey", version = "~9.1" }}\n'
+            'valkey-elasticache = { managed = "elasticache/valkey", version = "9.1" }\n'
+        )
+        manifest.write_text(declared)
+        app.run("init")
+        app.run("deps", "update")
+
+        shown = json.loads(app.run("deps", "show", "--json").stdout)
+        kinds = {entry["name"]: entry["kind"] for entry in shown}
+        assert kinds == {"valkey": "image", "valkey-elasticache": "managed"}, shown
+        image = json.loads(app.run("deps", "show", "valkey", "--json").stdout)
+        assert image["tag"] == "v9.1.2", image
+        assert image["version"] == "9.1.2", image
+        assert image["digest"] == digests["v9.1.2"], image
+        assert image["reference"] == f"{registry.host}/valkey@{digests['v9.1.2']}", image
+        managed = json.loads(app.run("deps", "show", "valkey-elasticache", "--json").stdout)
+        assert managed == {
+            "kind": "managed",
+            "name": "valkey-elasticache",
+            "version": "9.1",
+            "service": "elasticache/valkey",
+        }, managed
+        # Terraform's `external` data source accepts only an object of strings.
+        assert all(isinstance(value, str) for value in {**image, **managed}.values())
+        missing = app.run("deps", "show", "nope", "--json", expect_ok=False)
+        assert "no dependency `nope`" in missing.stderr, missing.stderr
+
+        # A newer matching tag changes nothing until `deps update`, and verifying needs no registry.
+        registry.push("valkey", "9.1.3")
+        registry.stop()
+        assert app.json("deps", "verify")["lock_digest"]
+        app.run("build", "//:ok")
+        assert json.loads(app.run("deps", "show", "valkey", "--json").stdout)["tag"] == "v9.1.2"
+
+        for entry, message in (
+            ('bad = { managed = "elasticache/valkey", version = "~9.1" }\n', "one exact"),
+            ('bad = { image = "valkey/valkey", version = "*" }\n', "`<registry>/<path>`"),
+            ('bad = { image = "x.io/a", git = "file:///x", version = "*" }\n', "exactly one of"),
+        ):
+            manifest.write_text(declared + entry)
+            rejected = app.run("deps", "update", expect_ok=False)
+            assert message in rejected.stderr, rejected.stderr
+        manifest.write_text(declared)
+    finally:
+        registry.stop()
+        subprocess.run(
+            [app.binary, "kill"],
+            cwd=app.root,
+            env=app.env,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
 
 
 def main() -> None:
@@ -319,7 +550,11 @@ def main() -> None:
             verify_stale_lock(cli, workspace)
             verify_local_dependencies(cli, workspace)
             verify_git_dependency(cli, workspace)
-            print("PASS: dir and git locks, versions, one source per name, build gate, receipts")
+            verify_images_and_managed(cli, workspace)
+            print(
+                "PASS: dir, git, image and managed locks, versions, one source per name, "
+                "build gate, deps show, receipts"
+            )
         finally:
             subprocess.run(
                 [binary, "kill"], cwd=root, env=env, capture_output=True, timeout=60, check=False

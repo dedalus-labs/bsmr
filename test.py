@@ -200,8 +200,7 @@ def rustfmt(bsmr_dir: Path, ci: bool, git: bool) -> None:
     Mixing and matching cargo-fmt and rust-fmt doesn't work on Windows,
     so skip formatting for now.
     """
-    # @oss-disable[end= ]: internal = True
-    internal = False # @oss-enable
+    internal = False
     if not internal:
         return
 

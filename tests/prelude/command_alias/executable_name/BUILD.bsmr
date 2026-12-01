@@ -9,8 +9,6 @@ load("@root//tests/prelude:py_assertion.bzl", "py_assertion")
 # Test that the command alias trampoline script has the expected name, both when
 # using and not using the `executable_name` parameter.
 
-oncall("build_infra")
-
 prelude = native
 
 prelude.genrule(

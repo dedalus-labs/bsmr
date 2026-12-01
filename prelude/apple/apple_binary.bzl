@@ -16,12 +16,6 @@ load("@prelude//:paths.bzl", "paths")
 load("@prelude//:validation_deps.bzl", "get_validation_deps_outputs")
 load("@prelude//apple:apple_stripping.bzl", "apple_strip_args")
 load("@prelude//apple:apple_utility.bzl", "get_module_name")
-# @oss-disable[end= ]: load(
-    # @oss-disable[end= ]: "@prelude//apple/meta_only:linker_outputs.bzl",
-    # @oss-disable[end= ]: "extra_distributed_thin_lto_opt_outputs_merger",
-    # @oss-disable[end= ]: "get_extra_linker_output_flags",
-    # @oss-disable[end= ]: "get_extra_linker_outputs",
-# @oss-disable[end= ]: )
 load(
     "@prelude//apple/swift:swift_compilation.bzl",
     "compile_swift",
@@ -84,7 +78,7 @@ load(
     "LinkableGraph",
 )
 load("@prelude//utils:arglike.bzl", "ArgLike")
-load("@prelude//utils:utils.bzl", "filter_and_map_idx", "map_val")
+load("@prelude//utils:utils.bzl", "filter_and_map_idx", "map_val", "value_or")
 load(":apple_bundle_types.bzl", "AppleBundleLinkerMapInfo", "AppleMinDeploymentVersionInfo")
 load(":apple_bundle_utility.bzl", "get_bundle_infos_from_graph", "merge_bundle_linker_maps_info")
 load(":apple_code_signing_types.bzl", "AppleEntitlementsInfo")
@@ -310,8 +304,7 @@ def _get_extra_linker_outputs(
     ctx: AnalysisContext, extra_linker_output_category: ExtraLinkerOutputCategory = ExtraLinkerOutputCategory("produced-during-local-link")
 ) -> ExtraLinkerOutputs:
     _ = ctx  # buildifier: disable=unused-variable
-    # @oss-disable[end= ]: return get_extra_linker_outputs(ctx, extra_linker_output_category)
-    return ExtraLinkerOutputs() # @oss-enable
+    return ExtraLinkerOutputs()
 
 def _get_extra_linker_outputs_flags(
     ctx: AnalysisContext,
@@ -319,12 +312,10 @@ def _get_extra_linker_outputs_flags(
     extra_linker_output_category: ExtraLinkerOutputCategory = ExtraLinkerOutputCategory("produced-during-local-link"),
 ) -> list[ArgLike]:
     _ = ctx  # buildifier: disable=unused-variable
-    # @oss-disable[end= ]: return get_extra_linker_output_flags(ctx, outputs, extra_linker_output_category)
-    return [] # @oss-enable
+    return []
 
 def _extra_distributed_thin_lto_opt_outputs_merger(ctx: AnalysisContext, outputs_to_bind: dict[str, Artifact], outputs_to_merge: list[dict[str, Artifact]]):
-    # @oss-disable[end= ]: return extra_distributed_thin_lto_opt_outputs_merger(ctx, outputs_to_bind, outputs_to_merge)
-    return # @oss-enable
+    return
 
 def _filter_swift_srcs(ctx: AnalysisContext) -> (list[CxxSrcWithFlags], list[CxxSrcWithFlags]):
     cxx_srcs = []
@@ -352,7 +343,7 @@ def _get_bridging_header_flags(ctx: AnalysisContext) -> list[ArgLike]:
         # We need to expose private headers to swift-compile action, in case something is imported to bridging header.
         cxx_toolchain_info = get_cxx_toolchain_info(ctx)
         header_mode = map_val(HeaderMode, getattr(ctx.attrs, "header_mode", None))
-        allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs)
+        allow_cache_upload = value_or(cxx_attrs_get_allow_cache_upload(ctx.attrs), False)
         uses_content_based_paths = get_uses_content_based_paths(ctx)
         header_root = prepare_headers(
             ctx.actions,

@@ -612,6 +612,11 @@ jobs:
         shell: bash
       - name: Install Rust tooling
         uses: ./.github/actions/rust/install
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: 0.13.10
+          enable-cache: false
       - name: Install pinned Rust compiler
         run: rustup toolchain install nightly-2026-04-11 --profile minimal --no-self-update
         shell: bash
@@ -629,7 +634,7 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_INCREMENTAL: "0"
-        run: cargo build --locked --bin bsmr -j 2
+        run: cargo build --locked --bin bsmr
         shell: bash
       - name: Install planner compiler
         run: rustup toolchain install 1.98.0 --profile minimal --no-self-update
@@ -650,7 +655,7 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_INCREMENTAL: "0"
-        run: rustup run 1.98.0 cargo build --locked --manifest-path tools/cargo/Cargo.toml --target-dir tools/cargo/target -j 2
+        run: rustup run 1.98.0 cargo build --locked --manifest-path tools/cargo/Cargo.toml --target-dir tools/cargo/target
         shell: bash
       - name: Install Cargo planner
         run: cp tools/cargo/target/debug/bsmr-cargo target/debug/bsmr-cargo

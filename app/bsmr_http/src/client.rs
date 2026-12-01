@@ -161,8 +161,29 @@ impl HttpClient {
         &self,
         request: Request<Bytes>,
     ) -> Result<Response<BoxStream<'_, hyper::Result<Bytes>>>, HttpError> {
-        let pending_request = PendingRequest::from_request(&request);
         let uri = request.uri().clone();
+        let resp = self.request_with_any_status(request).await?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = read_truncated_error_response(resp).await;
+            return Err(HttpError::Status {
+                status,
+                uri: uri.to_string(),
+                text,
+            });
+        }
+        Ok(resp)
+    }
+
+    /// Sends a request and follows redirects, returning the response whatever its status.
+    ///
+    /// For protocols that act on an error response's headers, such as a registry's
+    /// `401` with a `WWW-Authenticate` challenge.
+    pub async fn request_with_any_status(
+        &self,
+        request: Request<Bytes>,
+    ) -> Result<Response<BoxStream<'_, hyper::Result<Bytes>>>, HttpError> {
+        let pending_request = PendingRequest::from_request(&request);
         tracing::debug!("http: request: {:?}", request);
         let resp = self.send_request_impl(request).await?;
         tracing::debug!("http: response: {:?}", resp.status());
@@ -176,17 +197,6 @@ impl HttpClient {
         } else {
             resp
         };
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let text = read_truncated_error_response(resp).await;
-            return Err(HttpError::Status {
-                status,
-                uri: uri.to_string(),
-                text,
-            });
-        }
-
         Ok(resp)
     }
 

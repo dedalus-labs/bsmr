@@ -79,7 +79,7 @@ def _hyperlink(file: str, line: int, text: str) -> str:
     OSC = "\033]"
     ST = "\033\\"
     params = urlencode({"project": "fbsource", "paths[0]": file, "lines[0]": line})
-    uri = f"https://www.internalfb.com/intern/nuclide/open/arc/?{params}"
+    uri = f""
     return f"{OSC}8;;{uri}{ST}{text}{OSC}8;;{ST}"
 
 

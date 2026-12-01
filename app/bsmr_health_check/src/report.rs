@@ -14,8 +14,6 @@
  * above-listed licenses.
  */
 
-use bsmr_core::is_open_source;
-
 use crate::interface::HealthCheckType;
 
 /// Severity of the issue reported by a health check.
@@ -105,19 +103,6 @@ impl std::fmt::Display for Message {
 
 impl std::fmt::Display for HealthIssue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let remediation = if is_open_source() {
-            String::new()
-        } else {
-            match &self.remediation {
-                Some(Remediation::Message(message)) => {
-                    format!(". {message}")
-                }
-                Some(Remediation::Link(link)) => {
-                    format!(". Refer to {link}")
-                }
-                None => String::new(),
-            }
-        };
-        write!(f, "{}{}", self.message, remediation)
+        write!(f, "{}", self.message)
     }
 }
