@@ -1014,7 +1014,8 @@ async fn build_targets_for_spec(
             MissingTargetBehavior::Fail => {
                 for (label, err) in missing.into_all_errors() {
                     event_consumer.consume(BuildEvent::OtherError {
-                        label: Some(ProvidersLabel::new(label, ProvidersName::Default)),
+                        label: label
+                            .map(|label| ProvidersLabel::new(label, ProvidersName::Default)),
                         err,
                     });
                 }

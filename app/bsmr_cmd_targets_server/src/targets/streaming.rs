@@ -421,6 +421,15 @@ async fn load_targets(
         }
         PackageSpec::All() => {
             let targets = result.targets().values().map(|t| t.to_owned()).collect();
+            if let Some(channel) = result.missing_rust_toolchain() {
+                let err: bsmr_error::Error =
+                    bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel.to_owned())
+                        .into();
+                if keep_going {
+                    return Ok((result, targets, Some(err)));
+                }
+                return Err(err);
+            }
             Ok((result, targets, None))
         }
     }

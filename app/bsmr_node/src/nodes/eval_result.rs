@@ -255,34 +255,52 @@ impl MissingTargets {
         self.into_first_target_error().1
     }
 
-    /// Returns the first missing target label paired with its typed error.
-    pub fn into_first_target_error(self) -> (TargetLabel, bsmr_error::Error) {
+    /// Returns the first missing target label (when named) paired with its typed error.
+    pub fn into_first_target_error(self) -> (Option<TargetLabel>, bsmr_error::Error) {
         self.into_all_errors()
+            .into_iter()
             .next()
-            .expect("Should be guaranteed that this vec is non-empty in this same file")
+            .expect("Should be guaranteed that errors are non-empty in this same file")
     }
 
-    /// Returns an iterator over all missing target labels paired with their typed errors.
-    pub fn into_all_errors(self) -> impl Iterator<Item = (TargetLabel, bsmr_error::Error)> {
+    /// Returns all missing target labels (when named) paired with their typed errors.
+    pub fn into_all_errors(self) -> Vec<(Option<TargetLabel>, bsmr_error::Error)> {
+        if let Some(channel) = self.missing_rust_toolchain {
+            if self.missing_targets.is_empty() {
+                return vec![(
+                    None,
+                    bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel).into(),
+                )];
+            }
+            return self
+                .missing_targets
+                .into_iter()
+                .map(|target| {
+                    (
+                        Some(target),
+                        bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel.clone())
+                            .into(),
+                    )
+                })
+                .collect();
+        }
         let package = self.package;
         let buildfile_path = self.buildfile_path;
         let all_target_nodes = self.all_target_nodes;
-        let missing_rust_toolchain = self.missing_rust_toolchain;
 
-        self.missing_targets.into_iter().map(move |target| {
-            let error = if let Some(channel) = &missing_rust_toolchain {
-                bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel.clone()).into()
-            } else {
-                MissingTargetError::new(
+        self.missing_targets
+            .into_iter()
+            .map(|target| {
+                let error = MissingTargetError::new(
                     target.name(),
                     package.dupe(),
                     buildfile_path.dupe(),
                     all_target_nodes.iter().map(|node| node.as_ref()),
                 )
-                .into()
-            };
-            (target, error)
-        })
+                .into();
+                (Some(target), error)
+            })
+            .collect()
     }
 
     fn gen_missing_target_warning(mut missing_targets: Vec<TargetLabel>) -> String {
@@ -316,6 +334,11 @@ impl MissingTargets {
 
     /// Warning message emitted when missing targets are skipped.
     pub fn missing_targets_warning(self) -> String {
+        if self.missing_targets.is_empty()
+            && let Some(channel) = self.missing_rust_toolchain
+        {
+            return bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel).to_string();
+        }
         Self::gen_missing_target_warning(self.missing_targets)
     }
 }
@@ -426,7 +449,17 @@ impl EvaluationResult {
                         target_info.to_owned(),
                     );
                 }
-                (label_to_node, None)
+                let missing = self
+                    .missing_rust_toolchain
+                    .as_ref()
+                    .map(|channel| MissingTargets {
+                        missing_targets: Vec::new(),
+                        package: self.package(),
+                        buildfile_path: self.buildfile_path().dupe(),
+                        all_target_nodes: Vec::new(),
+                        missing_rust_toolchain: Some(channel.clone()),
+                    });
+                (label_to_node, missing)
             }
             PackageSpec::Targets(targets) => {
                 let mut label_to_node = BTreeMap::new();
