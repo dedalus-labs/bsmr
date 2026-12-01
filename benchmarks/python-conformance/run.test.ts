@@ -14,8 +14,8 @@ import { test } from "node:test";
 import { assertBsmrCacheState, bsmrBuildArguments, copyProjectSources, darwinBuildTarget, environmentRoot, parseBuildOutputs, sha256File } from "./run.ts";
 
 test("invariant_cache_isolation_is_an_explicit_bsmr_input", () => {
-	assert.deepEqual(bsmrBuildArguments(["//:demo"], undefined), ["build", "//:demo", "--show-full-json-output", "--console", "none"]);
-	assert.deepEqual(bsmrBuildArguments(["//:demo"], "cold-python"), ["--isolation-dir", "cold-python", "build", "//:demo", "--show-full-json-output", "--console", "none"]);
+	assert.deepEqual(bsmrBuildArguments(["//:demo"], undefined), ["build", "//:demo", "--show-output=json", "--console", "none"]);
+	assert.deepEqual(bsmrBuildArguments(["//:demo"], "cold-python"), ["--isolation-dir", "cold-python", "build", "//:demo", "--show-output=json", "--console", "none"]);
 });
 
 test("invariant_empty_cache_claims_require_a_new_isolation", (context) => {

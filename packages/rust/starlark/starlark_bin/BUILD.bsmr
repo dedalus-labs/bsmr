@@ -7,8 +7,6 @@
 
 load("@bsmr_build//rules:rust.bzl", bsmr_rust_binary = "rust_binary")
 
-oncall("build_infra")
-
 bsmr_rust_binary(
     name = "starlark_bin",
     srcs = glob(

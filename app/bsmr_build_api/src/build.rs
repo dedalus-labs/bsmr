@@ -162,7 +162,7 @@ impl AsyncBuildTargetResultBuilder {
 
         impl BuildEventConsumer for EventConsumer {
             fn consume(&self, ev: BuildEvent) {
-                let _ignored = self.event_tx.send(ev);
+                drop(self.event_tx.send(ev));
             }
         }
 
@@ -306,7 +306,7 @@ impl BuildTargetResultBuilder {
                             // update the streaming build result
                             if let Some(tx) = &self.streaming_build_result_tx.clone() {
                                 let result = self.build();
-                                let _ignored = tx.send(result);
+                                drop(tx.send(result));
                             }
 
                             is_err
@@ -676,8 +676,7 @@ async fn build_configured_label_inner<'a>(
     }
 
     if !opts.skippable && outputs.is_empty() {
-        let docs = "https://oss.dedaluslabs.ai/bsmr/users/faq/common_issues/#why-does-my-target-not-have-any-outputs"; // @oss-enable
-        // @oss-disable: let docs = "https://www.internalfb.com/intern/staticdocs/bsmr/docs/users/faq/common_issues/#why-does-my-target-not-have-any-outputs";
+        let docs = "https://oss.dedaluslabs.ai/bsmr/users/faq/common_issues/#why-does-my-target-not-have-any-outputs";
         console_message(format!(
             "Target {} does not have any outputs. This means the rule did not define any outputs. See {} for more information",
             providers_label.target(),

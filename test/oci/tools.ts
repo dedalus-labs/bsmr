@@ -59,7 +59,7 @@ async function layer(phase: string) {
 }
 
 try {
-	assert.equal((await run(executable, ["--version"], { env })).stdout.trim(), `bsmr ${values["engine-version"]}`);
+	assert.match((await run(executable, ["--version"], { env })).stdout.trim(), new RegExp(`^bsmr ${values["engine-version"].replaceAll(".", "\\.")}(-dev\\+[0-9a-f]+(\\.dirty)?)?$`));
 	await run(executable, ["init"], options);
 	initialized = true;
 	if (!values["bundled-prelude"]) {

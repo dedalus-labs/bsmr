@@ -11,11 +11,8 @@ root = .
 root = .
 
 [bsmr_re_client]
-action_cache_address = grpc://localhost:50051
-engine_address = grpc://localhost:50051
-cas_address = grpc://localhost:50051
-tls = false
+address = grpc://127.0.0.1:50051
 instance_name = main
 
 [build]
-  execution_platforms = root//platforms:platforms
+execution_platforms = root//platforms:platforms

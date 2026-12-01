@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -14,7 +20,6 @@ load(":unarchive.bzl", "archive_type", "unarchive")
 
 def http_archive_impl(ctx: AnalysisContext) -> list[Provider]:
     expect(len(ctx.attrs.urls) == 1, "multiple `urls` not supported: {}".format(ctx.attrs.urls))
-    expect(len(ctx.attrs.vpnless_urls) < 2, "multiple `vpnless_urls` not supported: {}".format(ctx.attrs.vpnless_urls))
 
     # The HTTP download is local so it makes little sense to run actions
     # remotely, unless we can defer them. We'll be able to defer if we provide
@@ -31,11 +36,9 @@ def http_archive_impl(ctx: AnalysisContext) -> list[Provider]:
     # Download archive.
     archive = ctx.actions.declare_output("archive." + ext_type, has_content_based_path = ctx.attrs.has_content_based_path)
     url = ctx.attrs.urls[0]
-    vpnless_url = None if len(ctx.attrs.vpnless_urls) == 0 else ctx.attrs.vpnless_urls[0]
     ctx.actions.download_file(
         archive.as_output(),
         url,
-        vpnless_url = vpnless_url,
         sha1 = ctx.attrs.sha1,
         sha256 = ctx.attrs.sha256,
         size_bytes = ctx.attrs.size_bytes,

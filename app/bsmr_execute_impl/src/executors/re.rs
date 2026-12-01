@@ -20,7 +20,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
 use bsmr_core::execution_types::executor_config::RemoteExecutorDependency;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::project::ProjectRoot;
@@ -71,7 +70,6 @@ use crate::re::download::DownloadResult;
 use crate::re::download::download_action_results;
 use crate::re::paranoid_download::ParanoidDownloader;
 use crate::sqlite::incremental_state_db::IncrementalDbState;
-use crate::storage_resource_exhausted::is_storage_resource_exhausted;
 
 #[derive(Debug, bsmr_error::Error)]
 pub enum RemoteExecutorError {
@@ -96,7 +94,6 @@ pub struct ReExecutor {
     pub materialize_failed_inputs: bool,
     pub materialize_failed_outputs: bool,
     pub dependencies: Vec<RemoteExecutorDependency>,
-    pub gang_workers: Vec<ReGangWorker>,
     pub deduplicate_get_digests_ttl_calls: bool,
     pub output_trees_download_config: OutputTreesDownloadConfig,
     pub priority: Option<i32>,
@@ -143,21 +140,10 @@ impl ReExecutor {
         match upload_response {
             Ok(()) => {}
             Err(e) => {
-                let e: bsmr_error::Error = e;
-                let is_storage_resource_exhausted = e
-                    .find_typed_context::<RemoteExecutionError>()
-                    .is_some_and(|re_client_error| {
-                        is_storage_resource_exhausted(re_client_error.as_ref())
-                    });
-                let error_type = if is_storage_resource_exhausted {
-                    CommandExecutionErrorType::StorageResourceExhausted
-                } else {
-                    CommandExecutionErrorType::Other
-                };
                 return ControlFlow::Break(manager.error_classified(
                     "remote_upload_error",
                     e,
-                    error_type,
+                    CommandExecutionErrorType::Other,
                 ));
             }
         };
@@ -171,10 +157,8 @@ impl ReExecutor {
         identity: &ReActionIdentity<'_>,
         request: &CommandExecutionRequest,
         action_digest: &ActionDigest,
-        digest_config: DigestConfig,
         platform: &RE::Platform,
         dependencies: impl IntoIterator<Item = &'a RemoteExecutorDependency>,
-        re_gang_workers: &[bsmr_core::execution_types::executor_config::ReGangWorker],
         meta_internal_extra_params: &MetaInternalExtraParams,
         worker_tool_action_digest: Option<ActionDigest>,
     ) -> ControlFlow<CommandExecutionResult, (CommandExecutionManager, ExecuteResponseWithQueueStats)>
@@ -185,13 +169,10 @@ impl ReExecutor {
             action_digest,
         );
 
-        let now = TimeSpan::start_now();
-
         let execute_response_fut = self.re_client.execute(
             action_digest.dupe(),
             platform,
             dependencies,
-            re_gang_workers,
             identity,
             &mut manager,
             self.skip_cache_read,
@@ -305,33 +286,14 @@ impl ReExecutor {
                     CommandExecutionMetadata::empty(TimeSpan::empty_now()),
                     additional_message,
                 )
-            } else if is_timeout_error(&response.execute_response.status)
-                && request.timeout().is_some()
-            {
-                manager.timeout(
-                    execution_kind,
-                    BsmrIndexMap::default(),
-                    // Checked above: we fallthrough to the error path if we didn't set a timeout
-                    // and yet received one.
-                    request.timeout().unwrap(),
-                    CommandStdStreams::Remote(response.std_streams(&self.re_client, digest_config)),
-                    CommandExecutionMetadata::from_re_timing(response.timing(), now.end_now()),
-                    additional_message,
-                )
             } else {
-                let error_type = if is_storage_resource_exhausted(&response.execute_response.status)
-                {
-                    CommandExecutionErrorType::StorageResourceExhausted
-                } else {
-                    CommandExecutionErrorType::Other
-                };
                 manager.error_classified(
                     "remote_exec_error",
                     ReErrorWrapper {
                         action_digest: action_digest.dupe(),
                         inner: response.execute_response.status,
                     },
-                    error_type,
+                    CommandExecutionErrorType::Other,
                 )
             };
 
@@ -379,7 +341,6 @@ impl PreparedCommandExecutor for ReExecutor {
                     action_and_blobs,
                     platform,
                     remote_execution_dependencies,
-                    re_gang_workers,
                     worker_tool_init_action,
                     network_access: _,
                 },
@@ -439,25 +400,16 @@ impl PreparedCommandExecutor for ReExecutor {
 
         let execution_time = TimeSpan::start_now();
 
-        let re_gang_workers: Vec<_> = self
-            .gang_workers
-            .iter()
-            .chain(re_gang_workers.iter())
-            .cloned()
-            .collect();
-
         let (manager, response) = self
             .re_execute(
                 manager,
                 &identity,
                 request,
                 &action_and_blobs.action,
-                *digest_config,
                 platform,
                 self.dependencies
                     .iter()
                     .chain(remote_execution_dependencies.iter()),
-                &re_gang_workers,
                 command.request.meta_internal_extra_params(),
                 worker_tool_action_digest,
             )
@@ -546,38 +498,7 @@ fn as_missing_outputs_error(err: &remote_execution::TStatus) -> Option<&str> {
     }
 }
 
-fn is_timeout_error(err: &remote_execution::TStatus) -> bool {
-    #[cfg(fbcode_build)]
-    {
-        // Not ideal, but DEADLINE_EXCEEDED will show up if you e.g. timeout connecting to RE, so we
-        // need to actually match on the message :(
-        err.code == TCode::DEADLINE_EXCEEDED && err.message.contains("Execution timed out")
-    }
-
-    #[cfg(not(fbcode_build))]
-    {
-        // Not obvious what this looks like in the GRPC API.
-        let _ignored = err;
-        false
-    }
-}
-
 fn is_re_queue_full(e: &bsmr_error::Error) -> bool {
-    #[cfg(all(fbcode_build, target_os = "linux"))]
-    let enabled = justknobs::eval(
-        "bsmr/packages/rust/remote_execution:re_queue_full_as_cancelled",
-        None,
-        None,
-    )
-    .unwrap_or(false);
-
-    #[cfg(not(all(fbcode_build, target_os = "linux")))]
-    let enabled = true;
-
-    if !enabled {
-        return false;
-    }
-
     e.find_typed_context::<RemoteExecutionError>()
         .is_some_and(|re_err| re_err.group == TCodeReasonGroup::USER_QUEUE_FULL)
 }

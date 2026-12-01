@@ -8,19 +8,16 @@ title: Benefits When Compared to Legacy
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly } from 'docusaurus-plugin-internaldocs-fb/internal';
-
 ## Benefits for end users
 
 > _"`bsmr build SOME_TARGET_I_ALREADY_BUILT_BEFORE` is basically instantaneous
 > and is a super delightful experience. 🙂"_ - End user experience
-> <FbInternalOnly>([source](https://fb.prod.workplace.com/groups/bsmrusers/posts/3030704467185914))</FbInternalOnly>
+>
 
 > _"Bessemer is largely faster and more memory efficient than legacy, and where I’ve
 > seen counter-examples, the bsmr team quickly optimizes and fixes that.🙂"_ -
 > Software Engineer feedback
-> <FbInternalOnly>([source](https://fb.prod.workplace.com/groups/devx.ci.bffs/posts/616830502778501))</FbInternalOnly>
+>
 
 For people who use Bsmr on a daily basis (such as using Bsmr build as part of
 their development inner loop), switching to Bessemer provides the following
@@ -72,8 +69,7 @@ If you write language-specific rules, then Bessemer is in a different league to
 Legacy.
 
 > _"This is all rather fun! Bessemer rules are so much more hackable than
-> Legacy."_ - Software Engineer feedback <FbInternalOnly>
-> ([source](https://fb.prod.workplace.com/groups/333784157210625/posts/928214407767594))</FbInternalOnly>
+> Legacy."_ - Software Engineer feedback
 
 There are a number of reasons why Bessemer excels for Rule Authors:
 
@@ -107,26 +103,6 @@ the above benefits apply, Bessemer provides the following benefits:
   With Bessemer, these tools are much more easily accessible to people not on the
   Build Infra team.
 
-<FbInternalOnly>
-
-- **Eden friendly** - Bessemer is tuned for the Eden architecture, performing fewer
-  disk operations with greater parallelism.
-  - For example, the slowdown caused by using Eden for `targets` on `fbandroid`
-    is
-    [reduced from 300s to 80s](https://fb.workplace.com/groups/132499338763090/posts/132580122088345).
-- **Better observability** - Bessemer populates many Scuba tables with information
-  about
-  [loading](https://www.internalfb.com/intern/scuba/query/?dataset=bsmr_loads),
-  [analysis](https://www.internalfb.com/intern/scuba/query/?dataset=bsmr_analyses),
-  [builds](https://www.internalfb.com/intern/scuba/query/?dataset=bsmr_builds)
-  and
-  [errors](https://www.internalfb.com/intern/scuba/query/?dataset=bsmr_action_errors),
-  and more. The architecture of Bessemer ensures that all important information can
-  be recorded in a uniform manner, enabling sensible trade-offs to be made about
-  what to store vs for how long.
-
-</FbInternalOnly>
-
 ## The downside
 
 While there are many benefits, it would be remiss not to include a small list of
@@ -141,10 +117,3 @@ temporary issues:
   Only time and user feedback will bring Bessemer to the same level.
   Please share all such feedback!
 
-<FbInternalOnly>
-
-- **Bessemer Web UI** - there isn’t yet a working Web UI equivalent to the one
-  provided by Legacy. But we’re working on it and hope to share an initial
-  version shortly.
-
-</FbInternalOnly>

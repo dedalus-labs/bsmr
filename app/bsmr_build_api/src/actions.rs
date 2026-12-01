@@ -169,6 +169,11 @@ pub trait Action: PagableTagged + Allocative + Debug + Send + Sync + 'static {
         false
     }
 
+    /// Reobserve external state after idle admission, before dependent results can be reused.
+    fn always_run(&self) -> bool {
+        false
+    }
+
     /// Provides a string name for this action, obtained by combining the provided category and identifier.
     fn name(&self) -> String {
         if let Some(identifier) = self.identifier() {
@@ -275,7 +280,6 @@ pub trait ActionExecutionCtx: Send + Sync {
     fn prepare_action(
         &mut self,
         request: &CommandExecutionRequest,
-        re_outputs_required: bool,
     ) -> bsmr_error::Result<PreparedAction>;
 
     async fn action_cache(

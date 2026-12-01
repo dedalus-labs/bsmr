@@ -1,9 +1,0 @@
-load("@prelude//:prelude.bzl", "http_archive")
-
-# This URL is just the `./expected` directory that's next to this file,
-# packaged up zip.
-http_archive(
-    name = "test_zip",
-    urls = ["https://interncache-all.fbcdn.net/manifold/bsmr_build_test/tree/bsmr_test/http_archive/test_zip.zip"],
-    sha1 = "095f3ebdcbecf6a2395f49fd367dfae1a91ec54b",
-)

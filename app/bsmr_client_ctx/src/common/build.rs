@@ -17,7 +17,6 @@
 use bsmr_cli_proto::common_build_options::ExecutionStrategy;
 use bsmr_core::bsmr_env_name;
 use bsmr_error::conversion::clap::bsmr_error_clap_parser;
-use clap::ArgGroup;
 use clap::builder::FalseyValueParser;
 use tracing::warn;
 
@@ -94,7 +93,7 @@ pub struct CommonBuildOptions {
     /// The following options are supported:
     ///
     /// `fill-out-failures`:
-    /// fill out failures the same way Legacy would.
+    /// include per-target failure entries in the build report.
     ///
     /// `package-project-relative-paths`:
     /// emit the project-relative path of packages for the targets that were built.
@@ -131,20 +130,19 @@ pub struct CommonBuildOptions {
     )]
     sandbox: bool,
 
-    /// Enable only local execution. Will reject actions that cannot execute locally.
-    #[clap(long, group = "build_strategy", env = bsmr_env_name!("BSMR_OFFLINE_BUILD"), value_parser = FalseyValueParser::new())]
+    /// Run actions locally only and reject actions that require remote execution.
+    #[clap(long, group = "build_strategy", env = bsmr_env_name!("BSMR_LOCAL_ONLY"), value_parser = FalseyValueParser::new())]
     local_only: bool,
 
-    /// Enable only remote execution. Will reject actions that cannot execute remotely.
+    /// Run actions remotely only and reject actions that require local execution.
     #[clap(long, group = "build_strategy")]
     remote_only: bool,
 
-    /// Enable hybrid execution. Will prefer executing actions that can execute locally on the
-    /// local host.
+    /// Prefer local execution when an action can run either locally or remotely.
     #[clap(long, group = "build_strategy")]
     prefer_local: bool,
 
-    /// Enable hybrid execution. Will prefer executing actions that can execute remotely on RE and will avoid racing local and remote execution.
+    /// Prefer remote execution when an action can run either locally or remotely, without racing local and remote execution.
     #[clap(long, group = "build_strategy", env = bsmr_env_name!("BSMR_PREFER_REMOTE"), value_parser = FalseyValueParser::new())]
     prefer_remote: bool,
 
@@ -152,13 +150,11 @@ pub struct CommonBuildOptions {
     #[clap(long, group = "build_strategy")]
     unstable_no_execution: bool,
 
-    /// Do not perform remote cache queries or cache writes. If remote execution is enabled, the RE
-    /// service might still deduplicate actions, so for e.g. benchmarking, using a random isolation
-    /// dir is preferred.
-    #[clap(long, env = bsmr_env_name!("BSMR_OFFLINE_BUILD"), value_parser = FalseyValueParser::new())]
+    /// Skip remote action cache reads and writes while keeping local execution and local cache enabled.
+    #[clap(long, env = bsmr_env_name!("BSMR_NO_REMOTE_CACHE"), value_parser = FalseyValueParser::new())]
     no_remote_cache: bool,
 
-    /// Could be used to enable the action cache writes on the RE worker when no_remote_cache is specified
+    /// Allow remote cache writes even when `--no-remote-cache` disables cache reads.
     #[clap(long, requires = "no_remote_cache")]
     write_to_cache_anyway: bool,
 
@@ -170,12 +166,7 @@ pub struct CommonBuildOptions {
     #[clap(long)]
     eager_dep_files: bool,
 
-    /// Uploads every action to the RE service, regardless of whether the action needs to execute on RE.
-    ///
-    /// This is useful when debugging builds and trying to inspect actions which executed remotely.
-    /// It's possible that the action result is cached but the action itself has expired. In this case,
-    /// downloading the action itself would fail. Enabling this option would unconditionally upload
-    /// all actions, thus you will not hit any expiration issues.
+    /// Upload every action to the remote execution service even when it runs locally or hits cache.
     #[clap(long)]
     upload_all_actions: bool,
 
@@ -212,11 +203,11 @@ pub struct CommonBuildOptions {
     #[clap(long)]
     skip_incompatible_targets: bool,
 
-    /// Materializes inputs for failed actions which ran on RE
+    /// Materialize inputs for failed actions that ran remotely.
     #[clap(long)]
     materialize_failed_inputs: bool,
 
-    /// Materializes outputs (if present) for failed actions which ran on RE
+    /// Materialize outputs (if present) for failed actions that ran remotely.
     #[clap(long)]
     materialize_failed_outputs: bool,
 }
@@ -302,60 +293,41 @@ impl CommonBuildOptions {
     }
 }
 
-/// Show-output options shared by `build` and `targets`.
+/// Output format for `--show-output`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[clap(rename_all = "lower")]
+pub enum ShowOutputFormat {
+    /// Print `<target> <path>` lines.
+    #[default]
+    Plain,
+    /// Print one output path per line without target names.
+    Simple,
+    /// Print a JSON object mapping target names to output paths.
+    Json,
+}
+
+/// Show-output option shared by `build` and `targets`.
 #[derive(Debug, clap::Parser)]
-#[clap(group(
-    // Make mutually exclusive. A command may have at most one of the flags in
-    // the following group.
-    ArgGroup::new("output_args").args(&[
-        "show_output",
-        "show_full_output",
-        "show_simple_output",
-        "show_full_simple_output",
-        "show_json_output",
-        "show_full_json_output",
-    ])
-))]
 pub struct CommonOutputOptions {
-    /// Print the path to the output for each of the rules relative to the project root
-    #[clap(long)]
-    pub show_output: bool,
-
-    /// Print the absolute path to the output for each of the rules
-    #[clap(long)]
-    pub show_full_output: bool,
-
-    /// Print only the path to the output for each of the rules relative to the project root
-    #[clap(long)]
-    pub show_simple_output: bool,
-
-    /// Print only the absolute path to the output for each of the rules
-    #[clap(long)]
-    pub show_full_simple_output: bool,
-
-    /// Print the output paths relative to the project root, in JSON format
-    #[clap(long)]
-    pub show_json_output: bool,
-
-    /// Print the output absolute paths, in JSON format
-    #[clap(long)]
-    pub show_full_json_output: bool,
+    /// Print the real output paths for each target (`plain`, `simple`, or `json`).
+    #[clap(
+        long,
+        value_enum,
+        value_name = "FORMAT",
+        num_args = 0..=1,
+        default_missing_value = "plain",
+        require_equals = true,
+    )]
+    pub show_output: Option<ShowOutputFormat>,
 }
 
 impl CommonOutputOptions {
+    /// Returns the requested output display format, if `--show-output` was passed.
     pub fn format(&self) -> Option<PrintOutputsFormat> {
-        if self.show_output || self.show_full_output {
-            Some(PrintOutputsFormat::Plain)
-        } else if self.show_simple_output || self.show_full_simple_output {
-            Some(PrintOutputsFormat::Simple)
-        } else if self.show_json_output || self.show_full_json_output {
-            Some(PrintOutputsFormat::Json)
-        } else {
-            None
-        }
-    }
-
-    pub fn is_full(&self) -> bool {
-        self.show_full_output || self.show_full_simple_output || self.show_full_json_output
+        self.show_output.map(|format| match format {
+            ShowOutputFormat::Plain => PrintOutputsFormat::Plain,
+            ShowOutputFormat::Simple => PrintOutputsFormat::Simple,
+            ShowOutputFormat::Json => PrintOutputsFormat::Json,
+        })
     }
 }

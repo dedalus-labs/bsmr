@@ -200,12 +200,12 @@ impl BsmrdLifecycleLock {
     /// Whether the recorded daemon may still be running, so its PID may be signalled.
     ///
     /// A daemon creates `bsmrd.lock` before it writes its record and holds the lock until it
-    /// exits, so an unheld lock means the recorded PID is stale. A record without the file was
-    /// written by a bsmr that predates the lock, and its PID stays trusted as before.
+    /// exits, so a missing or unheld lock means the record is stale and its PID and port may
+    /// now belong to another process.
     pub fn daemon_is_running(&self) -> bsmr_error::Result<bool> {
         let file = match File::open(self.daemon_dir.bsmrd_lock()) {
             Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e.into()),
         };
         match fs4::fs_std::FileExt::try_lock_shared(&file) {

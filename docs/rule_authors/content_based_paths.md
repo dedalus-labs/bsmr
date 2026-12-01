@@ -347,7 +347,7 @@ For this reason, the paths Bessemer reports to the outside world are still
 `bsmr-out/default/art/<configuration-hash>/<cell>/__<target>__/<output>`. These are
 what you get from:
 
-- `bsmr build --show-output` (and `--show-full-output`, `--build-report`)
+- `bsmr build --show-output` (and `--show-output=json`, `--build-report`)
 - `bsmr targets --show-output`
 - BXL, e.g. the artifact paths returned by `ctx.output.ensure(...)`
 

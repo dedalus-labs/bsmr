@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -234,7 +240,6 @@ def compile_with_argsfile(
         incremental_remote_outputs = incremental_remote_outputs,
         outputs_for_error_handler = cmd_output.error_outputs,
         prefer_local = prefer_local,
-        unique_input_inodes = True,
         weight = num_threads,
         expect_eligible_for_dedupe = expect_eligible_for_dedupe,
     )

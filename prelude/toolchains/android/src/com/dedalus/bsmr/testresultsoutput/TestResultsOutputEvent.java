@@ -24,7 +24,7 @@ import java.util.Optional;
 
 /**
  * TestResultsOutputEvent implements the following thrift schema.
- * https://www.internalfb.com/code/fbsource/[8bed6a02e7ed]/fbcode/testinfra/if/test_result_output_spec.thrift
+ *]/fbcode/testinfra/if/test_result_output_spec.thrift
  *
  * <p>It keeps and serializes events pertaining to the execution of test cases and replicates
  * instead of using the thrift structs directly to avoid the need for a dependency on fbcode.

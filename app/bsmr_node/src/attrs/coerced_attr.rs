@@ -716,7 +716,7 @@ impl CoercedAttr {
                         .target_label()
                         .map_or("<unknown>".to_owned(), |l| l.to_string());
                     let attr_info = attr_name.unwrap_or("<unknown>");
-                    let _unused = soft_error!(
+                    drop(soft_error!(
                         "select_first_match_differs",
                         bsmr_error!(
                             bsmr_error::ErrorTag::Input,
@@ -734,7 +734,7 @@ impl CoercedAttr {
                         ),
                         quiet: true,
                         error_on_oss: true,
-                    );
+                    ));
                 }
                 _ => {}
             }

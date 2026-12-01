@@ -6,8 +6,6 @@
 
 load("@root//tests/prelude:py_assertion.bzl", "py_assertion")
 
-oncall("build_infra")
-
 prelude = native
 
 # Test to verify that we handle env

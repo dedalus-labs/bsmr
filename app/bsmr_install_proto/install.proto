@@ -50,7 +50,7 @@ message FileResponse {
   string name = 2;
   string path = 3;
   ErrorDetail error_detail = 4;
-  // Connected device metadata to be logged to scuba.
+  // Connected device metadata to be recorded in telemetry.
   // Should be sent once per device per install command,
   // not per FileReadyRequest.
   // Returned here in case the installer needs information

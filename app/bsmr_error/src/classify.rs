@@ -18,7 +18,7 @@ use bsmr_data::error::ErrorTag;
 
 use crate::ExitCode;
 
-/// When there's no tag, but we want to put something in Scuba, we use this.
+/// Fallback tag recorded in telemetry when an error has no explicit tag.
 pub const ERROR_TAG_UNCLASSIFIED: &str = "UNCLASSIFIED";
 
 #[derive(

@@ -26,6 +26,8 @@ use super::unsupported;
 pub(super) struct Planner<'a> {
     /// Tracked manifest snapshot held for the full request lifetime.
     root: &'a Path,
+    /// Cell-relative workspace path used in user-facing diagnostics.
+    workspace_rel: &'a str,
     /// Resolver and compiler admitted as one toolchain.
     toolchain: &'a RustToolchain,
     /// Tracked configuration for this build or test graph.
@@ -34,9 +36,15 @@ pub(super) struct Planner<'a> {
 
 impl<'a> Planner<'a> {
     /// Bind planning to one snapshot without permitting later selection mutation.
-    pub fn new(root: &'a Path, toolchain: &'a RustToolchain, selection: Selection) -> Self {
+    pub fn new(
+        root: &'a Path,
+        workspace_rel: &'a str,
+        toolchain: &'a RustToolchain,
+        selection: Selection,
+    ) -> Self {
         Self {
             root,
+            workspace_rel,
             toolchain,
             selection,
         }
@@ -60,7 +68,7 @@ impl<'a> Planner<'a> {
         std::fs::create_dir_all(&target_directory)?;
         let request = self.request(entries, packages, &cargo_home, &target_directory);
         let bytes = serde_json::to_vec(&request)?;
-        let lock = std::fs::read(self.root.join("Cargo.lock"))?;
+        let lock = super::dice::read_lockfile(self.root, self.workspace_rel)?;
         let output = tokio::time::timeout(Duration::from_secs(300), async {
             let mut child = tokio::process::Command::new(executable)
                 .current_dir(self.root)
@@ -88,7 +96,7 @@ impl<'a> Planner<'a> {
         if !output.status.success() {
             return Err(unsupported("planner", &String::from_utf8_lossy(&output.stderr)).into());
         }
-        if std::fs::read(self.root.join("Cargo.lock"))? != lock {
+        if super::dice::read_lockfile(self.root, self.workspace_rel)? != lock {
             return Err(unsupported("planner", "Cargo.lock changed during frozen planning").into());
         }
         Ok(output.stdout)

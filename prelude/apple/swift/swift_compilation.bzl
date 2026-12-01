@@ -40,6 +40,7 @@ load(
     "CxxSrcWithFlags",  # @unused Used as a type
 )
 load("@prelude//cxx:cxx_utility.bzl", "cxx_attrs_get_allow_cache_upload")
+load("@prelude//utils:utils.bzl", "value_or")
 load(
     "@prelude//cxx:headers.bzl",
     "CHeader",
@@ -317,7 +318,7 @@ def _get_compiled_underlying_pcm(
             exported_headers_dict,
             "swift-underlying-headers",
             HeaderMode("header_map_only"),
-            allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs),
+            allow_cache_upload = value_or(cxx_attrs_get_allow_cache_upload(ctx.attrs), False),
         )
         header_map_args = cmd_args(header_map.include_path, format = "-I{}")
 

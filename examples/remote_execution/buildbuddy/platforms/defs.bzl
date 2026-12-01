@@ -18,19 +18,18 @@ def _platforms(ctx):
         values = {},
     )
 
-    # This is the default image used in BuildBuddy SaaS executor.
-    # This one is Ubuntu 22.04 (i.e. its current LTS release): https://hub.docker.com/_/ubuntu
-    image = "docker://gcr.io/flame-public/rbe-ubuntu20-04:latest"
     platform = ExecutionPlatformInfo(
         label = ctx.label.raw_target(),
         configuration = configuration,
         executor_config = CommandExecutorConfig(
             local_enabled = True,
             remote_enabled = True,
+            remote_cache_enabled = True,
             use_limited_hybrid = True,
+            # For container-backed workers or BuildBuddy Cloud, add:
+            # "container-image": "docker://gcr.io/flame-public/rbe-ubuntu22-04:latest",
             remote_execution_properties = {
-                "OSFamily": "Linux",
-                "container-image": image,
+                "OSFamily": "linux",
             },
             remote_execution_use_case = "bsmr-default",
             remote_output_paths = "output_paths",

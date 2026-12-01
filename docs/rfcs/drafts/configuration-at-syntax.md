@@ -23,7 +23,7 @@ bsmr build //foo:bar --target-platforms=//platform:linux-x86_64
 ## Why
 
 Might be convenient if we define global (or per-target, as proposed in
-[target configuration discovery RFC](https://www.internalfb.com/diff/D35135886))
+target configuration discovery RFC)
 alias. For example, if there's an alias
 
 ```
@@ -37,7 +37,7 @@ bsmr build //foo:bar@release
 ```
 
 Additionally, if we have
-[configuration expression RFC](https://www.internalfb.com/diff/D35135496)
+configuration expression RFC
 implemented, we can do something like:
 
 ```shell

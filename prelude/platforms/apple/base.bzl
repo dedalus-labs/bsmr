@@ -12,11 +12,11 @@
 # of this source tree. You may select, at your option, one of the
 # above-listed licenses.
 
-load("@prelude//:is_bsmr.bzl", "is_bsmr") # @oss-enable
+load("@prelude//:is_bsmr.bzl", "is_bsmr")
 load(
     "@prelude//platforms/apple:build_mode.bzl",
     "APPLE_BUILD_MODES",
-      "CONSTRAINT_PACKAGE", # @oss-enable
+      "CONSTRAINT_PACKAGE",
     "get_build_mode",
 )
 load(
@@ -27,11 +27,9 @@ load(
     "mac_platforms",
     "watch_platforms",
 )
-# @oss-disable[end= ]: load("@prelude//platforms/apple/meta_only:build_mode.bzl", _get_build_mode_constraints_map = "get_build_mode_constraints_map")
 
 def get_build_mode_constraints_map(use_whatsapp_build_modes):
-    return {build_mode: ["{}:{}".format(CONSTRAINT_PACKAGE, build_mode)] for build_mode in APPLE_BUILD_MODES} # @oss-enable
-    # @oss-disable[end= ]: return _get_build_mode_constraints_map(use_whatsapp_build_modes)
+    return {build_mode: ["{}:{}".format(CONSTRAINT_PACKAGE, build_mode)] for build_mode in APPLE_BUILD_MODES}
 
 _MOBILE_PLATFORMS = [
     appletv_platforms.APPLETVOS_ARM64,

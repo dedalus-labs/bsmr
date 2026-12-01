@@ -41,14 +41,14 @@
 //! use bsmr_fs::paths::relative_path::RelativePath;
 //!
 //! let root = if cfg!(not(windows)) {
-//!     AbsNormPathBuf::from("/usr/local/fbsource/".into())?
+//!     AbsNormPathBuf::from("/usr/local/repo/".into())?
 //! } else {
-//!     AbsNormPathBuf::from("C:\\open\\fbsource\\".into())?
+//!     AbsNormPathBuf::from("C:\\open\\repo\\".into())?
 //! };
 //! let some_path = if cfg!(not(windows)) {
-//!     AbsNormPath::new("/usr/local/fbsource/bsmr/BUILD.bsmr")?
+//!     AbsNormPath::new("/usr/local/repo/bsmr/BUILD.bsmr")?
 //! } else {
-//!     AbsNormPath::new("c:/open/fbsource/bsmr/BUILD.bsmr")?
+//!     AbsNormPath::new("c:/open/repo/bsmr/BUILD.bsmr")?
 //! };
 //!
 //! let fs = ProjectRoot::new_unchecked(root);

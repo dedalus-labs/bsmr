@@ -43,9 +43,8 @@ use bsmr_wrapper_common::invocation_id::TraceId;
 use dupe::Dupe;
 use superconsole::Stdin;
 
-// fbcode likes to set its own allocator in fbcode.default_allocator
-// So when we set our own allocator, bsmr build bsmr or bsmr build bsmr often breaks.
-// Making jemalloc the default only when we do a cargo build.
+// A bsmr self-build links the allocator its toolchain chooses, so jemalloc is the
+// default only in a Cargo build.
 #[global_allocator]
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),
@@ -58,7 +57,7 @@ static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 // Opt-in fragmentation profiler, enabled with `-c bsmr_dev.memfrag=true`. It wraps
-// the system allocator (jemalloc in an fbcode build) rather than bringing its
+// the system allocator rather than bringing its
 // own, so it doesn't double-link jemalloc the way the tikv allocator above
 // would. It stays a passthrough unless BSMR_MEMFRAG_SHIFT is set at process
 // start, so a memfrag build can still serve as a normal daemon.
@@ -84,19 +83,6 @@ fn init_logging() -> bsmr_error::Result<Arc<dyn LogConfigurationReloadHandle>> {
     }?;
 
     Ok(handle)
-}
-
-// When using a cargo build, some essential services (e.g. RE, scribe)
-// fall back to slow paths that give terrible performance.
-// Therefore, if we are using cargo, warn strongly.
-fn check_cargo() {
-    if !cfg!(fbcode_build) && !bsmr_core::is_open_source() {
-        eprintln!("=====================================================================");
-        eprintln!("WARNING: You are using Bsmr v2 compiled with `cargo`, not `bsmr`.");
-        eprintln!("         Some operations may go slower and logging may be impaired.");
-        eprintln!("=====================================================================");
-        eprintln!();
-    }
 }
 
 fn print_retry() -> bsmr_error::Result<()> {
@@ -184,7 +170,6 @@ fn main() -> ! {
 
     fn init_shared_context() -> bsmr_error::Result<SharedProcessContext> {
         error_reporting::initialize()?;
-        check_cargo();
 
         // Log the start timestamp
         tracing::debug!("Client initialized logging");

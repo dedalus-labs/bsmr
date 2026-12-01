@@ -48,6 +48,11 @@ pub trait FileOps: Send + Sync {
     ) -> bsmr_error::Result<Option<RawPathMetadata>>;
 
     async fn buildfiles<'a>(&self, cell: CellName) -> bsmr_error::Result<Arc<[FileNameBuf]>>;
+
+    /// Reports whether `path` is backed by a generated Go manifest in the user state root.
+    async fn has_go_manifest(&self, _path: CellPathRef<'async_trait>) -> bsmr_error::Result<bool> {
+        Ok(false)
+    }
 }
 
 /// A wrapper around DiceComputations for places that want to interact with a dyn FileOps.
@@ -84,5 +89,10 @@ impl FileOps for DiceFileOps<'_, '_> {
 
     async fn buildfiles<'a>(&self, cell: CellName) -> bsmr_error::Result<Arc<[FileNameBuf]>> {
         DiceFileComputations::buildfiles(&mut self.0.get(), cell).await
+    }
+
+    async fn has_go_manifest(&self, path: CellPathRef<'async_trait>) -> bsmr_error::Result<bool> {
+        let manifests = crate::go_manifests::get_go_manifests(&mut self.0.get()).await?;
+        Ok(crate::go_manifests::has_manifest(&manifests, path))
     }
 }
