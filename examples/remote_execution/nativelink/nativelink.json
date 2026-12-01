@@ -1,0 +1,122 @@
+{
+  "stores": [
+    {
+      "name": "AC_MAIN_STORE",
+      "filesystem": {
+        "content_path": "/tmp/nativelink-bsmr/ac/content",
+        "temp_path": "/tmp/nativelink-bsmr/ac/tmp",
+        "eviction_policy": {
+          "max_bytes": 100000000
+        }
+      }
+    },
+    {
+      "name": "CAS_MAIN_STORE",
+      "fast_slow": {
+        "fast": {
+          "filesystem": {
+            "content_path": "/tmp/nativelink-bsmr/cas/content",
+            "temp_path": "/tmp/nativelink-bsmr/cas/tmp",
+            "eviction_policy": {
+              "max_bytes": 500000000
+            }
+          }
+        },
+        "slow": {
+          "noop": {}
+        }
+      }
+    }
+  ],
+  "schedulers": [
+    {
+      "name": "MAIN_SCHEDULER",
+      "simple": {
+        "supported_platform_properties": {
+          "OSFamily": "exact",
+          "container-image": "priority"
+        }
+      }
+    }
+  ],
+  "workers": [
+    {
+      "local": {
+        "worker_api_endpoint": {
+          "uri": "grpc://127.0.0.1:50061"
+        },
+        "cas_fast_slow_store": "CAS_MAIN_STORE",
+        "upload_action_result": {
+          "ac_store": "AC_MAIN_STORE"
+        },
+        "work_directory": "/tmp/nativelink-bsmr/work",
+        "platform_properties": {
+          "OSFamily": {
+            "values": ["linux"]
+          },
+          "container-image": {
+            "values": [""]
+          }
+        }
+      }
+    }
+  ],
+  "servers": [
+    {
+      "name": "public",
+      "listener": {
+        "http": {
+          "socket_address": "127.0.0.1:50051"
+        }
+      },
+      "services": {
+        "cas": [
+          {
+            "instance_name": "main",
+            "cas_store": "CAS_MAIN_STORE"
+          }
+        ],
+        "ac": [
+          {
+            "instance_name": "main",
+            "ac_store": "AC_MAIN_STORE"
+          }
+        ],
+        "execution": [
+          {
+            "instance_name": "main",
+            "cas_store": "CAS_MAIN_STORE",
+            "scheduler": "MAIN_SCHEDULER"
+          }
+        ],
+        "capabilities": [
+          {
+            "instance_name": "main",
+            "remote_execution": {
+              "scheduler": "MAIN_SCHEDULER"
+            }
+          }
+        ],
+        "bytestream": {
+          "cas_stores": {
+            "main": "CAS_MAIN_STORE"
+          }
+        }
+      }
+    },
+    {
+      "name": "worker_api",
+      "listener": {
+        "http": {
+          "socket_address": "127.0.0.1:50061"
+        }
+      },
+      "services": {
+        "worker_api": {
+          "scheduler": "MAIN_SCHEDULER"
+        },
+        "health": {}
+      }
+    }
+  ]
+}

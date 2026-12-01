@@ -147,6 +147,6 @@ impl ServerConnection {
 impl Drop for ServerConnection {
     fn drop(&mut self) {
         *CURRENT_DEBUGGER.lock().unwrap() = None;
-        let _ignored = self.0.detach();
+        drop(self.0.detach());
     }
 }

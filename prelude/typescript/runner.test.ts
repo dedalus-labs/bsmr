@@ -84,6 +84,10 @@ async function fixture(context: TestContext, packageRoot = "packages/app"): Prom
 	await write(join(install, packageRoot, "package.json"), '{"name":"@demo/app"}\n');
 	await write(join(install, "packages/config/package.json"), '{"name":"@demo/config"}\n');
 	await write(
+		join(install, "pnpm-lock.yaml"),
+		`lockfileVersion: '9.0'\nimporters:\n  ${packageRoot === "" ? "." : packageRoot}: {}\n  packages/config: {}\n`,
+	);
+	await write(
 		join(install, "tools/typescript/package.json"),
 		'{"name":"typescript","type":"module","bin":{"tsc":"./bin/tsc.mjs"}}\n',
 	);

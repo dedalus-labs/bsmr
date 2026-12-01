@@ -124,7 +124,7 @@ class LiveBuilder(ParBuilder):
             "# `/proc/<pid>/environ`)\n"
             'export PAR_INVOKED_NAME_TAG="$0"\n'
             "# Make live par compatible with the par_builder and export the same environment variable\n"
-            "# See https://fburl.com/workplace/u561pr0v for more details\n"
+            "# for more details\n"
             'export FB_XAR_INVOKED_NAME="$0"\n'
             'if [ -f "{base_dir}/_bootstrap.sh" ]; then\n'
             '  MAIN_MODULE="{base_dir}/{run_livepar}"\n'

@@ -4,29 +4,27 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-## Remote execution integration with BuildBuddy
+# Remote execution with BuildBuddy
 
-This project provides a small example of what a project that utilizies
-[BuildBuddy](https://www.buildbuddy.io/)'s RE might look like.
+This example runs Bessemer remote execution and remote action caching against [BuildBuddy](https://www.buildbuddy.io/).
 
-In this document, we will go over the key configs used in this setup.
+## Self-hosted BuildBuddy
 
-### Relevant configs in .bsmr
+Start Redis, `buildbuddy-enterprise`, and `buildbuddy-executor` (tested with `v2.327.0`) listening for gRPC on `127.0.0.1:1985` with `remote_execution.enable_remote_exec: true` and bare or container execution enabled.
 
-First, the BuildBuddy endpoint and api key should be configured as the
-following:
+Run the remote execution round-trip from this directory:
 
-```ini
-[bsmr_re_client]
-engine_address       = $BUILDBUDDY_ENDPOINT
-action_cache_address = $BUILDBUDDY_ENDPOINT
-cas_address          = $BUILDBUDDY_ENDPOINT
-http_headers         = x-buildbuddy-api-key:$BUILDBUDDY_API_KEY
+```console
+bsmr build //tests:tests
 ```
 
-### Relevant configs in `ExecutionPlatformInfo`
+To verify remote action cache hits, clear checkout state and build again:
 
-BuildBuddy takes in a Docker image and OSFamily in its execution platform's
-execution properties(`exec_properties`) to select an executor. The execution
-platform used in this project `root//platforms:platforms` uses the
-`container-image` key to set this up.
+```console
+bsmr clean
+bsmr build //tests:tests
+```
+
+## BuildBuddy Cloud
+
+Switch `.bsmr` to the commented TLS and API-key lines, set `BUILDBUDDY_ENDPOINT` and `BUILDBUDDY_API_KEY`, add `container-image` to `remote_execution_properties` in `platforms/defs.bzl`, and run `bsmr kill` before rebuilding.

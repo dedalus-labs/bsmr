@@ -37,8 +37,10 @@ use bsmr_execute::execute::cache_uploader::UploadCache;
 use bsmr_execute::execute::executor_stage_async;
 use bsmr_execute::execute::kind::CommandExecutionKind;
 use bsmr_execute::execute::local_cache::LocalActionCache;
+use bsmr_execute::execute::local_cache::LocalActionPin;
 use bsmr_execute::execute::local_cache::LocalActionReservation;
 use bsmr_execute::execute::local_cache::LocalActionResult;
+use bsmr_execute::execute::local_cache::LocalCachePublication;
 use bsmr_execute::execute::local_cache::LocalDigest;
 use bsmr_execute::execute::local_cache::LocalOutputDirectory;
 use bsmr_execute::execute::local_cache::LocalOutputFile;
@@ -52,6 +54,7 @@ use bsmr_execute::execute::request::CommandExecutionOutput;
 use bsmr_execute::execute::result::CommandExecutionMetadata;
 use bsmr_execute::execute::result::CommandExecutionResult;
 use bsmr_execute::materialize::materializer::DeclareArtifactPayload;
+use bsmr_execute::materialize::materializer::DeclareMatchOutcome;
 use bsmr_execute::materialize::materializer::Materializer;
 use bsmr_fs::paths::forward_rel_path::ForwardRelativePath;
 use bsmr_hash::BsmrIndexMap;
@@ -83,7 +86,7 @@ impl PreparedCommandOptionalExecutor for LocalActionCacheChecker {
         _cancellations: &CancellationContext,
     ) -> ControlFlow<CommandExecutionResult, CommandExecutionManager> {
         let action = command.prepared_action.action_and_blobs.action.dupe();
-        let result = match executor_stage_async(
+        let (result, pin) = match executor_stage_async(
             bsmr_data::CacheQuery {
                 action_digest: action.to_string(),
                 cache_type: bsmr_data::CacheType::ActionCache.into(),
@@ -103,7 +106,7 @@ impl PreparedCommandOptionalExecutor for LocalActionCacheChecker {
         )
         .await
         {
-            Ok(LocalActionReservation::Hit(result)) => result,
+            Ok(LocalActionReservation::Hit { result, pin }) => (result, pin),
             Ok(LocalActionReservation::Lease(lease)) => {
                 return ControlFlow::Continue(manager.with_local_action_lease(lease));
             }
@@ -122,22 +125,27 @@ impl PreparedCommandOptionalExecutor for LocalActionCacheChecker {
                 &self.artifact_fs,
                 self.materializer.as_ref(),
                 self.cache.dupe(),
+                pin,
                 command,
                 result,
             ),
         )
         .await;
-        let (outputs, streams) = match restored {
+        let (outputs, streams, freshness) = match restored {
             Ok(restored) => restored,
             Err(error) => {
                 return ControlFlow::Break(manager.error("local_action_cache_restore", error));
             }
         };
+        let digest = action.dupe();
+        let kind = if freshness.is_match() {
+            CommandExecutionKind::UpToDate { digest }
+        } else {
+            CommandExecutionKind::LocalActionCache { digest }
+        };
 
         let mut result = manager.success(
-            CommandExecutionKind::LocalActionCache {
-                digest: action.dupe(),
-            },
+            kind,
             outputs,
             streams,
             CommandExecutionMetadata::empty(start.end_now()),
@@ -238,11 +246,13 @@ async fn restore_result(
     artifact_fs: &ArtifactFs,
     materializer: &dyn Materializer,
     cache: Arc<LocalActionCache>,
+    pin: Arc<LocalActionPin>,
     command: &PreparedCommand<'_, '_>,
     result: LocalActionResult,
 ) -> bsmr_error::Result<(
     BsmrIndexMap<CommandExecutionOutput, ArtifactValue>,
     CommandStdStreams,
+    DeclareMatchOutcome,
 )> {
     let digest_config = command.digest_config;
     validate_output_paths(
@@ -327,13 +337,27 @@ async fn restore_result(
         }
     }
 
+    // Checked before declaring, which would otherwise make every output match.
+    let freshness = materializer
+        .declare_match(
+            declarations
+                .iter()
+                .map(|declaration| (declaration.path.clone(), declaration.artifact.dupe()))
+                .collect(),
+        )
+        .await?;
     materializer
-        .declare_local_cache_many(cache.dupe(), digest_config, declarations)
+        .declare_local_cache_many(cache.dupe(), pin.dupe(), digest_config, declarations)
         .await?;
 
     let stdout = read_stream(&cache, &result.stdout, digest_config)?;
     let stderr = read_stream(&cache, &result.stderr, digest_config)?;
-    Ok((outputs, CommandStdStreams::Local { stdout, stderr }))
+    drop(pin);
+    Ok((
+        outputs,
+        CommandStdStreams::Local { stdout, stderr },
+        freshness,
+    ))
 }
 
 fn validate_output_paths(
@@ -460,19 +484,20 @@ fn publish_result(
             }
         }
     }
+    let publication = cache.begin_publication()?;
     parallel_cache_io(&files, |(digest, source)| {
-        cache.publish_file(digest, source, digest_config)
+        publication.publish_file(digest, source, digest_config)
     })?;
     for (digest, bytes) in trees {
-        cache.publish_bytes(&digest, &bytes, digest_config)?;
+        publication.publish_bytes(&digest, &bytes, digest_config)?;
     }
-    manifest.stdout = publish_stream(cache, stdout, digest_config)?;
-    manifest.stderr = publish_stream(cache, stderr, digest_config)?;
-    cache.publish_action_result(action, &manifest)
+    manifest.stdout = publish_stream(&publication, stdout, digest_config)?;
+    manifest.stderr = publish_stream(&publication, stderr, digest_config)?;
+    publication.finish(action, &manifest)
 }
 
 fn publish_stream(
-    cache: &LocalActionCache,
+    publication: &LocalCachePublication<'_>,
     bytes: &[u8],
     digest_config: DigestConfig,
 ) -> bsmr_error::Result<Option<LocalDigest>> {
@@ -480,7 +505,7 @@ fn publish_stream(
         return Ok(None);
     }
     let digest = TrackedFileDigest::from_content(bytes, digest_config.cas_digest_config());
-    cache.publish_bytes(&digest, bytes, digest_config)?;
+    publication.publish_bytes(&digest, bytes, digest_config)?;
     Ok(Some(LocalDigest::from_file(&digest)))
 }
 

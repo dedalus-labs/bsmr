@@ -7,8 +7,6 @@
 load("@upstream//build_defs:python.bzl", "python_library")
 load("defs.bzl", "demo", "worker")
 
-oncall("build_infra")
-
 python_binary(
     name = "one_shot",
     main = "one_shot.py",

@@ -11,7 +11,7 @@ import test from "node:test";
 
 import { command, runAction, type ScriptExec } from "@dedalus-labs/hollywood";
 
-import { pullRequestFiles, rustAffected, rustAffectedForEvent } from "./affected.ts";
+import { affectedForEvent, pullRequestFiles, rustAffected, selfBuildAffected } from "./affected.ts";
 import { ci } from "./ci.ts";
 import { docs } from "./docs.ts";
 import { typescriptCache } from "./typescript/cache.ts";
@@ -90,12 +90,24 @@ test("TypeScript cache uses its nested action route and propagates failures", as
 		runner: { uidGid: "1000:1000" },
 	}), failure);
 });
+test("native qualification runs the output root CLI tests against the built engine", () => {
+	const steps = jobs.rust_self_host.steps;
+	const build = steps.findIndex((step) => step.name === "Build BSMR");
+	const verify = steps.findIndex((step) => step.name === "Verify output root queries");
+	assert.ok(build >= 0 && verify > build);
+	const step = steps[verify];
+	assert.ok(step && "run" in step && "env" in step);
+	assert.deepEqual(step.env, { BSMR_BINARY: "target/debug/bsmr" });
+	assert.deepEqual(step.run, command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/output/test_root.py"] }));
+	assert.equal(rustAffected(["test/output/test_root.py"]), true);
+});
 const rustLanes = [
 	"rust_audit",
 	"rust_quality",
 	"rust_tests",
 	"rust_self_host",
 	"rust_sandbox",
+	"rust_macos",
 ] as const;
 const trustedCiRun =
 	"github.repository == 'dedalus-labs/bsmr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)";
@@ -118,13 +130,14 @@ test("Rust aggregates completed runs without surviving workflow cancellation", (
 	assert.equal(jobs.rust?.name, "Rust");
 	assert.equal(jobs.rust?.["runs-on"], "ubuntu-24.04");
 	assert.equal(jobs.rust?.if, `\${{ !cancelled() && ${trustedCiRun} }}`);
-	assert.deepEqual(jobs.rust?.needs, ["affected", ...rustLanes]);
+	assert.deepEqual(jobs.rust?.needs, ["affected", ...rustLanes, "rust_self_build"]);
 	const steps = jobs.rust?.steps ?? [];
 	assert.deepEqual(steps.map((step) => ("run" in step ? step.run : null)), [
 		command({ file: "true", args: [] }),
 		command({ file: "false", args: [] }),
 	]);
 	assert.match(steps[1]?.if ?? "", /!\(needs\.affected\.result == 'success'/);
+	assert.match(steps[0]?.if ?? "", /\(needs\.rust_self_build\.result == 'success' \|\| needs\.rust_self_build\.result == 'skipped'\)/);
 });
 
 test("Rust lanes run only for trusted affected changes", () => {
@@ -162,9 +175,24 @@ test("Rust affected paths fail closed", () => {
 	assert.equal(rustAffected(["docs/mkdocs.yml", "app/.agents/notes.md"]), true);
 	assert.equal(rustAffected(["Cargo.lock"]), true);
 	assert.equal(rustAffected(["app/bsmr/src/main.rs"]), true);
+	assert.equal(rustAffected(["app/bsmr_client/src/commands/build.rs"]), true);
+	assert.equal(rustAffected(["app/bsmr_client_ctx/src/common/build.rs"]), true);
+	assert.equal(rustAffected(["docs/reference/cli.md"]), true);
+	assert.equal(selfBuildAffected(["app/bsmr/src/main.rs"]), true);
+	assert.equal(selfBuildAffected(["app/bsmr_client/src/commands/build.rs"]), true);
+	assert.equal(selfBuildAffected(["app/bsmr_client_ctx/src/common/build.rs"]), true);
+	assert.equal(selfBuildAffected(["docs/reference/cli.md"]), true);
+	assert.equal(selfBuildAffected(["docs/users/getting_started.md"]), false);
 	assert.equal(rustAffected(["app/bsmr_core/src/pattern/target_pattern.md"]), true);
 	assert.equal(rustAffected(["prelude/rust/rust_binary.bzl"]), true);
 	assert.equal(rustAffected(["ci/ci.ts"]), true);
+	assert.equal(rustAffected(["test/materializer/test_presence.py"]), true);
+	assert.equal(rustAffected(["test/watcher/overflow.py"]), true);
+	assert.equal(rustAffected(["test/stores/test_user.py"]), true);
+	assert.equal(rustAffected(["test/stores/test_cargo.py"]), true);
+	assert.equal(rustAffected(["test/stores/test_workers.py"]), true);
+	assert.equal(rustAffected(["test/output/test_clean_checkout.py"]), true);
+	assert.equal(rustAffected(["test/go/pin.py"]), true);
 	assert.equal(rustAffected([]), true);
 });
 
@@ -205,15 +233,15 @@ test("Merge-group paths classify the exact candidate against its base", async ()
 		calls.push([file, ...args]);
 		return { exitCode: 0, stderr: "", stdout: "docs/users/getting_started.md\0" };
 	};
-	assert.equal(
-		await rustAffectedForEvent(exec, {
+	assert.deepEqual(
+		await affectedForEvent(exec, {
 			eventName: "merge_group",
 			baseSha: "",
 			mergeGroupBaseSha: base,
 			beforeSha: "",
 			headSha: head,
 		}),
-		false,
+		{ rust: false, selfBuild: false },
 	);
 	assert.deepEqual(calls, [["git", "diff", "--name-only", "--no-renames", "-z", base, head]]);
 });
@@ -227,23 +255,23 @@ test("Push paths classify the pushed head against its previous commit", async ()
 		return { exitCode: 0, stderr: "", stdout: "docs/users/getting_started.md\0mkdocs.yml\0" };
 	};
 	const push = { eventName: "push", baseSha: "", mergeGroupBaseSha: "", beforeSha: before, headSha: head } as const;
-	assert.equal(await rustAffectedForEvent(exec, push), false);
+	assert.deepEqual(await affectedForEvent(exec, push), { rust: false, selfBuild: true });
 	assert.deepEqual(calls, [["git", "diff", "--name-only", "--no-renames", "-z", before, head]]);
 	const fail: ScriptExec = async () => assert.fail("exec must not run");
-	await assert.rejects(rustAffectedForEvent(fail, { ...push, beforeSha: "" }), /push base SHA/);
+	await assert.rejects(affectedForEvent(fail, { ...push, beforeSha: "" }), /push base SHA/);
 });
 
 test("A push that creates a ref runs Rust CI without a comparison", async () => {
 	const fail: ScriptExec = async () => assert.fail("exec must not run");
-	assert.equal(
-		await rustAffectedForEvent(fail, {
+	assert.deepEqual(
+		await affectedForEvent(fail, {
 			eventName: "push",
 			baseSha: "",
 			mergeGroupBaseSha: "",
 			beforeSha: "0".repeat(40),
 			headSha: "b".repeat(40),
 		}),
-		true,
+		{ rust: true, selfBuild: true },
 	);
 });
 

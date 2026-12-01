@@ -42,6 +42,10 @@ use crate::rust_graph::entry::Entry;
 enum PrivatePackageError {
     #[error("reserved private Cargo package path exists on disk: `{0}`")]
     Collision(PackageLabel),
+    #[error("reserved Go external-module package path exists on disk: `{0}`")]
+    GoCollision(PackageLabel),
+    #[error("missing generated Go manifest for external module package `{0}`; run `bsmr go sync`")]
+    MissingGoManifest(PackageLabel),
 }
 
 #[derive(
@@ -83,6 +87,19 @@ impl Key for PackageListingKey {
                 }
                 crate::rust_graph::dice::validate_entry(ctx, &entry).await?;
                 return Ok(PackageListing::cargo_plan());
+            }
+            if crate::go_manifests::is_virtual_package(self.0) {
+                if DiceFileComputations::read_path_metadata_if_exists(ctx, self.0.as_cell_path())
+                    .await?
+                    .is_some()
+                {
+                    return Err(PrivatePackageError::GoCollision(self.0).into());
+                }
+                let manifests = crate::go_manifests::get_go_manifests(ctx).await?;
+                if !manifests.contains_key(&self.0) {
+                    return Err(PrivatePackageError::MissingGoManifest(self.0).into());
+                }
+                return Ok(PackageListing::go_manifest());
             }
             InterpreterPackageListingResolver::new(ctx)
                 .resolve(self.0.dupe())

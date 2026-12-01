@@ -19,10 +19,10 @@ use async_trait::async_trait;
 use bsmr_build_api::analysis::calculation::RuleAnalysisCalculation;
 use bsmr_build_api::interpreter::rule_defs::provider::builtin::configuration_info::FrozenConfigurationInfo;
 use bsmr_build_api::interpreter::rule_defs::provider::builtin::platform_info::FrozenPlatformInfo;
+use bsmr_common::config::configs::parse_config_section_and_key;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
-use bsmr_common::legacy_configs::configs::parse_config_section_and_key;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_core::configuration::config_setting::ConfigSettingData;
 use bsmr_core::configuration::data::ConfigurationData;
 use bsmr_core::configuration::pair::ConfigurationNoExec;
@@ -106,7 +106,7 @@ async fn configuration_matches(
     for (raw_section_and_key, config_value) in &constraints_and_configs.bsmrconfigs {
         let config_section_and_key = parse_config_section_and_key(raw_section_and_key, None)?;
         let v = ctx
-            .get_legacy_config_property(
+            .get_config_property(
                 target_node_cell.0,
                 BsmrconfigKeyRef {
                     section: &config_section_and_key.section,

@@ -227,11 +227,11 @@ impl DetailedAggregatedMetricsStateTracker {
                     Ok((_complete, sketch)) if !sketch.is_empty() => (label, Some(sketch)),
                     Ok(_) => (label, None),
                     Err(e) => {
-                        let _ignored = soft_error!(
+                        drop(soft_error!(
                             "action_graph_sketch_computation_error",
                             e,
                             quiet: true
-                        );
+                        ));
                         (label, None)
                     }
                 }

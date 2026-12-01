@@ -14,6 +14,9 @@
  * above-listed licenses.
  */
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use bsmr_core::cells::cell_path::CellPath;
 use bsmr_core::cells::cell_path::CellPathRef;
@@ -58,12 +61,21 @@ impl PackageListingResolver for InterpreterPackageListingResolver<'_, '_> {
         path: CellPathRef<'async_trait>,
     ) -> bsmr_error::Result<PackageLabel> {
         let buildfile_candidates = DiceFileComputations::buildfiles(self.ctx, path.cell()).await?;
+        let go_manifests = crate::go_manifests::get_go_manifests(self.ctx).await?;
         if let Some(path) = path.parent() {
             for path in path.ancestors() {
                 let listing = DiceFileComputations::read_dir(self.ctx, path)
                     .await?
                     .included;
-                if find_build_source(&buildfile_candidates, &listing, true).is_some() {
+                if find_build_source(
+                    &buildfile_candidates,
+                    &listing,
+                    true,
+                    path.path().is_empty(),
+                )
+                .is_some()
+                    || crate::go_manifests::has_manifest(&go_manifests, path)
+                {
                     return PackageLabel::from_cell_path(path);
                 }
             }
@@ -81,6 +93,7 @@ impl PackageListingResolver for InterpreterPackageListingResolver<'_, '_> {
         enclosing_path: CellPathRef<'async_trait>,
     ) -> bsmr_error::Result<Vec<PackageLabel>> {
         let buildfile_candidates = DiceFileComputations::buildfiles(self.ctx, path.cell()).await?;
+        let go_manifests = crate::go_manifests::get_go_manifests(self.ctx).await?;
         if let Some(path) = path.parent() {
             let mut packages = Vec::new();
             for path in path.ancestors() {
@@ -91,7 +104,15 @@ impl PackageListingResolver for InterpreterPackageListingResolver<'_, '_> {
                 let listing = DiceFileComputations::read_dir(self.ctx, path.dupe())
                     .await?
                     .included;
-                if find_build_source(&buildfile_candidates, &listing, true).is_some() {
+                if find_build_source(
+                    &buildfile_candidates,
+                    &listing,
+                    true,
+                    path.path().is_empty(),
+                )
+                .is_some()
+                    || crate::go_manifests::has_manifest(&go_manifests, path)
+                {
                     packages.push(PackageLabel::from_cell_path(path)?);
                 }
             }
@@ -209,8 +230,8 @@ impl std::fmt::Display for GatherPackageListingError {
                   ^--------------------^
              dir `upstream//foo/target/x` is ignored (config project.ignore contains `foo/target/ **`)
 
-         package `upstream//fbcode/target/x/y/lmnop:` does not exist
-                  ^--------------^
+         package `upstream//other/target/x/y/lmnop:` does not exist
+                  ^-------------^
              this package is using the wrong cell, use `upstream//target/x/y/lmnop:` instead
 
 
@@ -254,12 +275,16 @@ impl std::fmt::Display for GatherPackageListingError {
                         .collect();
 
                     let message = if alternatives.is_empty() {
-                        format!("    missing `{}` file", primary_candidate)
+                        format!(
+                            "    missing `{}` file; add a `{}` file (for Go modules run `bsmr go sync`, or target a package directory with `Cargo.toml`, `package.json`, or `pyproject.toml`)",
+                            primary_candidate, primary_candidate
+                        )
                     } else {
                         format!(
-                            "    missing `{}` file (also missing alternatives {})",
+                            "    missing `{}` file (also missing alternatives {}); add a `{}` file (for Go modules run `bsmr go sync`, or target a package directory with `Cargo.toml`, `package.json`, or `pyproject.toml`)",
                             primary_candidate,
-                            alternatives.join(", ")
+                            alternatives.join(", "),
+                            primary_candidate
                         )
                     };
 
@@ -401,6 +426,7 @@ impl Directory {
     async fn gather(
         ctx: &mut DiceComputations<'_>,
         buildfile_candidates: &[FileNameBuf],
+        go_manifests: &BTreeMap<PackageLabel, Arc<str>>,
         root: CellPathRef<'_>,
         path: &PackageRelativePath,
         is_root: bool,
@@ -413,7 +439,29 @@ impl Directory {
         if !is_root && is_python_virtual_environment(&entries) {
             return Ok(None);
         }
-        let buildfile = find_build_source(buildfile_candidates, &entries, is_root);
+        let cell_root = root.path().is_empty() && path.is_empty();
+        let mut buildfile = find_build_source(buildfile_candidates, &entries, is_root, cell_root);
+        if buildfile.is_none()
+            && !go_manifests.is_empty()
+            && crate::go_manifests::has_manifest(go_manifests, cell_path.as_ref())
+        {
+            buildfile = Some((
+                FileNameBuf::unchecked_new(crate::go_manifests::STATE_MANIFEST_FILE),
+                PackageBuildSource::GoManifest,
+            ));
+        }
+        if is_root
+            && cell_root
+            && buildfile.is_none()
+            && crate::native_toolchains::has_nested_go_toolchain(ctx)
+                .await
+                .map_err(|e| GatherPackageListingError::error(cell_path.as_ref(), e))?
+        {
+            buildfile = Some((
+                FileNameBuf::unchecked_new(".bsmr"),
+                PackageBuildSource::Native,
+            ));
+        }
 
         match (is_root, buildfile.as_ref()) {
             (true, None) => {
@@ -441,7 +489,7 @@ impl Directory {
         }
 
         let (subdirs, subpackages) =
-            Self::gather_subdirs(ctx, buildfile_candidates, root, subdirs).await?;
+            Self::gather_subdirs(ctx, buildfile_candidates, go_manifests, root, subdirs).await?;
 
         let mut recursive_files_count = files.len();
         let mut recursive_dirs_count = subdirs.len();
@@ -467,6 +515,7 @@ impl Directory {
     fn gather_subdirs<'a>(
         ctx: &'a mut DiceComputations<'_>,
         buildfile_candidates: &'a [FileNameBuf],
+        go_manifests: &'a BTreeMap<PackageLabel, Arc<str>>,
         root: CellPathRef<'a>,
         subdirs: Vec<PackageRelativePathBuf>,
     ) -> BoxFuture<
@@ -480,8 +529,15 @@ impl Directory {
             for res in ctx
                 .compute_join(subdirs, |ctx: &mut DiceComputations, path| {
                     async move {
-                        let res = Directory::gather(ctx, buildfile_candidates, root, &path, false)
-                            .await?;
+                        let res = Directory::gather(
+                            ctx,
+                            buildfile_candidates,
+                            go_manifests,
+                            root,
+                            &path,
+                            false,
+                        )
+                        .await?;
                         Ok((path, res))
                     }
                     .boxed()
@@ -547,9 +603,13 @@ async fn gather_package_listing_impl(
     let buildfile_candidates = DiceFileComputations::buildfiles(ctx, root.cell_name())
         .await
         .map_err(|e| GatherPackageListingError::error(cell_path, e))?;
+    let go_manifests = crate::go_manifests::get_go_manifests(ctx)
+        .await
+        .map_err(|e| GatherPackageListingError::error(cell_path, e))?;
     Ok(Directory::gather(
         ctx,
         &buildfile_candidates,
+        &go_manifests,
         cell_path,
         PackageRelativePath::empty(),
         true,

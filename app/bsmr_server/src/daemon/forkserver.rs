@@ -14,18 +14,18 @@
  * above-listed licenses.
  */
 
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
+use bsmr_common::config::configs::BsmrConfig;
 use bsmr_execute_impl::executors::local::ForkserverAccess;
 use bsmr_fs::paths::abs_norm_path::AbsNormPath;
 use bsmr_resource_control::cgroup_tree::BsmrCgroupTree;
 
 #[cfg(unix)]
 pub async fn maybe_launch_forkserver(
-    root_config: &LegacyBsmrConfig,
+    root_config: &BsmrConfig,
     forkserver_state_dir: &AbsNormPath,
     cgroup_tree: Option<&BsmrCgroupTree>,
 ) -> bsmr_error::Result<ForkserverAccess> {
-    use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+    use bsmr_common::config::key::BsmrconfigKeyRef;
     use bsmr_core::rollout_percentage::RolloutPercentage;
     use bsmr_error::BsmrErrorContext;
 
@@ -54,7 +54,7 @@ pub async fn maybe_launch_forkserver(
 
 #[cfg(not(unix))]
 pub async fn maybe_launch_forkserver(
-    _root_config: &LegacyBsmrConfig,
+    _root_config: &BsmrConfig,
     _forkserver_state_dir: &AbsNormPath,
     _cgroup_tree: Option<&BsmrCgroupTree>,
 ) -> bsmr_error::Result<ForkserverAccess> {

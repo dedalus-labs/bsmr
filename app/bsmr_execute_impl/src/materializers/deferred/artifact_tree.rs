@@ -30,12 +30,14 @@ use bsmr_execute::directory::ActionDirectoryEntry;
 use bsmr_execute::directory::ActionDirectoryMember;
 use bsmr_execute::directory::ActionSharedDirectory;
 use bsmr_execute::execute::local_cache::LocalActionCache;
+use bsmr_execute::execute::local_cache::LocalActionPin;
 use bsmr_execute::materialize::materializer::ArtifactNotMaterializedReason;
 use bsmr_execute::materialize::materializer::CasDownloadInfo;
 use bsmr_execute::materialize::materializer::CopiedArtifact;
 use bsmr_execute::materialize::materializer::HttpDownloadInfo;
 use bsmr_execute::materialize::utils::dynamic_priority_handle::DynamicPriorityHandle;
 use bsmr_execute::output_size::OutputSize;
+use bsmr_wrapper_common::invocation_id::TraceId;
 use chrono::DateTime;
 use chrono::Utc;
 use derive_more::Display;
@@ -204,6 +206,9 @@ pub enum ArtifactMaterializationStage {
         /// Should not be deleted without invalidating DICE nodes, which currently
         /// means killing the daemon.
         active: bool,
+        /// Command whose presence check found every declared entry on disk. Later
+        /// requests from that command trust it; the next command checks again.
+        checked_by: Option<TraceId>,
     },
 }
 
@@ -235,6 +240,7 @@ pub enum ArtifactMaterializationMethod {
     #[display("local cache")]
     LocalCache {
         cache: Arc<LocalActionCache>,
+        pin: Arc<LocalActionPin>,
         digest_config: DigestConfig,
     },
 
@@ -322,6 +328,7 @@ impl ArtifactTree {
                             method: None,
                             last_access_time,
                             active: false,
+                            checked_by: None,
                         },
                         processing: Processing::Done(Version(0)),
                     }),
@@ -446,7 +453,7 @@ impl ArtifactTree {
             }
             Err(e) => {
                 // NOTE: This shouldn't normally happen?
-                let _unused = soft_error!("cleanup_finished_vacant", e, quiet: true);
+                drop(soft_error!("cleanup_finished_vacant", e, quiet: true));
             }
         }
     }

@@ -186,8 +186,7 @@ cxx_binary = prelude_rule(
         | bsmr.contacts_arg()
         | _cxx_binary_and_test_attrs()
     ),
-    # @oss-disable[end= ]: cfg = constraint_overrides.transition,
-    supports_incoming_transition = True, # @oss-enable
+    supports_incoming_transition = True,
 )
 
 cxx_genrule = prelude_rule(
@@ -959,8 +958,7 @@ cxx_test = prelude_rule(
         | test_common.attributes()
         | _cxx_binary_and_test_attrs()
     ),
-    # @oss-disable[end= ]: cfg = constraint_overrides.transition,
-    supports_incoming_transition = True, # @oss-enable
+    supports_incoming_transition = True,
 )
 
 cxx_toolchain = prelude_rule(

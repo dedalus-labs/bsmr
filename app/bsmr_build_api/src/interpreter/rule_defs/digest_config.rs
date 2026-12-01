@@ -82,10 +82,6 @@ fn digest_config_methods(builder: &mut MethodsBuilder) {
     fn allows_blake3(this: &StarlarkDigestConfig) -> starlark::Result<bool> {
         Ok(this.digest_config.cas_digest_config().allows_blake3())
     }
-
-    fn allows_blake3_keyed(this: &StarlarkDigestConfig) -> starlark::Result<bool> {
-        Ok(this.digest_config.cas_digest_config().allows_blake3_keyed())
-    }
 }
 
 #[starlark_module]

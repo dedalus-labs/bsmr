@@ -47,6 +47,7 @@ use crate::directory::ActionImmutableDirectory;
 use crate::directory::ActionSharedDirectory;
 use crate::execute::action_digest::TrackedActionDigest;
 use crate::execute::local_cache::LocalActionCache;
+use crate::execute::local_cache::LocalActionPin;
 
 /// Opaque guard returned by `Materializer::register_eager_paths`.
 /// Dropping this guard releases the eager path registrations and cancels
@@ -73,7 +74,6 @@ fn format_directory_entry_leaves(
             DirectoryEntry::Leaf(ActionDirectoryMember::File(f)) => Some(&f.digest),
             _ => {
                 // We only download files from RE, not symlinks or directories.
-                // https://fburl.com/code/3o8ht6b6.
                 None
             }
         })
@@ -205,6 +205,7 @@ pub trait Materializer: Allocative + Send + Sync + 'static {
     async fn declare_local_cache_many_impl(
         &self,
         cache: Arc<LocalActionCache>,
+        pin: Arc<LocalActionPin>,
         digest_config: DigestConfig,
         artifacts: Vec<DeclareArtifactPayload>,
     ) -> bsmr_error::Result<()>;
@@ -442,6 +443,7 @@ impl dyn Materializer {
     pub async fn declare_local_cache_many(
         &self,
         cache: Arc<LocalActionCache>,
+        pin: Arc<LocalActionPin>,
         digest_config: DigestConfig,
         artifacts: Vec<DeclareArtifactPayload>,
     ) -> bsmr_error::Result<()> {
@@ -451,7 +453,7 @@ impl dyn Materializer {
         {
             self.check_declared_external_symlink(value)?;
         }
-        self.declare_local_cache_many_impl(cache, digest_config, artifacts)
+        self.declare_local_cache_many_impl(cache, pin, digest_config, artifacts)
             .await
     }
 
@@ -475,6 +477,18 @@ impl dyn Materializer {
     }
 }
 
+/// Selects how files are materialized from `src` to `dest`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Allocative)]
+pub enum CopiedFileMode {
+    /// Copy file bytes into a new inode, optionally overriding the executable bit.
+    Copy {
+        /// Override the destination executable bit to `+x` (`true`) or `-x` (`false`).
+        executable_bit_override: Option<bool>,
+    },
+    /// Hard-link read-only files on the same filesystem without mutating permission bits.
+    HardLinkReadOnly,
+}
+
 /// Information to perform the copy of an artifact from `src` to `dest`.
 #[derive(Debug, Allocative)]
 pub struct CopiedArtifact {
@@ -484,11 +498,12 @@ pub struct CopiedArtifact {
     pub dest: ProjectRelativePathBuf,
     /// Entry of the artifact at `dest`.
     pub dest_entry: ActionDirectoryEntry<ActionImmutableDirectory>,
-    // Override the destination executable bit to +x (true) or -x (false)
-    pub executable_bit_override: Option<bool>,
+    /// File transfer policy for this artifact.
+    pub mode: CopiedFileMode,
 }
 
 impl CopiedArtifact {
+    /// Declares a byte-copy materialization from `src` to `dest`.
     pub fn new(
         src: ProjectRelativePathBuf,
         dest: ProjectRelativePathBuf,
@@ -499,7 +514,23 @@ impl CopiedArtifact {
             src,
             dest,
             dest_entry,
-            executable_bit_override,
+            mode: CopiedFileMode::Copy {
+                executable_bit_override,
+            },
+        }
+    }
+
+    /// Declares a read-only same-filesystem hard-link materialization for content-addressed outputs.
+    pub fn hard_link_read_only(
+        src: ProjectRelativePathBuf,
+        dest: ProjectRelativePathBuf,
+        dest_entry: ActionDirectoryEntry<ActionImmutableDirectory>,
+    ) -> Self {
+        Self {
+            src,
+            dest,
+            dest_entry,
+            mode: CopiedFileMode::HardLinkReadOnly,
         }
     }
 }

@@ -8,7 +8,6 @@ title: Overview
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
 # Overview
 
 This is an overview of using Bessemer to build Go projects. It assumes you have a
@@ -24,7 +23,6 @@ build constraints, and `go:embed`; they do not maintain a second dependency
 graph by hand.
 
 ```shell
-go mod vendor
 bsmr go toolchain
 bsmr go sync
 bsmr build //cmd/server:bin
@@ -32,18 +30,23 @@ bsmr go sync --check
 bsmr go toolchain --check
 ```
 
-`bsmr go toolchain` selects the latest stable release when no lock exists and
-otherwise acquires the committed release. It records the exact official archive
-identities for Darwin and Linux on amd64 and arm64. Pass `--update` to move an
-existing lock to the latest stable release, or `--version` with an exact release
-such as `1.26` or `1.26.5`. The acquired SDK and bootstrap tools are verified,
-repository-local ignored inputs; synchronization and builds do not depend on an
-ambient `go` executable.
+`bsmr go toolchain` acquires the exact stable release pinned by `toolchain
+go1.X.Y` (or an exact `go 1.X.Y` line when no `toolchain` directive is present)
+in `go.mod`, or in `go.work` at a workspace root. A missing, partial or
+prerelease pin is an error. The command records the exact official archive
+identities for Darwin and Linux on amd64 and arm64 in
+`~/.bsmr/bootstrap/go/go<version>.json`, outside the checkout. To move to
+another release, change the pin and run `bsmr go toolchain` again. `--update`
+is rejected, and `--version`, if supplied, must match the pin. The SDK is the
+verified archive's action output rather than a source-tree copy, and builds
+compile the bootstrap wrapper with the locked archive as a cached action;
+synchronization and builds do not depend on an ambient `go` executable.
 
 Synchronization invokes that SDK's `go list -deps -json -test` with module
-writes, network-backed dependency resolution, ambient `go env -w` state, and
-automatic toolchain switching disabled. It fails if a required dependency is
-neither in the repository nor the standard library. Pass build tags with
+writes, ambient `go env -w` state, and automatic toolchain switching disabled.
+Vendored modules use `-mod=vendor`. Non-vendored modules fetch each `go.sum`
+entry into user state, verify its `h1:` hash, and lower external packages into
+cached `go_module_archive` actions. Pass build tags with
 `--tags`, and opt into host-native cgo file selection with `--cgo`. Tags must
 also be declared in the root configuration so Bessemer can represent them as
 configuration transitions:
@@ -73,26 +76,21 @@ Synchronization has one directional contract:
 4. `bsmr go sync --check` reruns the same import and fails if committed output
    differs, without changing the repository.
 
-The committed and acquired artifacts have deliberately different lifetimes.
-`<toolchains>` is the directory of the `toolchains//` package: the project root
-in a project created by `bsmr init`, or the directory of a declared
-`toolchains` cell.
+The Go frontend commits these artifacts:
 
 | Artifact | Commit? | Why it exists |
 | --- | --- | --- |
-| `.bsmr-go-toolchain.json` | yes | Pins the SDK semantics and authenticated archives for every supported execution host. |
 | `.bsmr-go-manifests` | yes | Records the exact manifest paths Bessemer may later remove as stale. |
 | `<package>/<buildfile>` | yes | Carries the validated native graph into ordinary Bessemer rules and action keys. |
-| `<toolchains>/.bsmr-go-sdk` | no | Holds the verified SDK executable and standard library for the current host. |
-| `<toolchains>/.bsmr-go-tools` | no | Holds the bootstrap wrapper compiled by that SDK for the current host. |
 
 ### Where the toolchain lives
 
-The lock is the only committed toolchain file. When Bessemer evaluates the
-package that `toolchains//` names, it adds `go`, `go_bootstrap`, and
-`go_sdk_archive` from the lock to that package's own targets. Anything may
-define the package: a `Cargo.toml`, `package.json`, or `pyproject.toml`, a
-synchronized Go package, a handwritten build file, or the lock alone.
+No toolchain file is committed. When Bessemer evaluates the package that
+`toolchains//` names, it adds `go`, `go_bootstrap`, and `go_sdk_archive` from
+the user-root record for the root `go.mod` pin to that package's own targets.
+Anything may define the package: a `Cargo.toml`, `package.json`, or
+`pyproject.toml`, a synchronized Go package, a handwritten build file, or a
+`go.mod` at the cell root. A nested module's `go.mod` does not start a package.
 
 In a project created by `bsmr init`, `toolchains` is an alias of the root cell,
 so the Go toolchain joins the project root package. Bessemer declares `cxx`,
@@ -104,19 +102,8 @@ A project that declares its own `toolchains` cell owns that package. Bessemer
 adds only the Go targets there, and the cell declares the other toolchains its
 builds use, for example with `system_demo_toolchains(include_go = False)`.
 
-In both layouts the lock owns the names `go`, `go_bootstrap`, and
-`go_sdk_archive`; a build file that also declares one fails to load. Until
-`bsmr go toolchain` acquires the SDK on a machine, the package still loads and
-only a build that uses Go fails, naming the command to run.
-
-Earlier releases generated `toolchains/BUILD.bsmr` and
-`toolchains/bsmr_go_toolchain.bzl` and acquired the SDK under `toolchains/`,
-whatever `toolchains//` named. `bsmr go toolchain` removes each of those files
-that still carries the generator's exact marker, and until it runs,
-`bsmr go toolchain --check` and `bsmr go sync` fail and name them. In a
-declared `toolchains` cell at `toolchains/`, the generated `BUILD.bsmr` defines
-the cell's package, so the command rewrites it to the toolchains it declared
-besides Go: `system_demo_toolchains(include_go = False)`.
+In both layouts the pin owns the names `go`, `go_bootstrap`, and
+`go_sdk_archive`; a build file that also declares one fails to load.
 
 Generated manifests carry their source files, embed files, direct imports,
 build tags, cgo mode, canonical import path, and a strict ownership marker.
@@ -240,14 +227,7 @@ $ bsmr build -m config//os:linux -m config//arch:x86_64 root//foo/bar:bar
 
 To pass test options, use `--` to separate bsmr options from test options:
 
-<OssOnly>
 ```sh
 $ bsmr test root//foo/bar:bar -- -test.bench=.
 ```
-</OssOnly>
-<FbInternalOnly>
-> **Note:** You need to use `run` instead of `test` otherwise you'll be passing options to TPX
-```sh
-$ bsmr run root//foo/bar:bar -- -test.bench=.
-```
-</FbInternalOnly>
+

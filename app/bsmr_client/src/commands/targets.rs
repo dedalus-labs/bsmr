@@ -38,7 +38,7 @@ use bsmr_client_ctx::exit_result::ExitResult;
 use bsmr_client_ctx::path_arg::PathArg;
 use bsmr_client_ctx::query_args::CommonAttributeArgs;
 use bsmr_client_ctx::streaming::StreamingCommand;
-use bsmr_fs::paths::abs_norm_path::AbsNormPath;
+use bsmr_core::fs::project::ProjectRoot;
 use dupe::Dupe;
 use gazebo::prelude::*;
 
@@ -112,11 +112,8 @@ impl Compression {
 }
 
 /// Show details about the specified targets.
-///
-/// This command is meant to only handle unconfigured targets,
-/// but for historical reasons, with certain flags it can also work with configured targets.
 #[derive(Debug, clap::Parser)]
-#[clap(name = "utargets")]
+#[clap(name = "targets")]
 pub struct TargetsCommand {
     /// Print targets as JSON
     #[clap(long)]
@@ -330,6 +327,7 @@ impl StreamingCommand for TargetsCommand {
 
         let output_format = self.output_format()?;
 
+        crate::commands::go::ensure_synced_for_patterns(&self.patterns, ctx).await?;
         let context = Some(ctx.client_context(matches, &self)?);
 
         let target_hash_modified_paths = self
@@ -375,7 +373,7 @@ impl StreamingCommand for TargetsCommand {
                 bsmrd,
                 events_ctx,
                 target_request,
-                self.show_output.is_full().then(|| project_root.root()),
+                project_root,
                 format,
             )
             .await
@@ -412,7 +410,7 @@ async fn targets_show_outputs(
     bsmrd: &mut BsmrdClientConnector,
     events_ctx: &mut EventsCtx,
     target_request: TargetsRequest,
-    root_path: Option<&AbsNormPath>,
+    root_path: ProjectRoot,
     format: PrintOutputsFormat,
 ) -> ExitResult {
     let response = bsmrd
@@ -426,7 +424,6 @@ async fn targets_show_outputs(
         .await??;
 
     bsmr_client_ctx::stdio::print_with_writer::<ClientIoError, _>(async move |w| {
-        let root_path = root_path.map(|root| root.to_path_buf());
         let mut print = PrintOutputs::new(w, root_path, format)?;
         for target_paths in response.targets_paths {
             for path in target_paths.paths {

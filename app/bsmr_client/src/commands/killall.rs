@@ -39,7 +39,7 @@ impl BsmrSubcommand for KillallCommand {
         _events_ctx: &mut EventsCtx,
     ) -> ExitResult {
         bsmr_wrapper_common::killall(WhoIsAsking::Bessemer, |s| {
-            let _ignored = bsmr_client_ctx::eprintln!("{}", s);
+            drop(bsmr_client_ctx::eprintln!("{}", s));
         })
         .then_some(())
         .ok_or(bsmr_error::bsmr_error!(

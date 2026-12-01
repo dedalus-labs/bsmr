@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -6,10 +12,7 @@
 # of this source tree. You may select, at your option, one of the
 # above-listed licenses.
 
-# @oss-disable[end= ]: load("@prelude//apple/meta_only:meta_only_rules.bzl", "meta_only_apple_rule_attributes", "meta_only_apple_rule_implementations")
 
-# @oss-disable[end= ]: implemented_rules = {} | meta_only_apple_rule_implementations()
-implemented_rules = {} # @oss-enable
+implemented_rules = {}
 
-# @oss-disable[end= ]: extra_attributes = {} | meta_only_apple_rule_attributes()
-extra_attributes = {} # @oss-enable
+extra_attributes = {}

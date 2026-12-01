@@ -51,7 +51,7 @@ public class XmlDomParserTest {
    * {@link com.dedalus.bsmr.util.xml.XmlDomParser#parse(InputSource,boolean)}, it is closed before
    * the method returns.
    *
-   * @see <a href="http://fburl.com/8289364">DocumentBuilder.parse(InputStream)</a>
+   * @see <a href="">DocumentBuilder.parse(InputStream)</a>
    * @throws IOException
    */
   @Test

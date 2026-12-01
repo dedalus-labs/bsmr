@@ -44,9 +44,9 @@ use bsmr_cli_proto::build_request::BuildProviders;
 use bsmr_cli_proto::build_request::Materializations;
 use bsmr_cli_proto::build_request::Uploads;
 use bsmr_cli_proto::build_request::build_providers::Action as BuildProviderAction;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::liveliness_observer::LivelinessObserver;
 use bsmr_common::liveliness_observer::TimeoutLivelinessObserver;
 use bsmr_common::pattern::parse_from_cli::parse_patterns_with_modifiers_from_cli_args;
@@ -175,10 +175,14 @@ async fn build(
 
     let cwd = server_ctx.working_dir();
 
-    // Enforce RFC 0004 lockfile verification before target resolution or build analysis.
-    bsmr_common::dependency_set::verify_project_before_build(
-        server_ctx.project_root().root().as_path(),
-    )?;
+    // A stale `bsmr.lock` fails the build before any target is resolved. Verifying it
+    // runs git and may fetch, so it stays off the async workers.
+    let project_root = server_ctx.project_root().root().as_path().to_path_buf();
+    tokio::task::spawn_blocking(move || -> bsmr_error::Result<()> {
+        bsmr_common::dependency_set::verify_project_before_build(&project_root)?;
+        Ok(())
+    })
+    .await??;
 
     let build_opts: &CommonBuildOptions = expect_build_opts(request);
 
@@ -245,7 +249,7 @@ async fn build(
         .unwrap();
 
     let want_configured_graph_size = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -256,7 +260,7 @@ async fn build(
         .unwrap_or_default();
 
     let want_configured_graph_sketch = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -267,7 +271,7 @@ async fn build(
         .unwrap_or_default();
 
     let want_total_configured_graph_sketch = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -278,7 +282,7 @@ async fn build(
         .unwrap_or_default();
 
     let want_retained_analysis_memory_sketch = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -289,7 +293,7 @@ async fn build(
         .unwrap_or_default();
 
     let want_action_graph_sketch = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -300,7 +304,7 @@ async fn build(
         .unwrap_or_default();
 
     let want_peak_analysis_memory_sketch = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -311,7 +315,7 @@ async fn build(
         .unwrap_or_default();
 
     let want_peak_load_memory_sketch = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -322,7 +326,7 @@ async fn build(
         .unwrap_or_default();
 
     let want_artifact_count_sketch: bool = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -333,7 +337,7 @@ async fn build(
         .unwrap_or_default();
 
     let want_artifact_size_sketch: bool = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -344,7 +348,7 @@ async fn build(
         .unwrap_or_default();
 
     let want_log_sketch_cardinalities: bool = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -368,7 +372,7 @@ async fn build(
     };
 
     let providers_to_skip_in_artifact_path_sketch: HashSet<BuildProviderType> = ctx
-        .parse_legacy_config_list_property::<SkipProvider>(
+        .parse_config_list_property::<SkipProvider>(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -436,7 +440,7 @@ async fn build(
     .await?;
 
     let want_detailed_metrics = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",
@@ -733,7 +737,7 @@ async fn process_build_result(
     }
 
     let should_create_unhashed_links = ctx
-        .parse_legacy_config_property(
+        .parse_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "bsmr",

@@ -18,10 +18,10 @@ use std::sync::Arc;
 
 use allocative::Allocative;
 use async_trait::async_trait;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::file_ops::dice::FileChangeTracker;
 use bsmr_common::ignores::ignore_set::IgnoreSet;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_core::cells::CellResolver;
 use bsmr_core::cells::name::CellName;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
@@ -361,7 +361,7 @@ pub(crate) struct WatchmanFileWatcher {
 impl WatchmanFileWatcher {
     pub(crate) fn new(
         project_root: &AbsNormPath,
-        root_config: &LegacyBsmrConfig,
+        root_config: &BsmrConfig,
         cells: CellResolver,
         ignore_specs: StdBsmrHashMap<CellName, IgnoreSet>,
     ) -> bsmr_error::Result<Self> {

@@ -10,8 +10,6 @@ load("@bsmr_build//rules:python_library.bzl", "python_library")
 load("@prelude//cfg/modifier:name.bzl", "NAMED_CONSTRAINT_SETTINGS")
 load(":constraint_setting_group.bzl", "constraint_setting_group")
 
-oncall("bsmr")
-
 bsmr_e2e_test(
     name = "test_cli_modifiers.py",
     srcs = ["test_cli_modifiers.py"],

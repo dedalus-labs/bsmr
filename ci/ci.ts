@@ -16,7 +16,8 @@ import { cliReferenceAction } from "./cli-reference.ts";
 import { osvAuditAction } from "./osv-audit.ts";
 import { verifySha256Action } from "./verify-sha256.ts";
 import { typescriptCache } from "./typescript/cache.ts";
-import { buildEnvironment } from "./runner/build.ts";
+import { buildEnvironment, macRustPrelude, macRustSteps } from "./runner/build.ts";
+import { setupUv } from "./uv.ts";
 import ociTools from "../prelude/oci/tools.json" with { type: "json" };
 import { ociCache } from "./oci/cache.ts";
 
@@ -36,15 +37,11 @@ const linuxPlatforms = [
 		architecture: "x64",
 		testRunner: "blacksmith-16vcpu-ubuntu-2404",
 		selfHostRunner: "blacksmith-8vcpu-ubuntu-2404",
-		dotSlashArchive: "dotslash-linux-musl.x86_64.v0.5.9.tar.gz",
-		dotSlashSha256: "4c75c6eb7890ae35993b962073f6d9bbe78b42b81a5691303ad70f63bfbf7196",
 	},
 	{
 		architecture: "arm64",
 		testRunner: "blacksmith-16vcpu-ubuntu-2404-arm",
 		selfHostRunner: "blacksmith-8vcpu-ubuntu-2404-arm",
-		dotSlashArchive: "dotslash-linux-musl.aarch64.tar.gz",
-		dotSlashSha256: "11323ef72fac5885d7c54bff70d666486bd800a8d908d0acd3bd838fd8a9b0db",
 	},
 ];
 const firecrackerVersion = "1.16.1";
@@ -75,6 +72,11 @@ const installCiDependencies = [
 		run: command({ file: "pnpm", args: ["install", "--frozen-lockfile", "--ignore-scripts"] }),
 	},
 ];
+const setupGo = {
+	name: "Set up Go",
+	uses: "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+	with: { "go-version": "1.26.7", cache: false },
+} as const;
 const rustToolchain = "nightly-2026-04-11";
 const installRust = {
 	name: "Install pinned Rust toolchain",
@@ -118,8 +120,10 @@ const rustLaneIds = [
 	"rust_tests",
 	"rust_self_host",
 	"rust_sandbox",
+	"rust_macos",
 ] as const;
 const rustAffected = eq(needsOutput("affected", "rust"), "true");
+const selfBuildAffected = eq(needsOutput("affected", "selfBuild"), "true");
 const rustLanesHave = (result: GitHubJobResultValue) =>
 	and(
 		needsResultIs("rust_audit", result),
@@ -134,17 +138,15 @@ const rustResultsAccepted = and(
 		rustLanesHave(GitHubJobResult.Success),
 		rustLanesHave(GitHubJobResult.Skipped),
 	),
+	or(
+		needsResultIs("rust_self_build", GitHubJobResult.Success),
+		needsResultIs("rust_self_build", GitHubJobResult.Skipped),
+	),
 );
 const runnerTemp = expr<string>("runner.temp");
 const osvScannerPath = format("{0}/osv-scanner", runnerTemp);
 const osvReportPath = format("{0}/osv.json", runnerTemp);
-const dotSlashArchivePath = format("{0}/dotslash.tar.gz", runnerTemp);
 const imgPath = format("{0}/oci-img", runnerTemp);
-const addPathProgram = String.raw`const fs = require("node:fs");
-const path = process.argv[1];
-const output = process.env.GITHUB_PATH;
-if (!path || !output) throw new Error("path and GITHUB_PATH are required");
-fs.appendFileSync(output, path + "\n");`;
 const installOsvScanner = [
 	{
 		name: "Download pinned OSV Scanner",
@@ -190,38 +192,47 @@ const installImg = [
 		run: command({ file: "chmod", args: ["500", imgPath] }),
 	},
 ] as const;
-const installDotSlash = [
-	{
-		name: "Download pinned DotSlash",
-		run: command({
-			file: "curl",
-			args: [
-				"--proto",
-				"=https",
-				"--tlsv1.2",
-				"--fail",
-				"--location",
-				"--silent",
-				"--show-error",
-				format("https://github.com/facebook/dotslash/releases/download/v0.5.9/{0}", expr<string>("matrix.dotSlashArchive")),
-				"--output",
-				dotSlashArchivePath,
-			],
-		}),
-	},
-	uses(verifySha256Action, {
-		name: "Verify DotSlash",
-		with: { path: dotSlashArchivePath, expected: expr<string>("matrix.dotSlashSha256") },
-	}),
-	{
-		name: "Extract DotSlash",
-		run: command({ file: "tar", args: ["-xzf", dotSlashArchivePath, "-C", runnerTemp] }),
-	},
-	{
-		name: "Add DotSlash to PATH",
-		run: command({ file: "node", args: ["-e", addPathProgram, runnerTemp] }),
-	},
-] as const;
+
+/**
+ * Build the BSMR engine with Cargo and install its Cargo planner beside it.
+ *
+ * @param save - Whether the job writes the engine and planner caches.
+ * @returns Steps that leave `target/debug/bsmr` and `target/debug/bsmr-cargo` ready.
+ */
+const buildEngine = (save: boolean | typeof saveRustCache) =>
+	[
+		checkout,
+		installRust,
+		{ ...rustCache(save, "engine"), env: buildEnvironment },
+		{
+			name: "Build BSMR",
+			env: buildEnvironment,
+			run: command({ file: "cargo", args: ["build", "--locked", "--bin", "bsmr"] }),
+		},
+		{
+			name: "Install Cargo planner compiler",
+			run: command({ file: "rustup", args: ["toolchain", "install", "1.98.0", "--profile", "minimal", "--component", "llvm-tools-preview", "--no-self-update"] }),
+		},
+		{
+			name: "Restore Cargo planner cache",
+			uses: "Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32",
+			env: { RUSTUP_TOOLCHAIN: "1.98.0" },
+			with: {
+				"prefix-key": "bsmr-v1",
+				"shared-key": "planner",
+				workspaces: "tools/cargo -> target",
+				"save-if": save,
+			},
+		},
+		{
+			name: "Build Cargo planner",
+			run: command({ file: "rustup", args: ["run", "1.98.0", "cargo", "build", "--locked", "--manifest-path", "tools/cargo/Cargo.toml", "--target-dir", "tools/cargo/target", "-j", "2"] }),
+		},
+		{
+			name: "Install Cargo planner",
+			run: command({ file: "cp", args: ["tools/cargo/target/debug/bsmr-cargo", "target/debug/bsmr-cargo"] }),
+		},
+	] as const;
 
 export const ci = workflow({
 	name: "CI",
@@ -247,7 +258,10 @@ export const ci = workflow({
 			"runs-on": "ubuntu-24.04",
 			"timeout-minutes": 5,
 			permissions: rustPermissions,
-			outputs: { rust: stepOutput<string>("check", "rust") },
+			outputs: {
+				rust: stepOutput<string>("check", "rust"),
+				selfBuild: stepOutput<string>("check", "self-build"),
+			},
 			steps: [
 				{
 					...checkout,
@@ -388,39 +402,41 @@ export const ci = workflow({
 			permissions: rustPermissions,
 			env: rustEnvironment,
 			steps: [
-				checkout,
-				installRust,
-				{ ...rustCache(saveRustCache, "engine"), env: buildEnvironment },
+				...buildEngine(saveRustCache),
+				setupUv,
 				{
-					name: "Build BSMR",
-					env: buildEnvironment,
-					run: command({ file: "cargo", args: ["build", "--locked", "--bin", "bsmr"] }),
+					name: "Verify materializer presence checks",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "uv", args: ["run", "--python", "3.12", "--with", "pytest==9.0.2", "pytest", "-q", "test/materializer/test_presence.py"] }),
 				},
 				{
-					name: "Install Cargo planner compiler",
-					run: command({ file: "rustup", args: ["toolchain", "install", "1.98.0", "--profile", "minimal", "--component", "llvm-tools-preview", "--no-self-update"] }),
+					name: "Verify shared user stores",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/stores/test_user.py"] }),
 				},
 				{
-					name: "Restore Cargo planner cache",
-					uses: "Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32",
-					env: { RUSTUP_TOOLCHAIN: "1.98.0" },
-					with: {
-						"prefix-key": "bsmr-v1",
-						"shared-key": "planner",
-						workspaces: "tools/cargo -> target",
-						"save-if": saveRustCache,
-					},
+					name: "Verify persistent worker logs",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "uv", args: ["run", "--python", "3.12", "--with", "pytest==9.0.2", "--with", "grpcio==1.76.0", "--with", "grpcio-tools==1.76.0", "pytest", "-q", "test/stores/test_workers.py"] }),
 				},
 				{
-					name: "Build Cargo planner",
-					run: command({ file: "rustup", args: ["run", "1.98.0", "cargo", "build", "--locked", "--manifest-path", "tools/cargo/Cargo.toml", "--target-dir", "tools/cargo/target", "-j", "2"] }),
+					name: "Verify Cargo user store",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/stores/test_cargo.py"] }),
 				},
 				{
-					name: "Install Cargo planner",
-					run: command({ file: "cp", args: ["tools/cargo/target/debug/bsmr-cargo", "target/debug/bsmr-cargo"] }),
+					name: "Verify clean checkout outputs",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/output/test_clean_checkout.py"] }),
+				},
+				setupGo,
+				{
+					name: "Verify first-run init builds",
+					run: command({ file: "python3", args: ["test/init/first_run.py", "target/debug/bsmr"] }),
 				},
 				setupNode,
 				...installCiDependencies,
+				setupUv,
 				{
 					name: "Verify native architecture",
 					run: command({ file: "node", args: ["-e", "require('node:assert/strict').equal(process.arch, process.argv[1])", expr<string>("matrix.architecture")] }),
@@ -436,6 +452,10 @@ export const ci = workflow({
 				{
 					name: "Verify stable Rust feature gates",
 					run: command({ file: "node", args: ["test/rust/stable.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify system Rust compile cache",
+					run: command({ file: "python3", args: ["test/rust/system.py", "target/debug/bsmr", "1.98.0", "1.97.1"] }),
 				},
 				{
 					name: "Verify Rust tool contracts",
@@ -478,6 +498,24 @@ export const ci = workflow({
 					run: command({ file: "python3", args: ["test/daemon/stale.py", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify file watcher overflow",
+					run: command({ file: "python3", args: ["test/watcher/overflow.py", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify DependencySet lockfiles",
+					run: command({ file: "python3", args: ["test/deps/dependency_set.py", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify output root queries",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/output/test_root.py"] }),
+				},
+				{
+					name: "Verify build report output paths",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/output/test_build_report.py"] }),
+				},
+				{
 					name: "Verify external Rust dependencies",
 					run: command({ file: "node", args: ["test/rust/dependencies.ts", "target/debug/bsmr", "1.98.0"] }),
 				},
@@ -487,6 +525,11 @@ export const ci = workflow({
 				},
 				uses(typescriptCache, { with: { binary: "target/debug/bsmr" } }),
 				{
+					name: "Verify exact Go toolchain pins",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/go/pin.py"] }),
+				},
+				{
 					name: "Verify native Go build",
 					run: command({ file: "node", args: ["test/native-go-build.ts", "target/debug/bsmr"] }),
 				},
@@ -495,11 +538,6 @@ export const ci = workflow({
 					if: eq(expr<string>("matrix.architecture"), "x64"),
 					with: { binary: "target/debug/bsmr", img: imgPath, platform: "linux/amd64" },
 				}),
-				...installDotSlash,
-				{
-					name: "Generate Rust build dependencies",
-					run: command({ file: "node", args: ["ci/rust-build-dependencies.mjs"] }),
-				},
 				{
 					name: "Check Starlark",
 					run: command({
@@ -511,7 +549,7 @@ export const ci = workflow({
 					name: "Validate application graph",
 					run: command({
 						file: "target/debug/bsmr",
-						args: ["--isolation-dir=ci", "uquery", "deps(//app/...)"],
+						args: ["--isolation-dir=ci", "query", "deps(//app/...)"],
 					}),
 				},
 				{
@@ -525,6 +563,27 @@ export const ci = workflow({
 					name: "Check CLI reference",
 					with: { bsmr: "target/debug/bsmr", expected: "docs/reference/cli.md" },
 				}),
+			],
+		}),
+		rust_self_build: job({
+			name: "Rust / Self-build",
+			needs: "affected",
+			if: and(trustedCiRun, selfBuildAffected),
+			"runs-on": expr<string>("matrix.selfHostRunner"),
+			strategy: { matrix: { include: linuxPlatforms.filter(({ architecture }) => architecture === "x64") } },
+			"timeout-minutes": 60,
+			permissions: rustPermissions,
+			env: rustEnvironment,
+			steps: [
+				...buildEngine(false),
+				setupNode,
+				{
+					name: "Build BSMR with BSMR",
+					run: command({
+						file: "target/debug/bsmr",
+						args: ["--isolation-dir=ci", "build", "//:bsmr"],
+					}),
+				},
 			],
 		}),
 		rust_sandbox: job({
@@ -645,10 +704,36 @@ export const ci = workflow({
 				},
 			],
 		}),
+		rust_macos: job({
+			name: "Rust / macOS",
+			needs: "affected",
+			if: and(trustedCiRun, rustAffected),
+			// An ephemeral hosted VM, never the self-hosted Mac fleet: pull requests run here.
+			"runs-on": "blacksmith-12vcpu-macos-15",
+			"timeout-minutes": 60,
+			permissions: rustPermissions,
+			steps: [checkout, ...macRustPrelude, ...macRustSteps(expr<boolean>("false"))],
+		}),
+		golden_path: job({
+			name: "Golden path",
+			if: trustedCiRun,
+			"runs-on": linuxPlatforms[0]!.selfHostRunner,
+			"timeout-minutes": 20,
+			permissions: rustPermissions,
+			env: rustEnvironment,
+			steps: [
+				...buildEngine(false),
+				setupNode,
+				{
+					name: "Run golden path verification",
+					run: command({ file: "node", args: ["test/golden/run.ts", "target/debug/bsmr"] }),
+				},
+			],
+		}),
 		rust: job({
 			name: "Rust",
 			if: and(not(cancelled()), trustedCiRun),
-			needs: ["affected", ...rustLaneIds],
+			needs: ["affected", ...rustLaneIds, "rust_self_build"],
 			"runs-on": "ubuntu-24.04",
 			"timeout-minutes": 5,
 			permissions: {},

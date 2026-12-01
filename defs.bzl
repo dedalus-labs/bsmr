@@ -70,8 +70,6 @@ def bsmr_bundle(bsmr, bsmr_client, bsmr_health_check, tpx, **kwargs):
     _bsmr_bundle(
         bsmr = translate_target(bsmr),
         bsmr_client = translate_target(bsmr_client),
-        # @oss-disable[end= ]: bsmr_health_check = bsmr_health_check,
-        # @oss-disable[end= ]: tpx = tpx,
         **kwargs,
     )
 

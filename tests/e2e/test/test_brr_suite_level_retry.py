@@ -112,7 +112,7 @@ def print_testrun_url(label: str, output: str) -> None:
     run type (e.g. "target run" / "base-rev retry"). Each contract does two
     bsmr.test calls, so this surfaces both testruns for inspection."""
     m = re.search(r"testinfra/testrun/\d+", output)
-    url = f"https://www.internalfb.com/intern/{m.group(0)}" if m else "<no testrun>"
+    url = f"}" if m else "<no testrun>"
     print(f"[BRR-contract] {label}: {url}")
 
 

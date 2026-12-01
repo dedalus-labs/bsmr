@@ -25,7 +25,7 @@ use regex::Regex;
 const COMMON_OPTION_HEADINGS: &[&str] = &[
     "Universal Options",
     "Event Log Options",
-    "Bsmrconfig Options",
+    "Config Options",
     "Console Options",
 ];
 
@@ -51,12 +51,6 @@ impl MarkdownHelpDocCommand {
 
         if self.sub_cmd == "common-options" {
             let markdown = generate_common_options_doc(&top_level_cmd);
-            return ExitResult::success().with_stdout(markdown.into_bytes());
-        }
-
-        // Handle "query" as an alias for "uquery"
-        if self.sub_cmd == "query" {
-            let markdown = generate_query_redirect_page();
             return ExitResult::success().with_stdout(markdown.into_bytes());
         }
 
@@ -120,16 +114,6 @@ beginner view, `bsmr -h`. Use this page when that interface is not enough.
             .join("\n")
             .trim_end()
     )
-}
-
-fn generate_query_redirect_page() -> String {
-    let markdown = r#"# query
-
-`query` is an alias for the `uquery` command.
-
-Please see the [uquery](../uquery) documentation for details.
-"#;
-    markdown.to_owned()
 }
 
 fn generate_common_options_doc(cmd: &Command) -> String {

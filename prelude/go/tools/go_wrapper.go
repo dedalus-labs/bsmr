@@ -63,6 +63,16 @@ func jsonStreamToArray(r io.Reader, w io.Writer) error {
 	return nil
 }
 
+// hasExtldFlag reports whether the wrapped linker delegates to a host C/C++ linker.
+func hasExtldFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "-extld" || strings.HasPrefix(arg, "-extld=") {
+			return true
+		}
+	}
+	return false
+}
+
 // main runs one Go tool with only declared toolchain and scratch environment.
 func main() {
 	os.Args = loadArgs(os.Args)
@@ -103,6 +113,12 @@ func main() {
 	} {
 		if value, ok := os.LookupEnv(name); ok {
 			envs[name] = value
+		}
+	}
+
+	if _, hasCC := envs["CC"]; hasCC || hasExtldFlag(unknownArgs) {
+		if path, ok := os.LookupEnv("PATH"); ok {
+			envs["PATH"] = path
 		}
 	}
 

@@ -142,7 +142,7 @@ def _make_cc_shim(ctx: AnalysisContext, name: str, cmd: cmd_args) -> cmd_args:
 
         python3 \
         fbcode/bsmr/prelude/rust/tools/from_any_dir.py \
-        --cwd=/re_cwd/bsmr-out/default/art/fbsource/eef091ffd45259ca/third-party/rust/vendor/gmp-mpfr-sys/__1-build-script-run__/cwd \
+        --cwd=/re_cwd/bsmr-out/default/art/root/eef091ffd45259ca/third-party/rust/vendor/gmp-mpfr-sys/__1-build-script-run__/cwd \
         ${..}/bsmr-out/default/art/fbcode/tools/build/bsmr/wrappers/__fbcc__/0cdd64957fa390c4/fbcc \
         -resource-dir \
         ${..}/fbcode/third-party-bsmr/platform010/build/llvm-fb/21/lib/clang/stable \
@@ -394,6 +394,10 @@ def _cargo_buildscript_impl(ctx: AnalysisContext) -> list[Provider]:
         cmd,
         env = env,
         category = "buildscript",
+        declared_inputs_only = ctx.attrs.declared_inputs_only,
+        # A sandboxed run reads only declared inputs, and the sandbox's runtime digest is in
+        # the action key, so its output is safe to reuse after the daemon restarts.
+        allow_local_cache_upload = True if ctx.attrs.declared_inputs_only else None,
     )
 
     return [
@@ -432,6 +436,7 @@ _cargo_buildscript_rule = rule(
         "rustc_host_tuple": attrs.dep(default = "prelude//rust/tools:rustc_host_tuple"),
         "rustc_link_lib": attrs.bool(default = False),
         "rustc_link_search": attrs.bool(default = False),
+        "declared_inputs_only": attrs.bool(default = False),
         "version": attrs.string(),
         "_cxx_toolchain": toolchains_common.cxx(),
         "_exec_os_type": bsmr.exec_os_type_arg(),

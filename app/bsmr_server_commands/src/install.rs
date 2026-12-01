@@ -157,9 +157,7 @@ async fn get_installer_log_directory(
 ) -> bsmr_error::Result<AbsNormPathBuf> {
     let out_path = ctx.get_output_path().await?;
     let filesystem = server_ctx.project_root();
-    let output_path = filesystem
-        .root()
-        .join(out_path.root().as_forward_relative_path());
+    let output_path = filesystem.resolve(out_path.root());
     let install_log_dir = output_path.join(ForwardRelativePathBuf::unchecked_new(
         "installer".to_owned(),
     ));
@@ -281,10 +279,10 @@ async fn install(
         match get_target_rule_type_name(&mut ctx, label).await {
             Ok(name) => target_rule_type_names.push(name),
             Err(e) => {
-                let _unused = soft_error!(
+                drop(soft_error!(
                     "install_target_rule_type_name_failed",
                     e.context("Failed to resolve installed target rule type for telemetry")
-                );
+                ));
             }
         }
     }

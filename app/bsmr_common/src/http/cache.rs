@@ -45,8 +45,6 @@ enum HttpCacheError {
     },
     #[error("HTTP cache entry '{}' is not a regular file", _0.display())]
     NotFile(PathBuf),
-    #[error("BSMR could not determine the user cache directory")]
-    MissingUserCacheDirectory,
     #[error("BSMR_HTTP_CACHE_DIR must be absolute, got '{}'", _0.display())]
     RelativeCacheDirectory(PathBuf),
 }
@@ -55,14 +53,18 @@ enum HttpCacheError {
 pub fn path(checksum: &Checksum) -> bsmr_error::Result<PathBuf> {
     let root = match std::env::var_os("BSMR_HTTP_CACHE_DIR") {
         Some(value) => PathBuf::from(value),
-        None => dirs::cache_dir()
-            .ok_or(HttpCacheError::MissingUserCacheDirectory)?
-            .join("bsmr/http-v1"),
+        None => crate::invocation_roots::home_bsmr_dir()?
+            .as_path()
+            .join("http-v1"),
     };
     if !root.is_absolute() {
         return Err(HttpCacheError::RelativeCacheDirectory(root).into());
     }
-    let checksum = Checksum::new(checksum.sha1(), checksum.sha256())?;
+    let checksum = checksum.validated()?;
+    if let Some(h1) = checksum.go_h1() {
+        let digest = crate::go_modules::h1_cache_hex(h1)?;
+        return Ok(root.join("go-h1").join(&digest[..2]).join(digest));
+    }
     Ok(path_in(&root, &checksum))
 }
 
@@ -145,6 +147,24 @@ fn verify(
     checksum: &Checksum,
     digest_config: CasDigestConfig,
 ) -> bsmr_error::Result<TrackedFileDigest> {
+    input
+        .rewind()
+        .map_err(|error| io_error("seek", path, error))?;
+    if let Some(expected_h1) = checksum.go_h1() {
+        let bytes = fs::read(path).map_err(|error| io_error("read", path, error))?;
+        let obtained = crate::go_modules::hash_zip(&bytes)?;
+        if obtained != expected_h1 {
+            return Err(HttpCacheError::Checksum {
+                path: path.to_owned(),
+                expected: expected_h1.to_owned(),
+                obtained,
+            }
+            .into());
+        }
+        let mut digester = FileDigest::digester(digest_config);
+        digester.update(&bytes);
+        return Ok(TrackedFileDigest::new(digester.finalize(), digest_config));
+    }
     let mut digester = FileDigest::digester(digest_config);
     let mut sha1 = checksum
         .sha1()
@@ -152,9 +172,6 @@ fn verify(
     let mut sha256 = checksum
         .sha256()
         .map(|_| Box::new(Sha256::new()) as Box<dyn DynDigest>);
-    input
-        .rewind()
-        .map_err(|error| io_error("seek", path, error))?;
     let mut input = BufReader::new(input);
     let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
     loop {

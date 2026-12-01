@@ -123,8 +123,11 @@ bsmr run :acme-api
 ```
 
 An installable project gets a wheel target named after its normalized PEP 621
-distribution name. BSMR also creates Ruff `lint`, ty `typecheck`, pytest
-targets for every test lock, and runnable PEP 621 console scripts.
+distribution name. When a nested project's directory name differs from that
+distribution name, BSMR also aliases the directory name to the wheel target so
+`bsmr build <dir>` and `bsmr test <dir>` select it directly. BSMR also creates
+Ruff `lint`, ty `typecheck`, pytest targets for every test lock, and runnable
+PEP 621 console scripts.
 
 For uv workspaces, `[tool.uv.workspace].members` and `exclude` select native
 members. `[tool.uv] package = false` creates checks and tests without a wheel.
@@ -282,15 +285,17 @@ never cached. A changed test input produces a new action identity and executes
 the selected command normally.
 
 Digest-pinned HTTP artifacts, including the built-in Python tools, are shared
-across repositories in the operating system's user cache under
-`bsmr/http-v1`. Set `BSMR_HTTP_CACHE_DIR` to an absolute path to relocate it.
+across repositories under `~/.bsmr/http-v1`.
+Set `BSMR_HTTP_CACHE_DIR` to an absolute path to relocate it.
+The former platform user-cache directory is not imported or removed. A build
+populates the new location when the requested artifact is absent.
 Every restoration revalidates the declared checksum before the artifact enters
 an action. `bsmr clean` preserves this repository-independent cache, and BSMR
 does not currently evict it automatically; remove the configured directory
 while no builds are running to reclaim it in full.
 
 Successful actions are also shared across repositories and worktrees through a
-local action cache and content-addressed store under `bsmr/action-v1`. Set
+local action cache and content-addressed store under `~/.bsmr/action-v1`. Set
 `BSMR_LOCAL_CACHE_DIR` to an absolute path to relocate it. Each action manifest
 is published only after its complete file and directory-tree closure. A missing
 object is a cache miss; malformed metadata, an unexpected digest family, and a
@@ -306,9 +311,10 @@ and sysroot become declared toolchains. This distinction is an upload policy,
 not a fallback between two build implementations.
 
 BSMR validates the complete tree closure before accepting a hit and verifies
-each file's content digest while restoring it. The action cache currently has
-no automatic garbage collector. `bsmr clean` preserves it; remove the
-configured directory while no builds are running to reclaim it in full.
+each file's content digest while restoring it. Daemon initialization and
+over-budget builds remove orphaned objects and least-recently-used action
+results above the configured machine-wide cache budget. `bsmr clean` preserves
+this repository-independent cache.
 
 ## BSMR or Bazel?
 

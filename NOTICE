@@ -10,6 +10,11 @@ their original copyright, license, and attribution notices.
 
 The code in `app/bsmr_error_derive` is adapted from thiserror (https://github.com/dtolnay/thiserror).
 
+The Go modfile lexer in `app/bsmr_common/src/native_toolchains.rs` is adapted from
+`golang.org/x/mod/modfile/read.go`, copyright 2018 The Go Authors.
+Its BSD-style license is reproduced in `app/bsmr_common/src/LICENSE-go`.
+Upstream source: https://go.googlesource.com/mod/+/8569e2639ca1/modfile/read.go
+
 The code in `tools/testing/completion/verify/src/runtime` is adapted from `complete_pty`
 (https://crates.io/crates/completest_pty).
 

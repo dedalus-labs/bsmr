@@ -1,8 +1,0 @@
-trivial_build(
-    name = "simple",
-)
-
-non_det_build(
-    name = "non_det",
-    bsmr_output = read_root_config("test", "bsmr_output"),
-)

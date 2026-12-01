@@ -64,6 +64,9 @@ impl PartialEq for IgnoreSet {
 
 impl Eq for IgnoreSet {}
 
+/// Dependency trees owned by package managers rather than source builds.
+const DEFAULT_CELL_IGNORES: [&str; 2] = ["**/node_modules", "**/node_modules/**"];
+
 impl IgnoreSet {
     /// Creates an IgnoreSet from an "ignore spec".
     ///
@@ -77,7 +80,7 @@ impl IgnoreSet {
     /// the RecursivePathMatcher behavior by identifying non-globby things and appending
     /// a '/**'.
     ///
-    /// Always ignores Bessemer's output root if this is the root cell.
+    /// Always ignores `node_modules` in every cell and Bessemer's output root in the root cell.
     pub fn from_ignore_spec(spec: &str, root_cell: bool) -> bsmr_error::Result<Self> {
         // TODO(cjhopman): There's opportunity to greatly improve the performance of IgnoreSet by
         // constructing special cases for a couple of common patterns we see in ignore specs. We
@@ -92,7 +95,11 @@ impl IgnoreSet {
         } else {
             None
         };
-        for val in output.into_iter().chain(spec.split(',')) {
+        for val in output
+            .into_iter()
+            .chain(DEFAULT_CELL_IGNORES)
+            .chain(spec.split(','))
+        {
             let val = val.trim();
             if val.is_empty() {
                 continue;
@@ -152,6 +159,13 @@ mod tests {
         let set = IgnoreSet::from_ignore_spec("", true).unwrap();
         assert!(set.is_match(CellRelativePath::testing_new("bsmr-out/gen/src/file.txt")));
         assert!(set.is_match(CellRelativePath::testing_new("bsmr-out/art/src/file.txt")));
+        assert!(set.is_match(CellRelativePath::testing_new("node_modules")));
+        assert!(set.is_match(CellRelativePath::testing_new("node_modules/pkg/index.js")));
+        assert!(set.is_match(CellRelativePath::testing_new("packages/app/node_modules")));
+        assert!(set.is_match(CellRelativePath::testing_new(
+            "packages/app/node_modules/pkg/index.js"
+        )));
         assert!(!set.is_match(CellRelativePath::testing_new("src/file.txt")));
+        assert!(!set.is_match(CellRelativePath::testing_new("src/node_modules_helper.ts")));
     }
 }

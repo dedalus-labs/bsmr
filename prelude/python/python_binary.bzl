@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -694,6 +700,6 @@ def python_binary_impl(ctx: AnalysisContext) -> list[Provider] | Promise:
         standalone_resources,
         outplace_resources,
         compile = value_or(ctx.attrs.compile, False),
-        allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs, toolchain_allow_cache_upload),
+        allow_cache_upload = value_or(cxx_attrs_get_allow_cache_upload(ctx.attrs, toolchain_allow_cache_upload), False),
         executable_type = ExecutableType("binary"),
     )
