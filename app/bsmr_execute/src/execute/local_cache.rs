@@ -14,6 +14,7 @@ use std::io::Read;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
@@ -100,7 +101,7 @@ enum LocalCacheError {
     RelativeCacheDirectory(PathBuf),
     #[error("BSMR_LOCAL_CACHE_MATERIALIZATION must be `copy` or `reflink`, got '{value:?}'")]
     UnsupportedMaterialization { value: OsString },
-    #[error("BSMR_LOCAL_CACHE_MAX_BYTES must be an unsigned integer, got '{0:?}'")]
+    #[error("BSMR_LOCAL_CACHE_MAX_BYTES must be a non-negative integer byte count, got '{0:?}'")]
     InvalidMaxBytes(OsString),
     #[error("Local cache digest has a negative size: {0}")]
     NegativeSize(i64),
@@ -194,6 +195,10 @@ pub struct LocalActionResult {
 pub struct LocalActionCache {
     root: PathBuf,
     materialization: LocalCacheMaterialization,
+    #[allocative(skip)]
+    estimated_bytes: AtomicU64,
+    #[allocative(skip)]
+    dirty: AtomicBool,
 }
 
 /// Holds the shared cache lock across one complete CAS and action-root publication.
@@ -264,7 +269,23 @@ impl LocalActionCache {
         Ok(Self {
             root,
             materialization,
+            estimated_bytes: AtomicU64::new(0),
+            dirty: AtomicBool::new(false),
         })
+    }
+
+    /// Runs collection only after local publications push estimated usage past `max_bytes`.
+    pub fn collect_if_over_budget(
+        &self,
+        max_bytes: u64,
+        digest_config: DigestConfig,
+    ) -> bsmr_error::Result<Option<LocalCacheCollection>> {
+        if !self.dirty.load(Ordering::Relaxed)
+            || self.estimated_bytes.load(Ordering::Relaxed) <= max_bytes
+        {
+            return Ok(None);
+        }
+        Ok(Some(self.collect(max_bytes, false, digest_config)?))
     }
 
     /// Starts one publication that collection cannot interrupt.
@@ -298,6 +319,14 @@ impl LocalActionCache {
         action: &ActionDigest,
     ) -> bsmr_error::Result<Option<LocalActionResult>> {
         let _lock = self.shared_lock()?;
+        self.action_result_unlocked(action)
+    }
+
+    /// Returns an action result while the caller holds the shared cache lock.
+    pub(super) fn action_result_unlocked(
+        &self,
+        action: &ActionDigest,
+    ) -> bsmr_error::Result<Option<LocalActionResult>> {
         let path = self.action_path(action);
         let bytes = match read_regular_file(&path)? {
             Some(bytes) => bytes,
@@ -340,7 +369,9 @@ impl LocalActionCache {
             output
                 .write_all(&bytes)
                 .map_err(|source| io_error("write", &path, source))
-        })
+        })?;
+        self.record_published_bytes(bytes.len() as u64);
+        Ok(())
     }
 
     /// Atomically publishes verified bytes under their content digest.
@@ -372,11 +403,14 @@ impl LocalActionCache {
         }
         let key = LocalDigest::from_file(digest);
         let path = self.blob_path(&key);
-        atomic_publish_immutable(&path, digest.to_re().size_in_bytes, |output| {
+        if atomic_publish_immutable(&path, digest.to_re().size_in_bytes, |output| {
             output
                 .write_all(bytes)
                 .map_err(|source| io_error("write", &path, source))
-        })
+        })? {
+            self.record_published_bytes(bytes.len() as u64);
+        }
+        Ok(())
     }
 
     /// Atomically publishes a verified file under its content digest.
@@ -399,12 +433,13 @@ impl LocalActionCache {
     ) -> bsmr_error::Result<()> {
         let key = LocalDigest::from_file(digest);
         let path = self.blob_path(&key);
-        if validate_blob_path(&path, digest.to_re().size_in_bytes)? {
+        let expected_size = digest.to_re().size_in_bytes;
+        if validate_blob_path(&path, expected_size)? {
             return Ok(());
         }
         let mut input = File::open(source).map_err(|error| io_error("open", source, error))?;
         let mut digester = FileDigest::digester(digest_config.cas_digest_config());
-        atomic_publish_immutable(&path, digest.to_re().size_in_bytes, |output| {
+        if atomic_publish_immutable(&path, expected_size, |output| {
             let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
             loop {
                 let length = input
@@ -428,7 +463,10 @@ impl LocalActionCache {
                 .into());
             }
             Ok(())
-        })
+        })? {
+            self.record_published_bytes(digest.data().size());
+        }
+        Ok(())
     }
 
     /// Reads and verifies one CAS object, returning `None` only for a clean miss.
@@ -616,6 +654,19 @@ impl LocalActionCache {
     fn exclusive_lock(&self) -> bsmr_error::Result<CacheLock> {
         CacheLock::exclusive(&self.root)
     }
+
+    /// Records bytes written by this process since the last collection pass.
+    fn record_published_bytes(&self, bytes: u64) {
+        self.estimated_bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.dirty.store(true, Ordering::Relaxed);
+    }
+
+    /// Resets estimated usage to the exact post-collection cache size.
+    pub(super) fn record_collected_bytes(&self, remaining_bytes: u64) {
+        self.estimated_bytes
+            .store(remaining_bytes, Ordering::Relaxed);
+        self.dirty.store(false, Ordering::Relaxed);
+    }
 }
 
 /// Scales the default action-cache budget from ten percent of its backing disk.
@@ -744,11 +795,12 @@ fn atomic_publish_immutable(
     path: &Path,
     expected_size: i64,
     write: impl FnOnce(&mut File) -> bsmr_error::Result<()>,
-) -> bsmr_error::Result<()> {
+) -> bsmr_error::Result<bool> {
     if validate_blob_path(path, expected_size)? {
-        return Ok(());
+        return Ok(false);
     }
-    atomic_publish_inner(path, write, false)
+    atomic_publish_inner(path, write, false)?;
+    Ok(true)
 }
 
 fn atomic_publish(

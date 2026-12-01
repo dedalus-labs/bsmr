@@ -34,7 +34,7 @@ pub struct LocalActionLease {
     _file: File,
 }
 
-/// A lock on one exact action root retained by materialization or collection.
+/// A shared lock on one exact action root retained by deferred materialization.
 #[derive(Debug)]
 pub struct LocalActionPin {
     _file: File,
@@ -51,7 +51,7 @@ impl LocalActionCache {
         };
         let _lock = CacheLock::shared(&self.root)?;
         let pin = self.pin_action_unlocked(action)?;
-        let reservation = match (self.action_result(action)?, pin) {
+        let reservation = match (self.action_result_unlocked(action)?, pin) {
             (Some(result), Some(pin)) => LocalActionReservation::Hit { result, pin },
             (None, _) => LocalActionReservation::Lease(lease),
             (Some(_), None) => {
@@ -86,19 +86,24 @@ impl LocalActionCache {
         Ok(Some(Arc::new(LocalActionPin { _file: file })))
     }
 
-    /// Tries to lock one exact action root for collection.
-    pub(super) fn try_collect_action_path(
-        &self,
-        action_path: &Path,
-    ) -> bsmr_error::Result<Option<Arc<LocalActionPin>>> {
+    /// Reports whether another process or deferred hit currently pins this action root.
+    ///
+    /// Callers hold the exclusive cache lock, so no new shared pin can start after this probe
+    /// closes its file descriptor.
+    pub(super) fn is_action_pinned(&self, action_path: &Path) -> bsmr_error::Result<bool> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .open(action_path)
             .map_err(|error| io_error("open action root for collection", action_path, error))?;
         match fs4::fs_std::FileExt::try_lock_exclusive(&file) {
-            Ok(()) => Ok(Some(Arc::new(LocalActionPin { _file: file }))),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            Ok(()) => Ok(false),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    || error.raw_os_error() == fs4::lock_contended_error().raw_os_error() =>
+            {
+                Ok(true)
+            }
             Err(error) => Err(io_error(
                 "lock action root for collection",
                 action_path,
