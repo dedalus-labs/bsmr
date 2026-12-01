@@ -382,6 +382,11 @@ jobs:
           BSMR_BINARY: target/debug/bsmr
         run: uvx pytest@9.0.2 -q test/output/test_root.py
         shell: bash
+      - name: Verify build report output paths
+        env:
+          BSMR_BINARY: target/debug/bsmr
+        run: uvx pytest@9.0.2 -q test/output/test_build_report.py
+        shell: bash
       - name: Verify external Rust dependencies
         run: node test/rust/dependencies.ts target/debug/bsmr 1.98.0
         shell: bash

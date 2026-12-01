@@ -138,13 +138,13 @@ struct MaybeConfiguredBuildReportEntry {
     success: BuildOutcome,
     /// a map of each subtarget of the current target (outputted as a `|` delimited list) to
     /// the default exposed output of the subtarget
-    outputs: HashMap<Arc<str>, SmallSet<ProjectRelativePathBuf>>,
+    outputs: HashMap<Arc<str>, SmallSet<AbsNormPathBuf>>,
     /// a map of each subtarget of the current target (outputted as a `|` delimited list) to
     /// the hidden, implicitly built outputs of the subtarget. There are multiple outputs
     /// per subtarget
     ///
     /// FIXME(JakobDegen): This should be in `ConfiguredBuildReportEntry`
-    other_outputs: HashMap<Arc<str>, SmallSet<ProjectRelativePathBuf>>,
+    other_outputs: HashMap<Arc<str>, SmallSet<AbsNormPathBuf>>,
     /// The size of the graph for this target, if it was produced
     ///
     /// FIXME(JakobDegen): This should be in `ConfiguredBuildReportEntry`
@@ -161,10 +161,10 @@ pub(crate) struct ConfiguredBuildReportEntry {
     artifact_info: HashMap<Arc<str>, ArtifactInfo>,
     /// Artifact information keyed by reported artifact path.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    artifact_info_by_path: BTreeMap<ProjectRelativePathBuf, ArtifactInfo>,
+    artifact_info_by_path: BTreeMap<AbsNormPathBuf, ArtifactInfo>,
     /// Canonical command action digests keyed by their reported artifact paths.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    artifact_action_digests: BTreeMap<ProjectRelativePathBuf, String>,
+    artifact_action_digests: BTreeMap<AbsNormPathBuf, String>,
     #[serde(flatten)]
     inner: MaybeConfiguredBuildReportEntry,
     /// The serialized graph sketch for this target, if it was produced.
@@ -847,48 +847,52 @@ impl<'a> BuildReportCollector<'a> {
         for (label, result) in results {
             let provider_name: Arc<str> = report_providers_name(label).into();
 
-            result.outputs.iter().for_each(|timed| match &timed.inner {
-                Ok(artifacts) => {
-                    if artifacts.provider_type == BuildProviderType::Default {
-                        for (artifact, value) in artifacts.values.iter() {
-                            let output_path = artifact
-                                .resolve_configuration_hash_path(self.artifact_fs)
-                                .unwrap();
-                            if self.include_artifact_hash_information {
-                                let artifact_info = create_artifact_info(value.entry());
-                                configured_report
-                                    .artifact_info
-                                    .insert(provider_name.dupe(), artifact_info.clone());
-                                insert_artifact_info_by_path(
-                                    &mut configured_report.artifact_info_by_path,
-                                    &output_path,
-                                    value.entry(),
-                                    artifact_info,
-                                );
-                                if let Some(action_key) = artifact.action_key()
-                                    && let Some(action_digest) =
-                                        artifacts.action_digests.get(action_key)
-                                {
+            for timed in &result.outputs {
+                match &timed.inner {
+                    Ok(artifacts) => {
+                        if artifacts.provider_type == BuildProviderType::Default {
+                            for (artifact, value) in artifacts.values.iter() {
+                                // Resolve logical `bsmr-out/...` paths through `ProjectRoot` so
+                                // reported outputs match the materialized files under `~/.bsmr/checkouts`.
+                                let logical_path =
+                                    artifact.resolve_configuration_hash_path(self.artifact_fs)?;
+                                let output_path = self.artifact_fs.fs().resolve(&logical_path);
+                                if self.include_artifact_hash_information {
+                                    let artifact_info = create_artifact_info(value.entry());
                                     configured_report
-                                        .artifact_action_digests
-                                        .insert(output_path.clone(), action_digest.clone());
+                                        .artifact_info
+                                        .insert(provider_name.dupe(), artifact_info.clone());
+                                    insert_artifact_info_by_path(
+                                        &mut configured_report.artifact_info_by_path,
+                                        &output_path,
+                                        value.entry(),
+                                        artifact_info,
+                                    );
+                                    if let Some(action_key) = artifact.action_key()
+                                        && let Some(action_digest) =
+                                            artifacts.action_digests.get(action_key)
+                                    {
+                                        configured_report
+                                            .artifact_action_digests
+                                            .insert(output_path.clone(), action_digest.clone());
+                                    }
                                 }
+                                configured_report
+                                    .inner
+                                    .outputs
+                                    .entry(provider_name.dupe())
+                                    .or_default()
+                                    .insert(output_path);
                             }
-                            configured_report
-                                .inner
-                                .outputs
-                                .entry(provider_name.dupe())
-                                .or_default()
-                                .insert(output_path);
                         }
                     }
+                    Err(e) => {
+                        errors.push(e.dupe());
+                        // Collect errors into all_error_reports for global error categorization
+                        all_error_reports.push(ErrorReport::from(e));
+                    }
                 }
-                Err(e) => {
-                    errors.push(e.dupe());
-                    // Collect errors into all_error_reports for global error categorization
-                    all_error_reports.push(ErrorReport::from(e));
-                }
-            });
+            }
 
             errors.extend(result.errors.iter().map(|t| t.inner.clone()));
             // Collect result errors into all_error_reports for global error categorization
@@ -1129,8 +1133,8 @@ fn create_leaf_artifact_info(member: &ActionDirectoryMember) -> ArtifactInfo {
 
 /// Index an output root and every canonical descendant without recomputing directory digests.
 fn insert_artifact_info_by_path(
-    artifact_info: &mut BTreeMap<ProjectRelativePathBuf, ArtifactInfo>,
-    output_path: &ProjectRelativePathBuf,
+    artifact_info: &mut BTreeMap<AbsNormPathBuf, ArtifactInfo>,
+    output_path: &AbsNormPathBuf,
     entry: &ActionDirectoryEntry<ActionSharedDirectory>,
     root_info: ArtifactInfo,
 ) {
