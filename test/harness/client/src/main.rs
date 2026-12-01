@@ -7,6 +7,7 @@
 
 mod cargo;
 mod deps;
+mod fresh_go;
 mod restart;
 
 use std::collections::BTreeMap;
@@ -63,6 +64,7 @@ struct AgentState {
     report_seq: AtomicU64,
     golden_seq: AtomicU64,
     deps_seq: AtomicU64,
+    fresh_go_seq: AtomicU64,
 }
 
 #[derive(Deserialize)]
@@ -1137,6 +1139,12 @@ fn dispatch_request(state: &AgentState, req: RpcRequest, writer: &Mutex<UnixStre
                 json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
             }
         },
+        "fresh_go" => match fresh_go::handle_fresh_go(state) {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": req.id, "result": result }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
+            }
+        },
         "sigkill_daemon" => json!({
             "jsonrpc": "2.0",
             "id": req.id,
@@ -1255,6 +1263,7 @@ fn main() {
         report_seq: AtomicU64::new(0),
         golden_seq: AtomicU64::new(0),
         deps_seq: AtomicU64::new(0),
+        fresh_go_seq: AtomicU64::new(0),
     });
 
     if let Err(err) = ensure_offline_proxy(&state) {

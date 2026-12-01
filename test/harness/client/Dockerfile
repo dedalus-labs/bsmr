@@ -134,6 +134,19 @@ RUN mkdir -p /tmp/warm-deps \
     && HOME=/tmp/warm-deps bsmr kill \
     && rm -rf /tmp/warm-deps
 
+# Publish a Go module that pins only its toolchain in go.mod, with the .bsmr that `bsmr init` writes,
+# as the origin a fresh checkout clones.
+COPY test/harness/fixtures/go/ /tmp/go-module/
+RUN mkdir -p /tmp/warm-go /var/lib/bsmr-fixtures \
+    && cd /tmp/go-module \
+    && HOME=/tmp/warm-go bsmr init \
+    && HOME=/tmp/warm-go bsmr kill \
+    && git init -q -b main \
+    && git add -A \
+    && git -c user.name="Harness Fixture" -c user.email=fixture@example.com commit -q -m "go module" \
+    && git clone -q --bare /tmp/go-module /var/lib/bsmr-fixtures/go.git \
+    && rm -rf /tmp/go-module /tmp/warm-go
+
 # Install the agent and fixture last so changing them reuses the pre-warmed golden caches above.
 COPY --from=build /out/bsmr-client-agent /usr/local/bin/bsmr-client-agent
 
