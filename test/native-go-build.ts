@@ -90,13 +90,20 @@ async function monorepoMissingRustToolchain() {
 	await run(executable, ["go", "toolchain", "--version", version], svcContext);
 	await run(executable, ["go", "sync"], svcContext);
 	assert.equal((await run(executable, ["run", "//svc:bin", "--console", "none"], rootContext)).stdout, "go without rust\n");
+	await run(executable, ["build", "//svc/..."], rootContext);
 	await run(executable, ["test", "//svc:test", "--console", "simple"], rootContext);
 	const expected = "Rust 1.97.1 is pinned in `rust-toolchain.toml` but not installed; run `rustup toolchain install 1.97.1 --profile minimal`";
 	for (const args of [
 		["build", "//:monorepo"],
 		["build", "//crates/app:app"],
+		["build", "//crates/app:"],
+		["build", "//crates/app/..."],
 		["build", "crates/app"],
 		["targets", "//:monorepo"],
+		["targets", "//crates/app:"],
+		["targets", "--streaming", "//crates/app:"],
+		["targets", "--show-output", "//crates/app:"],
+		["query", "//crates/app:"],
 	]) {
 		await assert.rejects(
 			run(executable, args, rootContext),
@@ -108,6 +115,9 @@ async function monorepoMissingRustToolchain() {
 			},
 		);
 	}
+	const keepGoing = await run(executable, ["targets", "--streaming", "--keep-going", "//crates/app:", "//svc:"], rootContext);
+	assert.ok(keepGoing.stderr.includes(expected), `targets --streaming --keep-going stderr missing toolchain message:\n${keepGoing.stderr}`);
+	assert.ok(keepGoing.stdout.includes("root//svc:bin"), `targets --streaming --keep-going stdout missing Go target:\n${keepGoing.stdout}`);
 }
 
 type Action = { identity: string; reproducer: { executor: string } };
