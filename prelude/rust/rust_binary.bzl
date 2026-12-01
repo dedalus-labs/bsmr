@@ -76,7 +76,7 @@ load(
     "@prelude//utils:build_graph_pattern.bzl",
     "new_build_graph_info",
 )
-load("@prelude//utils:utils.bzl", "flatten_dict")
+load("@prelude//utils:utils.bzl", "flatten_dict", "value_or")
 load(
     ":build.bzl",
     "generate_rustdoc",
@@ -554,7 +554,7 @@ def rust_binary_impl(ctx: AnalysisContext) -> list[Provider]:
         compile_ctx = compile_ctx,
         default_roots = ["main.rs"],
         extra_flags = [],
-        allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs),
+        allow_cache_upload = value_or(cxx_attrs_get_allow_cache_upload(ctx.attrs), False),
     )
 
     return providers + [RunInfo(args = args)]

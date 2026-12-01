@@ -316,6 +316,56 @@ async function verifyCommandLineConfig(bsmr: string, exampleDir: string, root: s
 }
 
 /**
+ * Verify that a C compile on the default platform uploads to the remote cache.
+ *
+ * The prelude used to pass an explicit `allow_cache_upload = False` for C and C++ compiles whose
+ * toolchain left it unset, which overrode the build's policy of uploading when a remote cache is
+ * configured. Run 1 compiles locally; run 2, after `clean` with a fresh local cache, must be
+ * served the object file by the remote cache.
+ *
+ * @param bsmr - Path to the Bessemer binary under test.
+ * @param root - Temporary working directory.
+ */
+async function verifyCCompileCache(bsmr: string, root: string): Promise<void> {
+	const projectDir = join(root, "nativelink-c-compile");
+	mkdirSync(projectDir, { recursive: true });
+	const isolationDir = "reapi-nativelink-c-compile";
+	const caches = [1, 2].map((run) => join(root, `c-compile-local-cache-${run}`));
+	for (const cache of caches) mkdirSync(cache, { recursive: true });
+	await runBsmr(bsmr, projectDir, isolationDir, caches[0]!, ["init"]);
+	writeFileSync(join(projectDir, "BUILD.bsmr"), 'cxx_binary(name = "hello", srcs = ["hello.c"])\n');
+	writeFileSync(join(projectDir, "hello.c"), "int main(void) { return 0; }\n");
+	writeFileSync(
+		join(projectDir, ".bsmr"),
+		`${readFileSync(join(projectDir, ".bsmr"), "utf8")}\n[bsmr_re_client]\naddress = grpc://127.0.0.1:50051\ninstance_name = main\n`,
+	);
+	const compileExecutor = async (cache: string) => {
+		const { stdout } = await runBsmr(bsmr, projectDir, isolationDir, cache, ["log", "what-ran", "--format", "json"]);
+		const compiles = stdout
+			.split("\n")
+			.filter((line) => line.trim().startsWith("{"))
+			.map((line) => JSON.parse(line) as WhatRanEntry)
+			.filter((entry) => entry.identity.includes("(c_compile "));
+		assert.equal(compiles.length, 1, `expected one c_compile action, got:\n${stdout}`);
+		return compiles[0]!.reproducer.executor;
+	};
+	try {
+		await runBsmr(bsmr, projectDir, isolationDir, caches[0]!, ["build", "//:hello", "--console", "simple"]);
+		assert.equal(await compileExecutor(caches[0]!), "Local", "run 1 must compile hello.c locally");
+		await runBsmr(bsmr, projectDir, isolationDir, caches[0]!, ["clean"]);
+		await runBsmr(bsmr, projectDir, isolationDir, caches[0]!, ["kill"]);
+
+		await runBsmr(bsmr, projectDir, isolationDir, caches[1]!, ["build", "//:hello", "--console", "simple"]);
+		assert.equal(await compileExecutor(caches[1]!), "Cache", "run 2 must get hello.c's object from the remote cache");
+
+		process.stdout.write("nativelink (C compile cache): PASS (run 1 compiled locally, run 2 remote cache hit)\n");
+	} finally {
+		await runBsmr(bsmr, projectDir, isolationDir, caches[1]!, ["clean"]).catch(() => undefined);
+		await runBsmr(bsmr, projectDir, isolationDir, caches[1]!, ["kill"]).catch(() => undefined);
+	}
+}
+
+/**
  * Verify that configuring `[bsmr_re_client]` with a local-only custom platform fails with an
  * actionable error instead of silently ignoring remote configuration.
  *
@@ -417,6 +467,7 @@ async function verifyNativeLink(bsmr: string, nativelinkBin: string, root: strin
 		await verifyRoundTrip(bsmr, exampleDir, "nativelink", root);
 		await verifyDefaultPlatformCache(bsmr, exampleDir, root);
 		await verifyCommandLineConfig(bsmr, exampleDir, root);
+		await verifyCCompileCache(bsmr, root);
 		await verifyIncompatiblePlatformError(bsmr, exampleDir, root);
 	} catch (error) {
 		throw new Error(`${error instanceof Error ? error.message : String(error)}\n--- nativelink logs ---\n${server.logs()}`);
