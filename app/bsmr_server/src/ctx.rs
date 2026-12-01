@@ -502,7 +502,7 @@ impl<'a> ServerCommandContext<'a> {
             .needs_collection(daemon.local_action_cache_max_bytes)
             && let Some(cache_collection) = daemon
                 .blocking_executor
-                .execute_io_inline(move || {
+                .execute_io_inline(|| {
                     daemon.local_action_cache.collect_if_over_budget(
                         daemon.local_action_cache_max_bytes,
                         daemon.digest_config,
