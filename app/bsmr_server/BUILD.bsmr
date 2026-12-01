@@ -39,6 +39,7 @@ rust_library(
         "bsmr_build//third-party/rust:itertools",
         "bsmr_build//third-party/rust:lsp-server",
         "bsmr_build//third-party/rust:lsp-types",
+        "bsmr_build//third-party/rust:notify",
         "bsmr_build//third-party/rust:parking_lot",
         "bsmr_build//third-party/rust:pin-project",
         "bsmr_build//third-party/rust:prost",

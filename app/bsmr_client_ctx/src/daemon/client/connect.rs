@@ -777,47 +777,63 @@ async fn establish_connection_inner(
             }
             Ok(Some(bsmrd_info)) => {
                 match try_connect_existing(&bsmrd_info, &deadline, &lifecycle_lock).await {
-                    Ok(channel) => {
-                        let mut client = channel.upgrade().await?;
+                    Ok(channel) => match channel.upgrade().await {
+                        Ok(mut client) => {
+                            let reason = match constraints.satisfied(&client.constraints) {
+                                Ok(()) => return Ok(client),
+                                Err(reason) => reason,
+                            };
 
-                        let reason = match constraints.satisfied(&client.constraints) {
-                            Ok(()) => return Ok(client),
-                            Err(reason) => reason,
-                        };
-
-                        if is_nested_invocation(
-                            get_possibly_nested_invocation_daemon_uuid().as_ref(),
-                            &client.constraints,
-                        ) {
-                            match reason {
-                                ConstraintUnsatisfiedReason::TraceIo
-                                | ConstraintUnsatisfiedReason::StartupConfig => {
-                                    return Err(BsmrdConnectError::NestedConstraintMismatch {
-                                        reason,
+                            if is_nested_invocation(
+                                get_possibly_nested_invocation_daemon_uuid().as_ref(),
+                                &client.constraints,
+                            ) {
+                                match reason {
+                                    ConstraintUnsatisfiedReason::TraceIo
+                                    | ConstraintUnsatisfiedReason::StartupConfig => {
+                                        return Err(BsmrdConnectError::NestedConstraintMismatch {
+                                            reason,
+                                        }
+                                        .into());
                                     }
-                                    .into());
+                                    _ => (),
                                 }
-                                _ => (),
                             }
+
+                            events_ctx
+                                .eprintln(&format!(
+                                    "bsmr daemon constraint mismatch: {reason}; killing daemon..."
+                                ))
+                                .await?;
+
+                            deadline
+                                .run(
+                                    "sending kill command to the Bsmr daemon",
+                                    client.kill_for_constraints_mismatch(),
+                                )
+                                .await?;
+
+                            events_ctx.eprintln("Starting new bsmr daemon...").await?;
+
+                            reason.to_daemon_was_started_reason()
                         }
+                        Err(_) if lifecycle_lock.lock.daemon_is_running()? => {
+                            events_ctx
+                                .eprintln("Existing bsmr daemon is shutting down, restarting...")
+                                .await?;
 
-                        events_ctx
-                            .eprintln(&format!(
-                                "bsmr daemon constraint mismatch: {reason}; killing daemon..."
-                            ))
-                            .await?;
+                            hard_kill_until(&bsmrd_info.info, &deadline)
+                                .await
+                                .map_err(|error| BsmrdConnectError::DaemonKillFailed { error })?;
 
-                        deadline
-                            .run(
-                                "sending kill command to the Bsmr daemon",
-                                client.kill_for_constraints_mismatch(),
-                            )
-                            .await?;
+                            DaemonWasStartedReason::CouldNotConnectToDaemon
+                        }
+                        Err(_) => {
+                            events_ctx.eprintln("Starting new bsmr daemon...").await?;
 
-                        events_ctx.eprintln("Starting new bsmr daemon...").await?;
-
-                        reason.to_daemon_was_started_reason()
-                    }
+                            DaemonWasStartedReason::NoDaemonProcess
+                        }
+                    },
                     Err(reason) if lifecycle_lock.lock.daemon_is_running()? => {
                         events_ctx
                             .eprintln(&format!(

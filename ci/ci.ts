@@ -497,6 +497,10 @@ export const ci = workflow({
 					run: command({ file: "python3", args: ["test/daemon/stale.py", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify daemon exits on replaced executable",
+					run: command({ file: "python3", args: ["test/daemon/replaced_executable.py", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify file watcher overflow",
 					run: command({ file: "python3", args: ["test/watcher/overflow.py", "target/debug/bsmr"] }),
 				},

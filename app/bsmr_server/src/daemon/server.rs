@@ -122,6 +122,7 @@ use crate::active_commands::ActiveCommandStateWriter;
 use crate::clean_stale::clean_stale_command;
 use crate::ctx::ServerCommandContext;
 use crate::daemon::crash::crash;
+use crate::daemon::executable::ExecutableReplacementMonitor;
 use crate::daemon::multi_event_stream::MultiEventStream;
 use crate::daemon::server_allocative::spawn_allocative;
 use crate::daemon::state::DaemonState;
@@ -158,7 +159,7 @@ impl IdleTracker {
     /// Marks one command active until the returned lease is dropped.
     fn enter(self: &Arc<Self>) -> ActiveCommandLease {
         self.active.fetch_add(1, Ordering::AcqRel);
-        self.changed.notify_one();
+        self.changed.notify_waiters();
         ActiveCommandLease {
             tracker: self.dupe(),
         }
@@ -168,7 +169,7 @@ impl IdleTracker {
 impl Drop for ActiveCommandLease {
     fn drop(&mut self) {
         self.tracker.active.fetch_sub(1, Ordering::AcqRel);
-        self.tracker.changed.notify_one();
+        self.tracker.changed.notify_waiters();
     }
 }
 
@@ -277,6 +278,8 @@ pub(crate) struct BsmrdServerData {
     #[allocative(skip)]
     idle_tracker: Arc<IdleTracker>,
     #[allocative(skip)]
+    executable_monitor: ExecutableReplacementMonitor,
+    #[allocative(skip)]
     log_reload_handle: Arc<dyn LogConfigurationReloadHandle>,
     #[allocative(skip)]
     rt: Handle,
@@ -363,6 +366,7 @@ impl BsmrdServer {
         // Panic diagnostics retain DaemonStateData globally, so shutdown must release
         // the private runtime explicitly after the server has drained its requests.
         let namespace_cache = daemon_state.data().namespace_cache.clone();
+        let (executable_monitor, exe_changed_receiver) = ExecutableReplacementMonitor::start()?;
         let auth_token = process_info.auth_token.clone();
         let api_server = BsmrdServer(Arc::new(BsmrdServerData {
             stop_accepting_requests: AtomicBool::new(false),
@@ -381,10 +385,15 @@ impl BsmrdServer {
             cert_state,
             command_channel,
             idle_tracker: idle_tracker.dupe(),
+            executable_monitor,
             log_reload_handle,
             rt,
         }));
 
+        let exe_shutdown_task = tokio::spawn(wait_for_executable_replacement(
+            exe_changed_receiver,
+            api_server.0.dupe(),
+        ));
         let shutdown = server_shutdown_signal(
             command_receiver,
             idle_tracker,
@@ -412,6 +421,7 @@ impl BsmrdServer {
         }
 
         let result = server.await;
+        exe_shutdown_task.abort();
         tokio::task::spawn_blocking(move || namespace_cache.clear()).await?;
         result?;
 
@@ -733,10 +743,18 @@ impl BsmrdServer {
         Ok(Response::new(result_to_command_result(result)))
     }
 
-    /// Checks if the server is accepting requests.
+    /// Checks if the server is accepting requests and its executable has not been replaced.
     #[allow(clippy::result_large_err)]
     fn check_if_accepting_requests(&self) -> Result<(), Status> {
-        if self.0.stop_accepting_requests.load(Ordering::Relaxed) {
+        if !self.0.executable_monitor.check_current() {
+            self.0
+                .stop_accepting_requests
+                .store(true, Ordering::Release);
+            return Err(Status::failed_precondition(
+                "Failed to run command, `bsmrd` executable was replaced and daemon is shutting down",
+            ));
+        }
+        if self.0.stop_accepting_requests.load(Ordering::Acquire) {
             Err(Status::failed_precondition(
                 "Failed to run command, `bsmrd` is shutting down soon!",
             ))
@@ -1820,6 +1838,36 @@ async fn inactivity_timeout(
     tracing::warn!(
         "inactivity timeout elapsed ({:?}), shutting down server",
         duration
+    );
+}
+
+/// Waits for an executable replacement event, stops accepting new requests, and shuts down
+/// once all in-flight commands complete.
+async fn wait_for_executable_replacement(
+    mut exe_changed_receiver: UnboundedReceiver<()>,
+    server_data: Arc<BsmrdServerData>,
+) {
+    if exe_changed_receiver.next().await.is_none() {
+        return;
+    }
+    server_data
+        .stop_accepting_requests
+        .store(true, Ordering::Release);
+    loop {
+        let notified = server_data.idle_tracker.changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if server_data.idle_tracker.active.load(Ordering::Acquire) == 0 {
+            break;
+        }
+        notified.await;
+    }
+    server_data.daemon_shutdown.start_shutdown(
+        bsmr_data::DaemonShutdown {
+            reason: "daemon executable was replaced".to_owned(),
+            callers: Vec::new(),
+        },
+        None,
     );
 }
 
