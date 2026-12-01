@@ -105,7 +105,9 @@ async function monorepoMissingRustToolchain() {
 		["build", "crates/app"],
 		["targets", "//:monorepo"],
 		["targets", "//crates/app:"],
-		["targets", "--keep-going", "//crates/app:"],
+		["targets", "--streaming", "//crates/app:"],
+		["targets", "--show-output", "//crates/app:"],
+		["query", "//crates/app:"],
 	]) {
 		await assert.rejects(
 			run(executable, args, noRustupRoot),
@@ -117,12 +119,15 @@ async function monorepoMissingRustToolchain() {
 			},
 		);
 	}
+	const keepGoing = await run(executable, ["targets", "--streaming", "--keep-going", "//crates/app:", "//svc:"], noRustupRoot);
+	assert.ok(keepGoing.stderr.includes(expected), `targets --streaming --keep-going stderr missing toolchain message:\n${keepGoing.stderr}`);
+	assert.ok(keepGoing.stdout.includes("root//svc:bin"), `targets --streaming --keep-going stdout missing Go target:\n${keepGoing.stdout}`);
 	await run(executable, ["kill"], noRustupRoot);
 	// With rustup on PATH, Go builds still skip Rust; wildcard and explicit Rust lookups acquire 1.97.1.
 	const withRustupRoot = { ...options, cwd: directory, env: { ...env, RUSTUP_HOME: emptyRustup } };
 	assert.equal((await run(executable, ["run", "//svc:bin", "--console", "none"], withRustupRoot)).stdout, "go without rust\n");
 	assert.equal(existsSync(join(emptyRustup, "toolchains")), false, "Go builds must not install Rust toolchains");
-	await run(executable, ["build", "//crates/app:..."], withRustupRoot);
+	await run(executable, ["build", "//crates/app/..."], withRustupRoot);
 	assert.equal(existsSync(join(emptyRustup, "toolchains")), true, "first wildcard Rust build must acquire the pinned toolchain via rustup");
 	assert.equal((await run(executable, ["run", "//:monorepo", "--console", "none"], withRustupRoot)).stdout, "rust\n");
 	assert.equal((await run(executable, ["run", "crates/app", "--console", "none"], withRustupRoot)).stdout, "app\n");
