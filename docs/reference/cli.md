@@ -1133,7 +1133,7 @@ Lock, verify, and certify the dependencies in bsmr.toml
 
 ### Subcommands:
 * `verify`: Check `bsmr.lock` against the dependency checkouts on disk
-* `update`: Resolve every dependency, the only step that reads image registries, and write `bsmr.lock`
+* `update`: Resolve every dependency, the only step that reads registries and releases, and write `bsmr.lock`
 * `show`: Print locked pins for Terraform, CI and compose files to read
 * `receipt`: Create or verify an immutable release receipt
 
@@ -1157,7 +1157,7 @@ Common options are documented under [Global options](#global-options).
 
 ## `bsmr deps update`
 
-Resolve every dependency, the only step that reads image registries, and write `bsmr.lock`
+Resolve every dependency, the only step that reads registries and releases, and write `bsmr.lock`
 
 **Usage**: `bsmr deps update [OPTIONS]`
 

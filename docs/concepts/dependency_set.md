@@ -12,9 +12,10 @@ description: Cross-repository dependencies declared in bsmr.toml and pinned in b
 # Dependencies
 
 A project declares every version it depends on in `bsmr.toml`: the
-repositories it builds against, the container images it runs, and the engine
-versions its managed services run. Each dependency names one source and the
-versions the project accepts.
+repositories it builds against, the container images it runs, the engine
+versions its managed services run, and the third-party release binaries its
+builds and workflows consume. Each dependency names one source and the versions
+the project accepts.
 
 ```toml
 version = "0.4.0"
@@ -24,6 +25,8 @@ lynx = { git = "https://github.com/example/lynx", version = "^6.18" }
 web = { dir = "../web", version = "^1" }
 valkey = { image = "docker.io/valkey/valkey", version = "~8.1" }
 valkey-elasticache = { managed = "elasticache/valkey", version = "9.1" }
+terraform = { release = "hashicorp/terraform", version = "1.15.8" }
+sqruff = { release = "quarylabs/sqruff", version = "0.39.0" }
 ```
 
 | Source | What it names | Its versions |
@@ -32,11 +35,13 @@ valkey-elasticache = { managed = "elasticache/valkey", version = "9.1" }
 | `dir` | A local checkout, relative to the `bsmr.toml` that declares it | The `version` its own `bsmr.toml` declares |
 | `image` | An OCI repository, `<registry>/<path>` | Its tags, such as `8.1.12` |
 | `managed` | A managed service, such as `elasticache/valkey` | One exact version, written as the service spells it |
+| `release` | A release binary source, `<owner>/<repo>` or `<host>/<owner>/<repo>` | One exact semver version, such as `1.15.8` |
 
 Tags that are not [semver](https://semver.org) versions, with or without a
 leading `v`, are ignored. For `git`, `dir` and `image`, `version` uses Cargo's
 requirement syntax. For `managed`, `version` is the one version the service
-must run, such as `9.1`, and a range is an error. Use `dir` while developing
+must run, such as `9.1`, and a range is an error. For `release`, `version` is
+one exact semver version, and a range is an error. Use `dir` while developing
 two repositories together. A dependency that names no source or more than one
 is an error, and so are unknown keys. The top-level `version` is this
 project's own version, which a `dir` dependent checks.
@@ -44,6 +49,13 @@ project's own version, which a `dir` dependent checks.
 An `image` names its registry host. A registry on `localhost` or `127.0.0.1` is
 reached over plain HTTP, every other registry over HTTPS, and `bsmr` asks for
 anonymous pull access.
+
+A `release` names `<owner>/<repo>` (such as `hashicorp/terraform` for HashiCorp
+Releases or `quarylabs/sqruff` for GitHub Releases) or `<host>/<owner>/<repo>`,
+where `localhost` and `127.0.0.1` use plain HTTP and every other host uses
+HTTPS. `bsmr deps update` resolves all four supported execution hosts
+(`darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`) and writes each
+archive URL, SHA-256 digest and byte size to `bsmr.lock`.
 
 ## Lock
 
@@ -59,9 +71,12 @@ every requirement on the path must match. A `git` dependency cannot declare a
 `bsmr.lock` records each dependency's `kind`, source and exact version. A `git`
 entry adds its tag, commit and tree, a `dir` entry its commit and tree, an
 `image` entry its tag and the `sha256` digest of the index or manifest the tag
-named, and a `managed` entry nothing more. `bsmr deps update` is the only
-command that reads a registry: builds and `bsmr deps verify` trust the locked
-digest, which is what consumers pull by.
+named, a `release` entry each supported execution host's archive URL, `sha256`
+digest and byte size, and a `managed` entry nothing more. `bsmr deps update` is
+the only command that reads image registries or release listings: builds and
+`bsmr deps verify` trust the locked image digest, and verify the execution
+host's release archive against `bsmr.lock` in `~/.bsmr/http-v1`, failing closed
+on any digest or size mismatch.
 
 ```console
 bsmr deps verify
@@ -108,7 +123,8 @@ bsmr deps show valkey --json
 ```
 
 Every value is a string, which is the shape Terraform's `external` data source
-requires:
+requires. For a `release` dependency, `bsmr deps show --json` selects the
+execution host's `os`, `arch`, `url`, `sha256` and `size` (as a decimal string).
 
 ```hcl
 data "external" "valkey_engine" {

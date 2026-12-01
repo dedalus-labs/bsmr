@@ -9,13 +9,16 @@
 //!
 //! A project's `bsmr.toml` names each dependency's source and the versions it
 //! accepts: a Git URL or an OCI repository whose tags are versions, a local
-//! checkout directory, or a managed service that runs one exact version.
-//! `bsmr deps update` picks the newest matching tag of each Git and image
-//! source, reads each directory's own `bsmr.toml`, and writes every exact pin
-//! to `bsmr.lock`. Builds verify that lock before analysis, fetch a locked Git
-//! commit that is missing from the cache, never contact a registry, and never
-//! choose a newer version. Other tools read pins with `bsmr deps show`. A
-//! release receipt certifies one verified lock and the artifacts built from it.
+//! checkout directory, a managed service that runs one exact version, or a
+//! third-party release binary pinned to one exact version. `bsmr deps update`
+//! picks the newest matching tag of each Git and image source, resolves every
+//! supported host archive of each release, reads each directory's own
+//! `bsmr.toml`, and writes every exact pin to `bsmr.lock`. Builds verify that
+//! lock before analysis, fetch a locked Git commit or execution-host release
+//! archive that is missing from the cache, fail closed on digest mismatch,
+//! never contact a registry, and never choose a newer version. Other tools read
+//! pins with `bsmr deps show`. A release receipt certifies one verified lock
+//! and the artifacts built from it.
 
 mod git;
 mod kinds;
@@ -23,6 +26,7 @@ mod lock;
 mod manifest;
 mod oci;
 mod receipt;
+mod release;
 mod resolve;
 
 use sha2::Digest;
@@ -30,6 +34,7 @@ use sha2::Sha256;
 
 pub use self::lock::DependencyLock;
 pub use self::lock::LockedDependency;
+pub use self::lock::ReleaseArchive;
 pub use self::manifest::Dependency;
 pub use self::manifest::ProjectManifest;
 pub use self::manifest::Source;
@@ -119,7 +124,9 @@ pub enum DependencySetError {
     },
 
     /// A dependency names no source or more than one.
-    #[error("dependency `{name}` must name exactly one of `dir`, `git`, `image` or `managed`")]
+    #[error(
+        "dependency `{name}` must name exactly one of `dir`, `git`, `image`, `managed` or `release`"
+    )]
     SourceCount { name: String },
 
     /// A `version` that is not a semver requirement.
@@ -139,6 +146,13 @@ pub enum DependencySetError {
     )]
     InexactManagedVersion { name: String, version: String },
 
+    /// A release dependency names a range or invalid version instead of one exact semver version.
+    #[error(
+        "release dependency `{name}` has version `{version}`; a release version must be one exact \
+         semver version, such as `1.15.8`"
+    )]
+    InexactReleaseVersion { name: String, version: String },
+
     /// An `image` that does not start with its registry host.
     #[error("image dependency `{name}` names `{image}`; {reason}")]
     InvalidImage {
@@ -147,9 +161,43 @@ pub enum DependencySetError {
         reason: String,
     },
 
+    /// A `release` source that is not `<owner>/<repo>` or `<host>/<owner>/<repo>`.
+    #[error("release dependency `{name}` names `{release}`; {reason}")]
+    InvalidRelease {
+        name: String,
+        release: String,
+        reason: String,
+    },
+
     /// A registry request failed or answered outside the distribution API.
     #[error("registry request for `{repository}` failed: {message}")]
     Registry { repository: String, message: String },
+
+    /// A release API or archive download failed.
+    #[error("release request for `{release}` failed: {message}")]
+    Release { release: String, message: String },
+
+    /// A downloaded or cached release archive did not match `bsmr.lock`.
+    #[error(
+        "release `{name}` archive `{url}` failed verification: expected {expected_sha256} \
+         ({expected_size} bytes), got {actual_sha256} ({actual_size} bytes); run `bsmr deps update` \
+         if the upstream release changed intentionally"
+    )]
+    ArchiveMismatch {
+        name: String,
+        url: String,
+        expected_sha256: String,
+        actual_sha256: String,
+        expected_size: u64,
+        actual_size: u64,
+    },
+
+    /// The execution host is not one of the supported release platforms.
+    #[error(
+        "execution host `{os}/{arch}` is not supported for release pins; supported hosts are \
+         darwin/amd64, darwin/arm64, linux/amd64, linux/arm64"
+    )]
+    UnsupportedHost { os: String, arch: String },
 
     /// A Git dependency declares a `dir` dependency, which exists only on its author's machine.
     #[error("Git dependency `{parent}` declares `{name}` by `dir`; it must use `git`")]

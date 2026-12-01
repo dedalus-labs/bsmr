@@ -134,6 +134,9 @@ fn resolve_with(root: &Path, pinning: Pinning<'_>) -> Result<Resolution, Depende
                 kinds::resolve_image(&requirement, repository, pinning, &found)?
             }
             Source::Managed(service) => kinds::resolve_managed(&requirement, service, &found)?,
+            Source::Release(source) => {
+                kinds::resolve_release(&requirement, source, pinning, &found)?
+            }
         };
         pending.extend(children);
         if let Some(next) = next {
@@ -196,6 +199,9 @@ fn accepts(
 ) -> Result<bool, DependencySetError> {
     match locked {
         LockedDependency::Managed { version, .. } => Ok(&requirement.dependency.version == version),
+        LockedDependency::Release { version, .. } => {
+            Ok(requirement.dependency.exact_version(&requirement.name)? == *version)
+        }
         LockedDependency::Git { version, .. }
         | LockedDependency::Dir { version, .. }
         | LockedDependency::Image { version, .. } => Ok(requirement

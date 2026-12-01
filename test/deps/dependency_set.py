@@ -8,11 +8,14 @@
 import hashlib
 import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.request
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 SOURCE_COMMIT = "1" * 40
@@ -229,7 +232,9 @@ def verify_local_dependencies(cli: CliRunner, workspace: Path) -> None:
     ):
         manifest.write_text(declared + entry)
         rejected = cli.run("deps", "update", expect_ok=False)
-        assert "exactly one of `dir`, `git`, `image` or `managed`" in rejected.stderr, rejected.stderr
+        assert "exactly one of `dir`, `git`, `image`, `managed` or `release`" in rejected.stderr, (
+            rejected.stderr
+        )
     manifest.write_text(declared + 'extra = { git = "--upload-pack=touch", version = "*" }\n')
     option = cli.run("deps", "update", expect_ok=False)
     assert "starting with `-`" in option.stderr, option.stderr
@@ -534,6 +539,281 @@ def verify_images_and_managed(cli: CliRunner, workspace: Path) -> None:
         )
 
 
+def current_host() -> tuple[str, str]:
+    """Return the execution host as `(os, arch)` in lockfile spelling."""
+    os_name = {"Darwin": "darwin", "Linux": "linux"}[platform.system()]
+    arch_name = {"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}[
+        platform.machine().lower()
+    ]
+    return (os_name, arch_name)
+
+
+class LocalReleaseServer:
+    """Local HTTP server serving GitHub- and HashiCorp-style release JSON and host archives."""
+
+    HOSTS: tuple[tuple[str, str], ...] = (
+        ("darwin", "amd64"),
+        ("darwin", "arm64"),
+        ("linux", "amd64"),
+        ("linux", "arm64"),
+    )
+
+    def __init__(self) -> None:
+        self.payloads: dict[str, bytes] = {}
+        self.downloads: list[str] = []
+        self.stopped = False
+        for os_name, arch_name in self.HOSTS:
+            self.payloads[f"tool-{os_name}-{arch_name}.tar.gz"] = (
+                f"tool-binary-{os_name}-{arch_name}\n".encode()
+            )
+            self.payloads[f"terraform_1.15.8_{os_name}_{arch_name}.zip"] = (
+                f"terraform-binary-{os_name}-{arch_name}\n".encode()
+            )
+        parent = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                parent.handle_get(handler=self)
+
+            def log_message(self, format: str, *args: str | int) -> None:
+                return
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = self.server.server_address[1]
+        self.host = f"127.0.0.1:{port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def handle_get(self, *, handler: BaseHTTPRequestHandler) -> None:
+        """Serve release JSON metadata or an archive payload for one GET request."""
+        if handler.path == "/repos/acme/tool/releases/tags/v1.2.3":
+            self.send_bytes(
+                handler=handler, body=self.github_json(), content_type="application/json"
+            )
+            return
+        if handler.path == "/terraform/1.15.8/index.json":
+            self.send_bytes(
+                handler=handler, body=self.hashicorp_json(), content_type="application/json"
+            )
+            return
+        if handler.path.startswith("/downloads/"):
+            filename = handler.path.removeprefix("/downloads/")
+            payload = self.payloads.get(filename)
+            if payload is not None:
+                self.downloads.append(filename)
+                self.send_bytes(
+                    handler=handler, body=payload, content_type="application/octet-stream"
+                )
+                return
+        handler.send_response(404)
+        handler.end_headers()
+
+    def send_bytes(
+        self, *, handler: BaseHTTPRequestHandler, body: bytes, content_type: str
+    ) -> None:
+        """Write a 200 response with exact content length."""
+        handler.send_response(200)
+        handler.send_header("Content-Type", content_type)
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    def github_json(self) -> bytes:
+        """Build a GitHub Releases API response covering all supported hosts plus noise assets."""
+        assets: list[dict[str, str | int]] = [
+            {
+                "name": "tool-windows-amd64.zip",
+                "browser_download_url": f"http://{self.host}/downloads/tool-windows-amd64.zip",
+                "size": 10,
+                "digest": "sha256:" + "a" * 64,
+            }
+        ]
+        for os_name, arch_name in self.HOSTS:
+            filename = f"tool-{os_name}-{arch_name}.tar.gz"
+            body = self.payloads[filename]
+            digest = "sha256:" + hashlib.sha256(body).hexdigest()
+            assets.append(
+                {
+                    "name": filename,
+                    "browser_download_url": f"http://{self.host}/downloads/{filename}",
+                    "size": len(body),
+                    "digest": digest,
+                }
+            )
+            assets.append(
+                {
+                    "name": f"{filename}.sha256",
+                    "browser_download_url": f"http://{self.host}/downloads/{filename}.sha256",
+                    "size": 90,
+                    "digest": "sha256:" + "b" * 64,
+                }
+            )
+        return json.dumps({"tag_name": "v1.2.3", "assets": assets}).encode()
+
+    def hashicorp_json(self) -> bytes:
+        """Build a HashiCorp Releases index.json covering all supported hosts."""
+        builds = [
+            {
+                "os": os_name,
+                "arch": arch_name,
+                "filename": f"terraform_1.15.8_{os_name}_{arch_name}.zip",
+                "url": f"http://{self.host}/downloads/terraform_1.15.8_{os_name}_{arch_name}.zip",
+            }
+            for os_name, arch_name in self.HOSTS
+        ]
+        return json.dumps({"name": "terraform", "version": "1.15.8", "builds": builds}).encode()
+
+    def stop(self) -> None:
+        """Shut down the local HTTP server once."""
+        if self.stopped:
+            return
+        self.stopped = True
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def kill_daemon(runner: CliRunner) -> None:
+    """Stop the daemon for `runner.root`, ignoring errors during cleanup."""
+    subprocess.run(
+        [runner.binary, "kill"],
+        cwd=runner.root,
+        env=runner.env,
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def verify_tampered_release_archive(
+    *, cli: CliRunner, project: Path, workspace: Path, tool_sha256: str
+) -> None:
+    """A tampered archive fails `deps verify` and `build` closed without entering `http-v1`."""
+    tamper_home = workspace / "release-tamper-home"
+    tamper_home.mkdir()
+    tamper_env = dict(
+        cli.env,
+        HOME=str(tamper_home),
+        BSMR_HTTP_CACHE_DIR=str(tamper_home / ".bsmr" / "http-v1"),
+    )
+    tamper = CliRunner(binary=cli.binary, root=project, env=tamper_env)
+    try:
+        failed = tamper.run("deps", "verify", expect_ok=False)
+        assert "failed verification" in failed.stderr, failed.stderr
+        built = tamper.run("build", "//:ok", expect_ok=False)
+        assert "failed verification" in built.stderr, built.stderr
+        tool_hex = tool_sha256.removeprefix("sha256:")
+        cached = tamper_home / ".bsmr" / "http-v1" / "sha256" / tool_hex[:2] / tool_hex
+        assert not cached.exists(), cached
+    finally:
+        kill_daemon(tamper)
+
+
+def verify_release_cache_and_tamper(
+    *,
+    cli: CliRunner,
+    project: Path,
+    workspace: Path,
+    server: LocalReleaseServer,
+    tool_sha256: str,
+) -> None:
+    """Verify host-only download, fail-closed tampering, offline cache reuse, and receipt."""
+    host_os, host_arch = current_host()
+    host_tool_file = f"tool-{host_os}-{host_arch}.tar.gz"
+    host_tf_file = f"terraform_1.15.8_{host_os}_{host_arch}.zip"
+    server.downloads.clear()
+    fresh_home = workspace / "release-home"
+    fresh_home.mkdir()
+    fresh_env = dict(
+        cli.env,
+        HOME=str(fresh_home),
+        BSMR_HTTP_CACHE_DIR=str(fresh_home / ".bsmr" / "http-v1"),
+    )
+    fresh = CliRunner(binary=cli.binary, root=project, env=fresh_env)
+    try:
+        fresh.run("deps", "verify")
+        fresh.run("build", "//:ok")
+        assert set(server.downloads) == {host_tool_file, host_tf_file}, server.downloads
+
+        server.payloads[host_tool_file] = b"tampered-release-bytes\n"
+        verify_tampered_release_archive(
+            cli=cli, project=project, workspace=workspace, tool_sha256=tool_sha256
+        )
+
+        # Warm verified cache continues to pass offline after the server stops.
+        server.stop()
+        fresh.run("deps", "verify")
+        fresh.run("build", "//:ok")
+        receipt = project / "release-receipt.json"
+        fresh.run(*receipt_args(project), "--output", str(receipt))
+        fresh.run("deps", "receipt", "verify", str(receipt))
+    finally:
+        kill_daemon(fresh)
+
+
+def verify_release_dependency(cli: CliRunner, workspace: Path) -> None:
+    """Lock all release hosts, pick the execution host, verify digests, and fail on tampering."""
+    server = LocalReleaseServer()
+    project = workspace / "releaseapp"
+    project.mkdir()
+    host_os, host_arch = current_host()
+    app = CliRunner(binary=cli.binary, root=project, env=cli.env)
+    try:
+        for name in ("ok.bzl", "BUILD.bsmr"):
+            (project / name).write_text((cli.root / name).read_text())
+        manifest = project / "bsmr.toml"
+        declared = (
+            'version = "0.1.0"\n\n[deps]\n'
+            f'tool = {{ release = "{server.host}/acme/tool", version = "1.2.3" }}\n'
+            f'terraform = {{ release = "{server.host}/hashicorp/terraform", version = "1.15.8" }}\n'
+        )
+        manifest.write_text(declared)
+        app.run("init")
+        updated = json.loads(app.run("deps", "update", "--json").stdout)
+        locked = {entry["name"]: entry for entry in updated["lock"]["deps"]}
+        assert len(locked["tool"]["archives"]) == 4, locked["tool"]
+        assert len(locked["terraform"]["archives"]) == 4, locked["terraform"]
+
+        shown = json.loads(app.run("deps", "show", "--json").stdout)
+        assert {entry["name"]: entry["kind"] for entry in shown} == {
+            "terraform": "release",
+            "tool": "release",
+        }, shown
+        tool_pin = json.loads(app.run("deps", "show", "tool", "--json").stdout)
+        tf_pin = json.loads(app.run("deps", "show", "terraform", "--json").stdout)
+        host_tool_file = f"tool-{host_os}-{host_arch}.tar.gz"
+        host_tf_file = f"terraform_1.15.8_{host_os}_{host_arch}.zip"
+        assert tool_pin["os"] == host_os, tool_pin
+        assert tool_pin["arch"] == host_arch, tool_pin
+        assert tool_pin["url"].endswith(host_tool_file), tool_pin
+        assert tool_pin["size"] == str(len(server.payloads[host_tool_file])), tool_pin
+        assert tf_pin["url"].endswith(host_tf_file), tf_pin
+        assert all(isinstance(v, str) for v in {**tool_pin, **tf_pin}.values())
+
+        verify_release_cache_and_tamper(
+            cli=cli,
+            project=project,
+            workspace=workspace,
+            server=server,
+            tool_sha256=tool_pin["sha256"],
+        )
+
+        for entry, message in (
+            ('bad = { release = "acme/tool", version = "^1.2" }\n', "one exact semver"),
+            ('bad = { release = "tool", version = "1.2.3" }\n', "`<owner>/<repo>`"),
+            (
+                'bad = { release = "acme/tool", git = "file:///x", version = "1.2.3" }\n',
+                "exactly one of",
+            ),
+        ):
+            manifest.write_text(declared + entry)
+            rejected = app.run("deps", "update", expect_ok=False)
+            assert message in rejected.stderr, rejected.stderr
+        manifest.write_text(declared)
+    finally:
+        server.stop()
+        kill_daemon(app)
+
+
 def main() -> None:
     """Run every dependency qualification check against one bsmr binary."""
     binary = str(Path(sys.argv[1]).resolve())
@@ -551,8 +831,9 @@ def main() -> None:
             verify_local_dependencies(cli, workspace)
             verify_git_dependency(cli, workspace)
             verify_images_and_managed(cli, workspace)
+            verify_release_dependency(cli, workspace)
             print(
-                "PASS: dir, git, image and managed locks, versions, one source per name, "
+                "PASS: dir, git, image, managed and release locks, versions, one source per name, "
                 "build gate, deps show, receipts"
             )
         finally:

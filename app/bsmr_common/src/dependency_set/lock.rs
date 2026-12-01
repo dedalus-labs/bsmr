@@ -24,6 +24,22 @@ use super::validate_git_object;
 use super::validate_managed_version;
 use super::validate_sha256_digest;
 
+/// One execution-host archive for a pinned third-party release binary.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseArchive {
+    /// Execution operating system (`darwin` or `linux`).
+    pub os: String,
+    /// Execution architecture (`amd64` or `arm64`).
+    pub arch: String,
+    /// Download URL for this execution host's archive or binary.
+    pub url: String,
+    /// Content digest (`sha256:<64 lowercase hex>`).
+    pub sha256: String,
+    /// Exact byte length of the downloaded archive.
+    pub size: u64,
+}
+
 /// What one dependency resolved to, tagged by its kind.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
@@ -78,6 +94,17 @@ pub enum LockedDependency {
         /// Managed service, such as `elasticache/valkey`.
         service: String,
     },
+    /// A third-party release binary pinned per supported execution host.
+    Release {
+        /// Dependency name from `bsmr.toml`.
+        name: String,
+        /// Exact release version from `bsmr.toml`.
+        version: semver::Version,
+        /// Release source, such as `hashicorp/terraform` or `quarylabs/sqruff`.
+        release: String,
+        /// Archives for every supported execution host, sorted by `(os, arch)`.
+        archives: Vec<ReleaseArchive>,
+    },
 }
 
 impl LockedDependency {
@@ -88,7 +115,8 @@ impl LockedDependency {
             Self::Git { name, .. }
             | Self::Dir { name, .. }
             | Self::Image { name, .. }
-            | Self::Managed { name, .. } => name,
+            | Self::Managed { name, .. }
+            | Self::Release { name, .. } => name,
         }
     }
 
@@ -96,14 +124,15 @@ impl LockedDependency {
     #[must_use]
     pub fn version(&self) -> String {
         match self {
-            Self::Git { version, .. } | Self::Dir { version, .. } | Self::Image { version, .. } => {
-                version.to_string()
-            }
+            Self::Git { version, .. }
+            | Self::Dir { version, .. }
+            | Self::Image { version, .. }
+            | Self::Release { version, .. } => version.to_string(),
             Self::Managed { version, .. } => version.clone(),
         }
     }
 
-    /// Names the source: the directory, URL, repository or service.
+    /// Names the source: the directory, URL, repository, service or release.
     #[must_use]
     pub fn location(&self) -> &str {
         match self {
@@ -111,6 +140,7 @@ impl LockedDependency {
             Self::Dir { dir, .. } => dir,
             Self::Image { repository, .. } => repository,
             Self::Managed { service, .. } => service,
+            Self::Release { release, .. } => release,
         }
     }
 
@@ -121,8 +151,18 @@ impl LockedDependency {
             Self::Image {
                 repository, digest, ..
             } => Some(format!("{repository}@{digest}")),
-            Self::Git { .. } | Self::Dir { .. } | Self::Managed { .. } => None,
+            Self::Git { .. } | Self::Dir { .. } | Self::Managed { .. } | Self::Release { .. } => {
+                None
+            }
         }
+    }
+
+    /// Returns the archive matching the current execution host for a `release` dependency.
+    pub fn host_archive(&self) -> Result<Option<&ReleaseArchive>, DependencySetError> {
+        let Self::Release { name, archives, .. } = self else {
+            return Ok(None);
+        };
+        super::release::host_archive(name, archives).map(Some)
     }
 
     /// Describes the pin in one line for humans.
@@ -150,6 +190,12 @@ impl LockedDependency {
             Self::Managed {
                 version, service, ..
             } => format!("managed {service} {version}"),
+            Self::Release {
+                version,
+                release,
+                archives,
+                ..
+            } => format!("release {release} {version} ({} hosts)", archives.len()),
         }
     }
 
@@ -182,6 +228,19 @@ impl LockedDependency {
                 validate_sha256_digest("image digest", digest)
             }
             Self::Managed { version, .. } => validate_managed_version(self.name(), version),
+            Self::Release {
+                name,
+                release,
+                archives,
+                ..
+            } => validate_release_lock(name, release, archives),
+        }
+    }
+
+    /// Canonicalizes any nested collections so lock identity ignores ordering.
+    fn canonicalize(&mut self) {
+        if let Self::Release { archives, .. } = self {
+            archives.sort_by(|a, b| (&a.os, &a.arch).cmp(&(&b.os, &b.arch)));
         }
     }
 
@@ -212,6 +271,9 @@ pub struct DependencyLock {
 impl DependencyLock {
     /// Builds a canonical lock from resolved dependencies.
     pub fn new(mut deps: Vec<LockedDependency>) -> Result<Self, DependencySetError> {
+        for dep in &mut deps {
+            dep.canonicalize();
+        }
         deps.sort_by(|a, b| a.name().cmp(b.name()));
         let lock = Self {
             schema: SCHEMA_VERSION,
@@ -304,4 +366,45 @@ impl DependencyLock {
             .map_err(|e| io("replace", e.error))?;
         Ok(())
     }
+}
+
+/// Validates a locked release's source, URLs, digests, sizes, and execution-host coverage.
+fn validate_release_lock(
+    name: &str,
+    release: &str,
+    archives: &[ReleaseArchive],
+) -> Result<(), DependencySetError> {
+    super::release::validate_source(name, release)?;
+    let mut seen = BTreeSet::new();
+    for archive in archives {
+        let pair = (archive.os.as_str(), archive.arch.as_str());
+        if !super::release::SUPPORTED_HOSTS.contains(&pair) {
+            return Err(DependencySetError::InvalidLock(format!(
+                "release `{name}` lists unsupported host `{}/{}`",
+                archive.os, archive.arch
+            )));
+        }
+        if !seen.insert(pair) {
+            return Err(DependencySetError::InvalidLock(format!(
+                "release `{name}` has duplicate archive for `{}/{}`",
+                archive.os, archive.arch
+            )));
+        }
+        super::release::validate_archive_url(name, &archive.url)?;
+        validate_sha256_digest("release archive sha256", &archive.sha256)?;
+        if archive.size == 0 {
+            return Err(DependencySetError::InvalidLock(format!(
+                "release `{name}` archive for `{}/{}` has zero size",
+                archive.os, archive.arch
+            )));
+        }
+    }
+    for &(os, arch) in &super::release::SUPPORTED_HOSTS {
+        if !seen.contains(&(os, arch)) {
+            return Err(DependencySetError::InvalidLock(format!(
+                "release `{name}` is missing archive for supported host `{os}/{arch}`"
+            )));
+        }
+    }
+    Ok(())
 }

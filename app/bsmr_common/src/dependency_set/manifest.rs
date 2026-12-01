@@ -34,7 +34,10 @@ pub struct Dependency {
     /// Managed service, such as `elasticache/valkey`, that must run `version`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub managed: Option<String>,
-    /// A semver requirement, except for `managed`, where it is the one version the service runs.
+    /// Third-party release binary source, such as `hashicorp/terraform` or `quarylabs/sqruff`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+    /// A semver requirement, or an exact version for `managed` and `release`.
     pub version: String,
 }
 
@@ -49,16 +52,19 @@ pub enum Source<'a> {
     Image(&'a str),
     /// A managed service.
     Managed(&'a str),
+    /// A third-party release binary source.
+    Release(&'a str),
 }
 
 impl Dependency {
-    /// Returns the one non-empty source among `dir`, `git`, `image` and `managed`.
+    /// Returns the one non-empty source among `dir`, `git`, `image`, `managed` and `release`.
     pub fn source(&self, name: &str) -> Result<Source<'_>, DependencySetError> {
         let sources = [
             present(&self.dir).map(Source::Dir),
             present(&self.git).map(Source::Git),
             present(&self.image).map(Source::Image),
             present(&self.managed).map(Source::Managed),
+            present(&self.release).map(Source::Release),
         ];
         let mut named = sources.into_iter().flatten();
         let (Some(source), None) = (named.next(), named.next()) else {
@@ -87,10 +93,24 @@ impl Dependency {
         })
     }
 
+    /// Parses `version` as the exact semver version a `release` dependency pins.
+    pub fn exact_version(&self, name: &str) -> Result<semver::Version, DependencySetError> {
+        semver::Version::parse(&self.version).map_err(|_| {
+            DependencySetError::InexactReleaseVersion {
+                name: name.to_owned(),
+                version: self.version.clone(),
+            }
+        })
+    }
+
     /// Validates every field this dependency's source uses.
     fn validate(&self, name: &str) -> Result<(), DependencySetError> {
         match self.source(name)? {
             Source::Managed(_) => super::validate_managed_version(name, &self.version),
+            Source::Release(release) => {
+                super::release::validate_source(name, release)?;
+                self.exact_version(name).map(drop)
+            }
             Source::Dir(_) | Source::Git(_) | Source::Image(_) => self.requirement(name).map(drop),
         }
     }

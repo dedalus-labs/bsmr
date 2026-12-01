@@ -40,7 +40,7 @@ enum DepsSubcommand {
     /// Check `bsmr.lock` against the dependency checkouts on disk.
     Verify(DepsOutputOptions),
 
-    /// Resolve every dependency, the only step that reads image registries, and write `bsmr.lock`.
+    /// Resolve every dependency, the only step that reads registries and releases, and write `bsmr.lock`.
     Update(DepsUpdateCommand),
 
     /// Print locked pins for Terraform, CI and compose files to read.
@@ -179,8 +179,30 @@ fn run_show(root: &Path, cmd: &DepsShowCommand) -> bsmr_error::Result<()> {
 }
 
 /// Returns one entry as a flat object of strings, the shape Terraform's `external` data source
-/// requires, with `reference` added for images.
+/// requires, with `reference` added for images and the execution host's archive for releases.
 fn show_value(dep: &LockedDependency) -> bsmr_error::Result<serde_json::Value> {
+    if let LockedDependency::Release {
+        name,
+        version,
+        release,
+        ..
+    } = dep
+    {
+        let archive = dep.host_archive()?.ok_or_else(|| {
+            DependencySetError::InvalidLock(format!("release `{name}` has no host archive"))
+        })?;
+        return Ok(serde_json::json!({
+            "kind": "release",
+            "name": name,
+            "version": version.to_string(),
+            "release": release,
+            "os": archive.os,
+            "arch": archive.arch,
+            "url": archive.url,
+            "sha256": archive.sha256,
+            "size": archive.size.to_string(),
+        }));
+    }
     let mut value = serde_json::to_value(dep)?;
     if let (Some(reference), Some(object)) = (dep.reference(), value.as_object_mut()) {
         object.insert("reference".to_owned(), serde_json::Value::String(reference));

@@ -16,6 +16,7 @@ use super::git::Checkout;
 use super::git::GitCache;
 use super::git::read_checkout;
 use super::oci::newest_image;
+use super::release;
 use super::resolve::Base;
 use super::resolve::Found;
 use super::resolve::Pinning;
@@ -202,6 +203,61 @@ pub(super) fn resolve_managed(
         name: requirement.name.clone(),
         version: requirement.dependency.version.clone(),
         service: service.to_owned(),
+    };
+    Ok((
+        Some(found_entry(requirement, locked, identity, false)),
+        Vec::new(),
+    ))
+}
+
+/// Resolves a third-party release binary. `update` records every supported host's archive;
+/// `verify` and builds download (if uncached) and verify the execution host's archive.
+pub(super) fn resolve_release(
+    requirement: &Requirement,
+    source: &str,
+    pinning: Pinning<'_>,
+    found: &BTreeMap<String, Found>,
+) -> Result<Step, DependencySetError> {
+    let identity = format!("release {source}");
+    if seen_before(requirement, &identity, found)? {
+        return Ok((None, Vec::new()));
+    }
+    let declared_version = requirement.dependency.exact_version(&requirement.name)?;
+    let locked = match pinning {
+        Pinning::Newest => {
+            let archives = release::resolve_release(&requirement.name, source, &declared_version)?;
+            LockedDependency::Release {
+                name: requirement.name.clone(),
+                version: declared_version,
+                release: source.to_owned(),
+                archives,
+            }
+        }
+        Pinning::Locked(lock) => {
+            let locked = locked_entry(
+                lock,
+                &requirement.name,
+                &identity,
+                |entry| matches!(entry, LockedDependency::Release { release: locked, .. } if locked == source),
+            )?;
+            let LockedDependency::Release {
+                version, archives, ..
+            } = locked
+            else {
+                unreachable!("`locked_entry` returned the release entry it was asked for");
+            };
+            if *version != declared_version {
+                return Err(DependencySetError::StaleLock {
+                    reason: format!(
+                        "`{}` is locked at version {version}, but `bsmr.toml` declares {declared_version}",
+                        requirement.name
+                    ),
+                });
+            }
+            let host = release::host_archive(&requirement.name, archives)?;
+            release::verify_host_archive(&requirement.name, host)?;
+            locked.clone()
+        }
     };
     Ok((
         Some(found_entry(requirement, locked, identity, false)),
