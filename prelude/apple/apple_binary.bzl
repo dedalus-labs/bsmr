@@ -78,7 +78,7 @@ load(
     "LinkableGraph",
 )
 load("@prelude//utils:arglike.bzl", "ArgLike")
-load("@prelude//utils:utils.bzl", "filter_and_map_idx", "map_val")
+load("@prelude//utils:utils.bzl", "filter_and_map_idx", "map_val", "value_or")
 load(":apple_bundle_types.bzl", "AppleBundleLinkerMapInfo", "AppleMinDeploymentVersionInfo")
 load(":apple_bundle_utility.bzl", "get_bundle_infos_from_graph", "merge_bundle_linker_maps_info")
 load(":apple_code_signing_types.bzl", "AppleEntitlementsInfo")
@@ -343,7 +343,7 @@ def _get_bridging_header_flags(ctx: AnalysisContext) -> list[ArgLike]:
         # We need to expose private headers to swift-compile action, in case something is imported to bridging header.
         cxx_toolchain_info = get_cxx_toolchain_info(ctx)
         header_mode = map_val(HeaderMode, getattr(ctx.attrs, "header_mode", None))
-        allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs)
+        allow_cache_upload = value_or(cxx_attrs_get_allow_cache_upload(ctx.attrs), False)
         uses_content_based_paths = get_uses_content_based_paths(ctx)
         header_root = prepare_headers(
             ctx.actions,

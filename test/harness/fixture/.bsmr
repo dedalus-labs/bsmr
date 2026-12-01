@@ -11,7 +11,6 @@ digest_algorithms = SHA256
 
 [bsmr_re_client]
 address = grpc://nativelink:50051
-tls = false
 instance_name = main
 # Force both BatchRead/UpdateBlobs (<64 KiB) and ByteStream streaming (>=64 KiB).
 max_total_batch_size = 65536
