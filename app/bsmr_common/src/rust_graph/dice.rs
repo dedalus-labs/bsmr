@@ -36,6 +36,7 @@ use super::selection::Selection;
 use super::snapshot;
 use super::toolchain::ResolvedToolchain;
 use super::toolchain::RustToolchain;
+use super::toolchain::install_toolchain;
 use super::unsupported;
 use crate::file_ops::dice::DiceFileComputations;
 use crate::file_ops::error::FileReadErrorContext;
@@ -124,7 +125,7 @@ impl RustSnapshot {
     fn require_toolchain(&self, workspace_rel: &str) -> bsmr_error::Result<RustToolchain> {
         match self.resolve_toolchain(workspace_rel)? {
             ResolvedToolchain::Installed(toolchain) => Ok(toolchain),
-            ResolvedToolchain::Missing(channel) => {
+            ResolvedToolchain::Missing { channel, .. } => {
                 Err(super::RustGraphError::MissingToolchain(channel).into())
             }
         }
@@ -270,6 +271,87 @@ impl RustSnapshotKey {
     }
 }
 
+/// Controls whether resolving a Cargo workspace installs a missing pinned Rust toolchain.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    PartialEq,
+    allocative::Allocative,
+    derive_more::Display,
+    Pagable
+)]
+pub enum RustToolchainPolicy {
+    /// Skip Rust targets when the pinned toolchain is absent so non-Rust targets in the package load.
+    Lazy,
+    /// Acquire and verify the pinned toolchain through `rustup` when `rustup` is on `PATH`.
+    Acquire,
+}
+
+/// Deduplicates installing a missing pinned Rust toolchain across concurrent DICE evaluations.
+#[derive(
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    PartialEq,
+    allocative::Allocative,
+    derive_more::Display,
+    Pagable
+)]
+#[display("EnsureRustToolchainKey({}, {})", _0, _1)]
+#[pagable_typetag(dice::DiceKeyDyn)]
+struct EnsureRustToolchainKey(String, String);
+
+#[async_trait]
+impl Key for EnsureRustToolchainKey {
+    type Value = bsmr_error::Result<()>;
+
+    /// Installs and verifies the pinned release once per host toolchain state.
+    async fn compute(
+        &self,
+        ctx: &mut DiceComputations,
+        _cancellations: &CancellationContext,
+    ) -> Self::Value {
+        let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
+        install_toolchain(&self.0, &self.1).await
+    }
+
+    /// Reuse successful installation within the same installed-toolchain snapshot.
+    fn equality(x: &Self::Value, y: &Self::Value) -> bool {
+        x.is_ok() && y.is_ok()
+    }
+
+    /// Never cache toolchain installation errors across commands.
+    fn validity(x: &Self::Value) -> bool {
+        x.is_ok()
+    }
+
+    /// Persist successful marker values through DICE.
+    fn value_serialize() -> impl ValueSerialize<Value = Self::Value> {
+        OkPagableValueSerialize::<Self::Value>::new()
+    }
+}
+
+/// Ensures the pinned Rust toolchain for `workspace_rel` is installed, acquiring via `rustup` if on `PATH`.
+async fn ensure_toolchain(
+    ctx: &mut DiceComputations<'_>,
+    captured: &RustSnapshot,
+    workspace_rel: &str,
+) -> bsmr_error::Result<RustToolchain> {
+    let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
+    match captured.resolve_toolchain(workspace_rel)? {
+        ResolvedToolchain::Installed(toolchain) => Ok(toolchain),
+        ResolvedToolchain::Missing { channel, host } => {
+            ctx.compute(&EnsureRustToolchainKey(channel, host.to_owned()))
+                .await??;
+            captured.require_toolchain(workspace_rel)
+        }
+    }
+}
+
 /// Cached Cargo workspace resolution, or the missing pinned toolchain channel that prevented it.
 #[derive(Debug, Eq, PartialEq, allocative::Allocative, Pagable)]
 enum RustGraph {
@@ -297,10 +379,10 @@ pub enum RustBuildFile {
     derive_more::Display,
     Pagable
 )]
-#[display("RustGraphKey({}, {})", _0, _1)]
+#[display("RustGraphKey({}, {}, {})", _0, _1, _2)]
 #[pagable_typetag(dice::DiceKeyDyn)]
 /// Cache identity for one Cargo workspace root within a cell.
-struct RustGraphKey(CellName, String);
+struct RustGraphKey(CellName, String, RustToolchainPolicy);
 
 #[async_trait]
 impl Key for RustGraphKey {
@@ -313,12 +395,17 @@ impl Key for RustGraphKey {
         _cancellations: &CancellationContext,
     ) -> Self::Value {
         let captured = ctx.compute(&RustSnapshotKey(self.0)).await??;
-        let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
-        let toolchain = match captured.resolve_toolchain(&self.1)? {
-            ResolvedToolchain::Installed(toolchain) => toolchain,
-            ResolvedToolchain::Missing(channel) => {
-                return Ok(Arc::new(RustGraph::MissingToolchain(channel)));
+        let toolchain = match self.2 {
+            RustToolchainPolicy::Lazy => {
+                let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
+                match captured.resolve_toolchain(&self.1)? {
+                    ResolvedToolchain::Installed(toolchain) => toolchain,
+                    ResolvedToolchain::Missing { channel, .. } => {
+                        return Ok(Arc::new(RustGraph::MissingToolchain(channel)));
+                    }
+                }
             }
+            RustToolchainPolicy::Acquire => ensure_toolchain(ctx, &captured, &self.1).await?,
         };
         let snapshot = tempfile::tempdir()?;
         let root = snapshot.path().canonicalize()?;
@@ -422,11 +509,13 @@ async fn resolve(
 
 /// Workspace members expose entrypoints. Other Cargo packages expose only source inputs.
 ///
-/// When the pinned Rust toolchain is not installed, returns `RustBuildFile::MissingToolchain`
-/// so non-Rust targets in the same package still load.
+/// Under `RustToolchainPolicy::Lazy`, returns `RustBuildFile::MissingToolchain` when the pinned
+/// toolchain is not installed so non-Rust targets in the same package still load. Under
+/// `RustToolchainPolicy::Acquire`, installs the pinned toolchain via `rustup` when on `PATH`.
 pub async fn build_file(
     ctx: &mut DiceComputations<'_>,
     package: PackageLabel,
+    policy: RustToolchainPolicy,
 ) -> bsmr_error::Result<RustBuildFile> {
     let captured = ctx.compute(&RustSnapshotKey(package.cell_name())).await??;
     let package_rel = package.as_cell_path().path().as_str();
@@ -434,7 +523,7 @@ pub async fn build_file(
         .workspace_root(package_rel)
         .unwrap_or_else(|| package_rel.to_owned());
     match ctx
-        .compute(&RustGraphKey(package.cell_name(), workspace_rel))
+        .compute(&RustGraphKey(package.cell_name(), workspace_rel, policy))
         .await??
         .as_ref()
     {
@@ -488,7 +577,11 @@ pub async fn directory(
         .workspace_root(package_rel)
         .unwrap_or_else(|| package_rel.to_owned());
     let graph = ctx
-        .compute(&RustGraphKey(path.cell(), workspace_rel))
+        .compute(&RustGraphKey(
+            path.cell(),
+            workspace_rel,
+            RustToolchainPolicy::Acquire,
+        ))
         .await??;
     let catalog = match graph.as_ref() {
         RustGraph::Catalog(catalog) => catalog,
@@ -545,16 +638,19 @@ impl Key for RustPlanKey {
         let captured = ctx
             .compute(&RustSnapshotKey(first.package.cell_name()))
             .await??;
-        let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
-        let toolchain = captured.require_toolchain(workspace_rel)?;
+        let toolchain = ensure_toolchain(ctx, &captured, workspace_rel).await?;
         let snapshot = tempfile::tempdir()?;
         let root = snapshot.path().canonicalize()?;
         captured.materialize(&root)?;
         let workspace_root = join_rel(&root, workspace_rel);
         let metadata = resolve(&toolchain, &workspace_root, workspace_rel).await?;
-        RustGraphKey(first.package.cell_name(), workspace_rel.to_owned())
-            .entrypoints(ctx, &root, &metadata)
-            .await?;
+        RustGraphKey(
+            first.package.cell_name(),
+            workspace_rel.to_owned(),
+            RustToolchainPolicy::Acquire,
+        )
+        .entrypoints(ctx, &root, &metadata)
+        .await?;
         let packages = self
             .0
             .iter()
@@ -662,8 +758,7 @@ impl Key for CargoRoots {
         )
         .await?;
         let captured = ctx.compute(&RustSnapshotKey(self.0)).await??;
-        let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
-        let toolchain = captured.require_toolchain(&self.2)?;
+        let toolchain = ensure_toolchain(ctx, &captured, &self.2).await?;
         let snapshot = tempfile::tempdir()?;
         let root = snapshot.path().canonicalize()?;
         captured.materialize(&root)?;

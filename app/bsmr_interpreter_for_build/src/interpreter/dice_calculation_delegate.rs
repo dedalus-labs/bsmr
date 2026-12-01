@@ -323,6 +323,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         &mut self,
         package: PackageLabel,
         listing: &mut PackageListing,
+        rust_policy: bsmr_common::rust_graph::dice::RustToolchainPolicy,
     ) -> bsmr_error::Result<PreparedBuildFile> {
         let build_file_path = BuildFilePath::new(package.dupe(), listing.buildfile().to_owned());
         let mut missing_rust_toolchain = None;
@@ -423,7 +424,13 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                         .get_file(PackageRelativePath::new("Cargo.toml")?)
                         .is_some()
                     {
-                        match bsmr_common::rust_graph::dice::build_file(self.ctx, package).await? {
+                        match bsmr_common::rust_graph::dice::build_file(
+                            self.ctx,
+                            package,
+                            rust_policy,
+                        )
+                        .await?
+                        {
                             bsmr_common::rust_graph::dice::RustBuildFile::Rules(rust) => {
                                 source.push_str(&rust);
                                 if bsmr_common::rust_graph::dice::is_workspace_root(
@@ -1117,6 +1124,21 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         package: PackageLabel,
         cancellation: &CancellationContext,
     ) -> (TimeSpan, bsmr_error::Result<Arc<EvaluationResult>>) {
+        self.eval_build_file_with_policy(
+            package,
+            bsmr_common::rust_graph::dice::RustToolchainPolicy::Lazy,
+            cancellation,
+        )
+        .await
+    }
+
+    /// Evaluates a package build file using `rust_policy` when native Cargo targets are present.
+    pub async fn eval_build_file_with_policy(
+        &mut self,
+        package: PackageLabel,
+        rust_policy: bsmr_common::rust_graph::dice::RustToolchainPolicy,
+        cancellation: &CancellationContext,
+    ) -> (TimeSpan, bsmr_error::Result<Arc<EvaluationResult>>) {
         let mut now = None;
         let eval_kind = StarlarkEvalKind::LoadBuildFile(package.dupe());
         let eval_result: bsmr_error::Result<_> = try {
@@ -1134,7 +1156,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 deps,
                 missing_rust_toolchain,
             } = self
-                .prepare_build_file_eval(package.dupe(), &mut listing)
+                .prepare_build_file_eval(package.dupe(), &mut listing, rust_policy)
                 .await?;
             let super_package = self
                 .eval_package_file_for_build_file(package.dupe(), &listing)

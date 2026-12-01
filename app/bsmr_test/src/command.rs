@@ -1039,12 +1039,24 @@ impl<'a, 'e> TestDriver<'a, 'e> {
 
         self.work.push(
             async move {
-                let res = match state
-                    .ctx
-                    .clone()
-                    .get_interpreter_results(package.dupe())
-                    .await
-                {
+                let load_res = async {
+                    let res = state
+                        .ctx
+                        .clone()
+                        .get_interpreter_results(package.dupe())
+                        .await?;
+                    if res.needs_rust_toolchain(&spec) {
+                        state
+                            .ctx
+                            .clone()
+                            .get_interpreter_results_with_rust(package.dupe())
+                            .await
+                    } else {
+                        Ok(res)
+                    }
+                }
+                .await;
+                let res = match load_res {
                     Ok(res) => res,
                     Err(e) => {
                         let e: bsmr_error::Error = e;

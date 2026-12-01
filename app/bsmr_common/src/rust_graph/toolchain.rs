@@ -11,6 +11,7 @@ use std::num::NonZeroU64;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use allocative::Allocative;
 use dice::InjectedKey;
@@ -90,7 +91,167 @@ pub(super) enum ResolvedToolchain {
     /// Pinned release is installed and ready for offline Cargo resolution.
     Installed(RustToolchain),
     /// Pinned release is supported by Bessemer but not installed in rustup.
-    Missing(String),
+    Missing {
+        /// Exact channel pinned in `rust-toolchain.toml`.
+        channel: String,
+        /// Validated host triple matching this execution platform.
+        host: &'static str,
+    },
+}
+
+/// Locates an executable `rustup` binary on `PATH`.
+fn find_rustup() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("rustup"))
+        .find(|candidate| is_executable(candidate))
+}
+
+/// Reports whether `path` is a regular file with execute permission.
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Runs a short version probe binary with an empty environment and returns its stdout.
+async fn run_probe(binary: &Path, arg: &str, channel: &str) -> Result<String, RustGraphError> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::process::Command::new(binary)
+            .arg(arg)
+            .env_clear()
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| RustGraphError::ToolchainInstall {
+        channel: channel.to_owned(),
+        message: format!("`{}` verification exceeded 30 seconds", binary.display()),
+    })?
+    .map_err(|error| RustGraphError::ToolchainInstall {
+        channel: channel.to_owned(),
+        message: format!("failed to execute `{}`: {error}", binary.display()),
+    })?;
+    if !output.status.success() {
+        return Err(RustGraphError::ToolchainInstall {
+            channel: channel.to_owned(),
+            message: format!(
+                "`{} {arg}` exited with status {}",
+                binary.display(),
+                output.status
+            ),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Verifies that an installed toolchain exposes working `rustc` and `cargo` matching `channel` and `host`.
+async fn verify_installed(
+    cargo: &Path,
+    rustc: &Path,
+    channel: &str,
+    host: &str,
+) -> Result<(), RustGraphError> {
+    if !cargo.is_file() || !rustc.is_file() {
+        return Err(RustGraphError::ToolchainInstall {
+            channel: channel.to_owned(),
+            message: format!(
+                "installed toolchain is missing `{}` or `{}`",
+                cargo.display(),
+                rustc.display()
+            ),
+        });
+    }
+    let rustc_version = run_probe(rustc, "-vV", channel).await?;
+    let version_matches = if channel.starts_with("nightly-") {
+        rustc_version.starts_with("rustc ") && rustc_version.contains("-nightly ")
+    } else {
+        rustc_version.starts_with(&format!("rustc {channel} "))
+    };
+    let host_line = format!("host: {host}");
+    if !version_matches || !rustc_version.lines().any(|line| line.trim() == host_line) {
+        return Err(RustGraphError::ToolchainInstall {
+            channel: channel.to_owned(),
+            message: format!(
+                "installed rustc did not match `{channel}` for `{host}`: {}",
+                rustc_version.lines().next().unwrap_or("")
+            ),
+        });
+    }
+    let cargo_version = run_probe(cargo, "--version", channel).await?;
+    if !cargo_version.starts_with("cargo ") {
+        return Err(RustGraphError::ToolchainInstall {
+            channel: channel.to_owned(),
+            message: format!(
+                "unexpected cargo version output: {}",
+                cargo_version.lines().next().unwrap_or("")
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Installs the pinned release via `rustup` when `rustup` is on `PATH`, then verifies its binaries.
+pub(super) async fn install_toolchain(channel: &str, host: &str) -> bsmr_error::Result<()> {
+    let Some(rustup) = find_rustup() else {
+        return Err(RustGraphError::MissingToolchain(channel.to_owned()).into());
+    };
+    let output = tokio::time::timeout(
+        Duration::from_secs(300),
+        tokio::process::Command::new(&rustup)
+            .args([
+                "toolchain",
+                "install",
+                channel,
+                "--profile",
+                "minimal",
+                "--no-self-update",
+            ])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| RustGraphError::ToolchainInstall {
+        channel: channel.to_owned(),
+        message: "rustup toolchain install exceeded 300 seconds".to_owned(),
+    })?
+    .map_err(|error| RustGraphError::ToolchainInstall {
+        channel: channel.to_owned(),
+        message: error.to_string(),
+    })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let message = if stderr.is_empty() {
+            format!("rustup exited with status {}", output.status)
+        } else {
+            stderr
+        };
+        return Err(RustGraphError::ToolchainInstall {
+            channel: channel.to_owned(),
+            message,
+        }
+        .into());
+    }
+    let home = rustup_home().ok_or_else(|| unsupported("toolchain", "missing rustup home"))?;
+    let bin = home
+        .join("toolchains")
+        .join(format!("{channel}-{host}"))
+        .join("bin");
+    verify_installed(&bin.join("cargo"), &bin.join("rustc"), channel, host).await?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -162,7 +323,10 @@ impl RustToolchain {
         let cargo = bin.join("cargo");
         let rustc = bin.join("rustc");
         if !cargo.is_file() || !rustc.is_file() {
-            return Ok(ResolvedToolchain::Missing(toolchain.channel));
+            return Ok(ResolvedToolchain::Missing {
+                channel: toolchain.channel,
+                host,
+            });
         }
         let rules = toolchain.rules(host, archives);
         Ok(ResolvedToolchain::Installed(Self {
@@ -176,8 +340,19 @@ impl RustToolchain {
     pub fn parse(source: &str) -> bsmr_error::Result<Self> {
         match Self::resolve(source)? {
             ResolvedToolchain::Installed(toolchain) => Ok(toolchain),
-            ResolvedToolchain::Missing(channel) => {
+            ResolvedToolchain::Missing { channel, .. } => {
                 Err(RustGraphError::MissingToolchain(channel).into())
+            }
+        }
+    }
+
+    /// Ensure the pinned release is installed, acquiring and verifying it via `rustup` if on `PATH`.
+    pub(super) async fn ensure(source: &str) -> bsmr_error::Result<Self> {
+        match Self::resolve(source)? {
+            ResolvedToolchain::Installed(toolchain) => Ok(toolchain),
+            ResolvedToolchain::Missing { channel, host } => {
+                install_toolchain(&channel, host).await?;
+                Self::parse(source)
             }
         }
     }

@@ -332,6 +332,30 @@ fn apply_spec<T: PatternType>(
     })
 }
 
+/// Reloads any package in `results` where `spec` requests a target absent while Rust import was skipped.
+async fn reload_packages_needing_rust<T: PatternType>(
+    ctx: &mut DiceComputations<'_>,
+    spec: &ResolvedPattern<T>,
+    results: &mut BTreeMap<PackageLabel, bsmr_error::Result<Arc<EvaluationResult>>>,
+) {
+    let reload: Vec<PackageLabel> = spec
+        .specs
+        .iter()
+        .filter_map(|(package_with_modifiers, pkg_spec)| {
+            let pkg = &package_with_modifiers.package;
+            results
+                .get(pkg)
+                .and_then(|res| res.as_ref().ok())
+                .filter(|res| res.needs_rust_toolchain(pkg_spec))
+                .map(|_| pkg.dupe())
+        })
+        .collect();
+    for pkg in reload {
+        let res = ctx.get_interpreter_results_with_rust(pkg.dupe()).await;
+        results.insert(pkg, res);
+    }
+}
+
 pub async fn load_patterns<T: PatternType>(
     ctx: &mut DiceComputations<'_>,
     parsed_patterns: Vec<ParsedPattern<T>>,
@@ -346,6 +370,7 @@ pub async fn load_patterns<T: PatternType>(
         while let Some((pkg, load_res)) = load_package_futs.next().await {
             results.insert(pkg, load_res);
         }
+        reload_packages_needing_rust(&mut ctx.get(), &spec, &mut results).await;
 
         apply_spec(spec, results, skip_missing_targets)
     })
@@ -366,6 +391,7 @@ pub async fn load_patterns_with_modifiers<T: PatternType>(
         while let Some((pkg, load_res)) = load_package_futs.next().await {
             results.insert(pkg, load_res);
         }
+        reload_packages_needing_rust(&mut ctx.get(), &spec, &mut results).await;
 
         apply_spec(spec, results, skip_missing_targets)
     })

@@ -376,7 +376,7 @@ async fn load_targets(
     Vec<TargetNode>,
     Option<bsmr_error::Error>,
 )> {
-    let result = if cached {
+    let res = if cached {
         dice.get_interpreter_results(package.dupe()).await?
     } else {
         dice.get_interpreter_results_uncached(
@@ -385,6 +385,12 @@ async fn load_targets(
         )
         .await
         .1?
+    };
+    let result = if res.needs_rust_toolchain(&spec) {
+        dice.get_interpreter_results_with_rust(package.dupe())
+            .await?
+    } else {
+        res
     };
 
     match spec {

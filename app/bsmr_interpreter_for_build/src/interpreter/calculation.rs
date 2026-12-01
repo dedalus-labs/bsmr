@@ -66,6 +66,48 @@ use crate::interpreter::package_file_calculation::EvalPackageFile;
 #[pagable_typetag(dice::DiceKeyDyn)]
 pub struct InterpreterResultsKey(pub PackageLabel);
 
+/// Evaluates a package with `RustToolchainPolicy::Acquire` when a Rust target is requested.
+#[derive(Clone, Dupe, Display, Debug, Eq, Hash, PartialEq, Allocative, Pagable)]
+#[pagable_typetag(dice::DiceKeyDyn)]
+struct InterpreterResultsWithRustKey(PackageLabel);
+
+#[async_trait]
+impl Key for InterpreterResultsWithRustKey {
+    type Value = bsmr_error::Result<Arc<EvaluationResult>>;
+
+    async fn compute(
+        &self,
+        ctx: &mut DiceComputations,
+        cancellation: &CancellationContext,
+    ) -> Self::Value {
+        let mut interpreter = ctx
+            .get_interpreter_calculator(OwnedStarlarkPath::PackageFile(
+                PackageFilePath::package_file_for_dir(self.0.as_cell_path()),
+            ))
+            .await?;
+        let (_, result) = interpreter
+            .eval_build_file_with_policy(
+                self.0.dupe(),
+                bsmr_common::rust_graph::dice::RustToolchainPolicy::Acquire,
+                cancellation,
+            )
+            .await;
+        result
+    }
+
+    fn equality(_: &Self::Value, _: &Self::Value) -> bool {
+        false
+    }
+
+    fn validity(x: &Self::Value) -> bool {
+        x.is_ok()
+    }
+
+    fn value_serialize() -> impl ValueSerialize<Value = Self::Value> {
+        OkPagableValueSerialize::<Self::Value>::new()
+    }
+}
+
 struct TargetGraphCalculationInstance;
 
 pub(crate) fn init_target_graph_calculation_impl() {
@@ -140,6 +182,16 @@ impl TargetGraphCalculationImpl for TargetGraphCalculationInstance {
             .map(|v| v?)
             .boxed()
     }
+
+    fn get_interpreter_results_with_rust<'a>(
+        &self,
+        ctx: &'a mut DiceComputations,
+        package: PackageLabel,
+    ) -> BoxFuture<'a, bsmr_error::Result<Arc<EvaluationResult>>> {
+        ctx.compute(&InterpreterResultsWithRustKey(package.dupe()))
+            .map(|v| v?)
+            .boxed()
+    }
 }
 
 struct InterpreterCalculationInstance;
@@ -211,7 +263,11 @@ impl InterpreterCalculationImpl for InterpreterCalculationInstance {
             .await?;
 
         let prepared = calc
-            .prepare_build_file_eval(package.dupe(), &mut listing)
+            .prepare_build_file_eval(
+                package.dupe(),
+                &mut listing,
+                bsmr_common::rust_graph::dice::RustToolchainPolicy::Lazy,
+            )
             .await?;
 
         Ok(prepared.deps)

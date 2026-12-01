@@ -29,6 +29,16 @@ pub enum RustGraphError {
         "Rust {0} is pinned in `rust-toolchain.toml` but not installed; run `rustup toolchain install {0} --profile minimal`"
     )]
     MissingToolchain(String),
+    /// Acquiring or verifying the pinned Rust release through rustup failed.
+    #[error(
+        "failed to install Rust {channel} pinned in `rust-toolchain.toml`: {message}; run `rustup toolchain install {channel} --profile minimal`"
+    )]
+    ToolchainInstall {
+        /// Pinned channel from `rust-toolchain.toml`.
+        channel: String,
+        /// Exact failure detail from rustup or post-install verification.
+        message: String,
+    },
     #[error("Cargo path `{0:?}` is outside the workspace")]
     Outside(PathBuf),
     /// Cargo graph resolution requires an existing lockfile before running frozen metadata or planning.
