@@ -268,14 +268,7 @@ pub fn register_command_executor_config(builder: &mut GlobalsBuilder) {
             // FIXME: This should probably default to `remote_enabled` and not `true`, but
             // historically this has been `true`, so we should probably migrate our defs to set
             // `remote_cache_enabled = True` explicitly first.
-            let remote_cache_default = if bsmr_core::is_open_source() {
-                remote_enabled
-            } else {
-                true
-            };
-            let remote_cache_enabled = remote_cache_enabled
-                .into_option()
-                .unwrap_or(remote_cache_default);
+            let remote_cache_enabled = remote_cache_enabled.into_option().unwrap_or(remote_enabled);
 
             let executor = match (local_options, remote_options, remote_cache_enabled) {
                 (local, Some(remote), remote_cache_enabled) => {

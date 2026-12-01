@@ -14,21 +14,21 @@ Visibility is specified as an allowlist of targets/target patterns, and any
 target used that falls outside of the allowlist fails visibility checking.
 Visibility pattern can be specified on `visibility` and `within_view` attributes
 in buildfiles and
-[PACKAGE files](https://www.internalfb.com/intern/wiki/Bsmr-users/Key_Concepts/Package_Files/).
+PACKAGE files.
 
 Visibility is important to lots of codebase maintainers because it can be used
 to keep projects from pulling in unwanted dependencies. As some examples, App
 Core teams are using Bsmr visibility as a
-[replacement to current supermodules for protecting app modularity](https://fb.prod.workplace.com/groups/2292177024436518/permalink/3112235492430663/).
+replacement to current supermodules for protecting app modularity.
 Instagram's using visibility to
-[protect modularity and define Link Groups used for build speed optimizations](https://fb.prod.workplace.com/groups/devx.build.bffs/posts/5169450219756775/?comment_id=5169500636418400).
+protect modularity and define Link Groups used for build speed optimizations.
 There's interest from various DevX teams in using Bsmr visibility on
-[PACKAGE files](https://www.internalfb.com/intern/wiki/Bsmr-users/Key_Concepts/Package_Files/)
+PACKAGE files
 to
-[enforce repo boundaries, which will allow target determinators to migrate off of sparse profiles and onto Eden](https://fb.prod.workplace.com/groups/devx.build.bffs/posts/5169450219756775/),
+enforce repo boundaries, which will allow target determinators to migrate off of sparse profiles and onto Eden,
 although visibility in its current form is likely not fit for enforcing such
 repo boundaries. Visibility has also been used to enforce
-[requirements that only certain targets are allowed to depend on targets in fbcode/scripts](https://fb.workplace.com/groups/bsmreng/permalink/4392940254087889/).
+requirements that only certain targets are allowed to depend on targets in fbcode/scripts.
 
 For perf reasons, bsmr doesn't always enforce visibility. Instead, it only
 enforces visibility on construction of the configured target graph. Visibility

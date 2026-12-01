@@ -327,7 +327,6 @@ def _eden_base_cmd(eden_dir: Path) -> List[str]:
 
 # Adapted from Eden integration test, didn't use their code because Eden uses the compiled binary in their bsmr-out
 # which we don't have, extracting that part out would be more work than what was done below.
-# https://www.internalfb.com/code/fbsource/[45334ead4a72]/fbcode/eden/integration/lib/testcase.py?lines=123
 def _setup_eden(
     eden_dir: Path,
     project_dir: Path,

@@ -52,35 +52,23 @@ network access, and ambient environment access. The graph states the contract;
 the executor enforces it. Hermeticity is therefore an execution invariant, not
 a property conferred by hashing alone.
 
-## DependencySet and locks
+## Dependencies and locks
 
-A DependencySet is the immutable rule graph describing which components may be
-selected and which compatibility, platform, patch, and provenance constraints
-they must satisfy. Each ecosystem adapter owns its native resolution semantics.
-The resulting lock is a canonical Merkle DAG preserving every
-resolution-affecting node and edge. For pnpm this includes source and integrity,
-patches, peer contexts, optionality, platform predicates, and workspace
-relationships, as required by
+A project's `bsmr.toml` names each dependency's source and the versions it
+accepts, and `bsmr.lock` records one exact resolution: a Git commit and tree
+per dependency, as [Dependencies](dependency_set.md) describes. Each native
+ecosystem keeps its own resolver and lockfile. For pnpm the lock preserves
+source and integrity, patches, peer contexts, optionality, platform predicates,
+and workspace relationships, as required by
 [RFC 0001](https://github.com/dedalus-labs/bsmr/discussions/12).
 
-Bessemer's planned public identities separate the rules from their exact
-resolution:
+The lock's identity is stable across formatting and entry order:
 
 ```text
-dependency_set_digest  = H("bsmr.dependency-set.v1\0"  || canonical_rule_graph_root)
-dependency_lock_digest = H("bsmr.dependency-lock.v1\0" || canonical_resolved_graph_root)
+dependency_lock_digest = H("bsmr.dependency-lock.v1\0" || canonical lock)
 ```
 
-The internal `VersionSet` type and `bsmr.version-set.v1` prefix predate this
-split. They have no external consumers and will be replaced before either
-format is exposed.
-
-The two digests are stable identities used by analysis, provenance, policy, and
-queries. Their roots and referenced graph nodes remain available from the CAS,
-so neither digest is disconnected from evidence. Updating one package rewrites
-only its affected Merkle ancestors rather than one monolithic lock-graph blob.
-
-The complete DependencySet or lock digest should not salt every action
+The lock digest should not salt every action
 indiscriminately.
 Doing so would invalidate the world when an unrelated package changes. Analysis
 selects the target's reachable dependency closure, and the selected package

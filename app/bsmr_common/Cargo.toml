@@ -8,6 +8,7 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
+http-auth.workspace = true
 url.workspace = true
 allocative.workspace = true
 astral-version-ranges.workspace = true
@@ -48,11 +49,13 @@ itertools.workspace = true
 num_enum.workspace = true
 pagable.workspace = true
 parking_lot.workspace = true
+pathdiff.workspace = true
 prost-types.workspace = true
 rand.workspace = true
 ref-cast.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true

@@ -331,6 +331,7 @@ fxhash = "0.2.1"
 gazebo = { path = "packages/rust/gazebo/gazebo", features = ["str_pattern_extensions"] }
 glob = "0.3.2"
 globset = { version = "0.4.13", features = ["serde1"] }
+http-auth = { version = "0.1.10", default-features = false }
 node-semver = "2.2.0"
 hashbrown = "0.17.1"
 hex = { version = "0.4.3", features = ["alloc"] }
@@ -411,7 +412,7 @@ rustls-native-certs = "0.8.3"
 rustls-pki-types = { version = "1.15.0", features = ["alloc", "std"] }
 rustix = { version = "1.1.4", features = ["fs", "net", "process"] }
 scopeguard = "1.2.0"
-semver = "1.0.28"
+semver = { version = "1.0.28", features = ["serde"] }
 sequence_trie = { version = "0.3.6", features = ["serde"] }
 serde = { version = "1.0.219", features = ["derive", "rc"] }
 serde_json = { version = "1.0.140", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }

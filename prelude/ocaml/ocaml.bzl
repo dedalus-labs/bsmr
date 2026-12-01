@@ -1003,7 +1003,7 @@ def ocaml_shared_impl(ctx: AnalysisContext) -> list[Provider]:
 
     # 'ocamlopt.opt' with '-cc' fails to propagate '-shared' (and potentially
     # other required flags - see the darwin "dylib" specific block below) to the
-    # linker. See https://www.internalfb.com/phabricator/paste/view/P596226070.
+    # linker.
     # This is a workaround.
     shared_args = ["-shared"]
     if host_info().os.is_macos:

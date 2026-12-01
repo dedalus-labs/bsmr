@@ -50,6 +50,10 @@ INHERITED_ENV = [
     "HOME",
     "RUSTUP_HOME",
     "TMPDIR",
+    # The macOS executor names the SDK and toolchain here. Without them rustc
+    # runs `xcrun` to find the SDK, which fails inside the sandbox.
+    "SDKROOT",
+    "DEVELOPER_DIR",
     # Required on Windows
     "LOCALAPPDATA",
     "PROGRAMDATA",
@@ -67,14 +71,13 @@ INHERITED_ENV = [
     "DOTSLASH_CACHE",
     # Required to run Python on Windows (for linker wrapper).
     "SYSTEMROOT",
-    # Our rustc wrapper. https://fburl.com/code/qcos5aho
+    # Our rustc wrapper.
     "SYSROOT_MULTIPLEXER_DEBUG",
     # Required on Windows for getpass.getuser() to work.
     "USERNAME",
     # Option to disable hg pre-fork client.
     # We might pass it to avoid long-running process created inside a per-action cgroup.
     # Such long-running process make it impossible to clean up systemd slices.
-    # Context https://fb.workplace.com/groups/mercurialusers/permalink/2901424916673036/
     "CHGDISABLE",
     # Nix
     "NIX_BINTOOLS",

@@ -7,7 +7,6 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
 	cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync,
 } from "node:fs";
@@ -354,67 +353,94 @@ async function stepTypeScript(): Promise<void> {
 	}
 }
 
-/** Exercise `bsmr deps update` creating a fresh lockfile, followed by verify, explain, and receipt. */
+/** Exercise `bsmr deps update` creating a fresh lockfile, followed by verify and a receipt. */
 async function stepDepsCreateLock(): Promise<void> {
 	const dir = await initProject("deps");
 	try {
-		const shaA = "1".repeat(40);
-		const digest1 = `sha256:${"1".repeat(64)}`;
-		const kernelManifestPayload = JSON.stringify({
-			schema: 1,
-			name: "kernel",
-			provides: { "example.kernel.uapi": 7 },
-			requires: {},
-		});
-		const kernelManifest = `sha256:${createHash("sha256").update(kernelManifestPayload).digest("hex")}`;
-		const catalog = `schema = 1
-
-[[candidates]]
-component = "kernel"
-release = 1
-repository = "https://example.com/kernel"
-revision = "${shaA}"
-tree = "${digest1}"
-manifest = "${kernelManifest}"
-[candidates.provides]
-"example.kernel.uapi" = 7
-`;
-		const catalogDigest = `sha256:${createHash("sha256").update(catalog).digest("hex")}`;
+		const kernel = join(workRoot, "deps-kernel");
+		const remote = join(workRoot, "deps-kernel.git");
+		writeFiles(kernel, { "lib.txt": "v7.2.0\n" });
+		const git = ["-c", "user.name=bsmr", "-c", "user.email=bsmr@example.com"];
+		await run("git", ["init", "-q"], kernel);
+		await run("git", ["add", "-A"], kernel);
+		await run("git", [...git, "commit", "-q", "-m", "init"], kernel);
+		await run("git", ["tag", "v7.2.0"], kernel);
+		await run("git", ["clone", "-q", "--bare", kernel, remote], workRoot);
+		const sourceCommit = "1".repeat(40);
+		const digest = `sha256:${"1".repeat(64)}`;
 		writeFiles(dir, {
-			"bsmr.component.toml": `schema = 1
-name = "app"
-
-[provides]
-"example.app.api" = 1
-
-[requires]
-"example.kernel.uapi" = { min = 7, max = 7 }
-`,
-			"catalog.toml": catalog,
+			"bsmr.toml": `version = "0.1.0"\n\n[deps]\nkernel = { git = "file://${remote}", version = "^7" }\n`,
 			"artifacts.json": JSON.stringify([
-				{ target: "api", digest: digest1, image: `registry.example.com/app@${digest1}` },
+				{ target: "api", digest, image: `registry.example.com/app@${digest}` },
 			]),
 		});
-		await bsmr(dir, "deps", "update", "--catalog", "catalog.toml", "--catalog-digest", catalogDigest, "--json");
+		await bsmr(dir, "deps", "update", "--json");
 		assert.ok(existsSync(join(dir, "bsmr.lock")), "deps update must create bsmr.lock when none exists");
-		const verified = JSON.parse((await bsmr(dir, "deps", "verify", "--json")).stdout) as { dependency_lock_digest?: string };
-		assert.ok(verified.dependency_lock_digest, "deps verify must report dependency_lock_digest");
-		const explained = JSON.parse((await bsmr(dir, "deps", "explain", "--json")).stdout) as { valid?: boolean };
-		assert.equal(explained.valid, true, "deps explain must report valid=true");
+		const verified = JSON.parse((await bsmr(dir, "deps", "verify", "--json")).stdout) as { lock_digest?: string };
+		assert.ok(verified.lock_digest, "deps verify must report lock_digest");
 		await bsmr(
-			dir, "deps", "receipt", "create", "--artifacts", "artifacts.json", "--source-commit", shaA,
+			dir, "deps", "receipt", "create", "--artifacts", "artifacts.json", "--source-commit", sourceCommit,
 			"--builder", "golden-ci", "--workflow", "golden", "--output", "receipt.json",
 		);
 		const receipt = JSON.parse((await bsmr(dir, "deps", "receipt", "verify", "receipt.json", "--json")).stdout) as {
 			source_commit?: string;
 		};
-		assert.equal(receipt.source_commit, shaA);
+		assert.equal(receipt.source_commit, sourceCommit);
 	} finally {
 		await killQuietly(dir);
 	}
 }
 
-/** Run the existing DependencySet end-to-end qualification script. */
+/** `~/.bsmr/config` supplies settings to every project, and a project's `.bsmr` overrides them. */
+async function stepUserConfig(): Promise<void> {
+	const home = mkdtempSync(join(tmpdir(), "bsmr-home-"));
+	const env = { ...baseEnv, HOME: home };
+	const dir = await initProject("user-config");
+	try {
+		writeFiles(home, { ".bsmr/config": "[user_probe]\nkey = from-user\nshadowed = from-user\n" });
+		writeFiles(dir, {
+			".bsmr": "[user_probe]\nshadowed = from-repo\n",
+			"BUILD.bsmr": [
+				"genrule(",
+				'    name = "probe",',
+				'    out = "probe.txt",',
+				'    cmd = "echo {} {} > $OUT".format(',
+				'        read_root_config("user_probe", "key"),',
+				'        read_root_config("user_probe", "shadowed"),',
+				"    ),",
+				")",
+				"",
+			].join("\n"),
+		});
+		const { stdout } = await run(binary, ["build", "//:probe", "--show-output=json", "--console=simple"], dir, env);
+		const outputs = Object.values(JSON.parse(stdout.trim()) as Record<string, string>);
+		assert.equal(outputs.length, 1, `expected one output, got: ${stdout}`);
+		assert.equal(readFileSync(outputs[0]!, "utf8").trim(), "from-user from-repo");
+	} finally {
+		await execFileAsync(binary, ["kill"], { cwd: dir, env, timeout: 60_000 }).catch(() => undefined);
+		rmSync(home, { recursive: true, force: true });
+	}
+}
+
+/** A cell outside the project root is rejected with a message that names the cell and the rule. */
+async function stepCellOutsideProject(): Promise<void> {
+	const dir = await initProject("cells-outside");
+	try {
+		writeFiles(dir, { ".bsmr": "[cells]\nroot = .\nplatform = ../platform\n" });
+		await assert.rejects(
+			() => bsmr(dir, "build", "//..."),
+			(error: unknown) => {
+				const stderr = error instanceof Error && "stderr" in error ? String(error.stderr) : String(error);
+				assert.match(stderr, /cell `platform` points at `\.\.\/platform`, which is outside the project root/);
+				return true;
+			},
+		);
+	} finally {
+		await killQuietly(dir);
+	}
+}
+
+/** Run the dependency end-to-end qualification script. */
 async function stepE2eDeps(): Promise<void> {
 	await run("python3", [join(repoRoot, "test/deps/dependency_set.py"), binary], repoRoot);
 }
@@ -456,6 +482,8 @@ const steps: readonly Readonly<{ name: string; fn: () => Promise<void>; note?: s
 	{ name: "python (bsmr init)", fn: stepPython },
 	{ name: "typescript (bsmr init)", fn: stepTypeScript },
 	{ name: "deps create lock (bsmr init)", fn: stepDepsCreateLock },
+	{ name: "cell outside project (bsmr init)", fn: stepCellOutsideProject },
+	{ name: "user config (bsmr init)", fn: stepUserConfig },
 	{ name: "e2e test/deps/dependency_set.py", fn: stepE2eDeps },
 	{ name: "e2e test/rust/version.py", fn: stepE2eRustVersion },
 	{ name: "e2e test/go/pin.py", fn: stepE2eGoPin },

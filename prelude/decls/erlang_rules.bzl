@@ -165,7 +165,7 @@ rules_attributes = {
                 applications.
 
                 The main use-case are the applications listed in `third-party/`. This option should not be used by other applications
-                without consultation. Please ask in the [WhatsApp Dev Infra Q&A](https://fb.workplace.com/groups/728545201114362)
+                without consultation. Please ask in the WhatsApp Dev Infra Q&A
                 workplace group for support.
             """,
         ),

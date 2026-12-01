@@ -176,7 +176,7 @@ nav:
   - OCI image preview: users/oci.md
   - Concepts:
       - Caching and Hermeticity: concepts/caching.md
-      - DependencySet: concepts/dependency_set.md
+      - Dependencies: concepts/dependency_set.md
       - Hermetic Build Core: concepts/hermetic_build_core.md
       - Test Observability: concepts/test-observability.md
   - Design:

@@ -528,9 +528,6 @@ impl<Env: QueryEnvironment> DefaultQueryFunctionsModule<Env> {
     ///
     /// In legacy it returns targets and files referenced by the given attribute in the given targets.
     ///
-    /// <FbInternalOnly>
-    /// For more context see discussion in T126638795.
-    /// </FbInternalOnly>
     async fn labels(&self, attr: String, targets: TargetSet<Env::Target>) -> QueryFuncResult<Env> {
         self.implementation.labels(&attr, &targets)
     }

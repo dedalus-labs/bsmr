@@ -7,8 +7,6 @@
 load("@bsmr_build//rules:fb_native_wrapper.bzl", "fb_native")
 load("@prelude//cfg/modifier:conditional_modifier.bzl", "conditional_modifier")
 
-oncall("build_infra")
-
 # This is for testing `conditional_modifier` rule builds. The bxl tests will test that the produced values
 # do what we expect them to do for modifier resolution
 

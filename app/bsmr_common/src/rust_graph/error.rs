@@ -24,6 +24,11 @@ pub enum RustGraphError {
         /// Unsupported semantic requirement, safe to show to the user.
         case: String,
     },
+    /// The Rust release that `rust-toolchain.toml` pins is not installed through rustup.
+    #[error(
+        "Rust {0} is pinned in `rust-toolchain.toml` but not installed; run `rustup toolchain install {0} --profile minimal`"
+    )]
+    MissingToolchain(String),
     #[error("Cargo path `{0:?}` is outside the workspace")]
     Outside(PathBuf),
     /// Cargo graph resolution requires an existing lockfile before running frozen metadata or planning.

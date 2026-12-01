@@ -8,9 +8,6 @@ title: Deferred Materialization
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { OssOnly } from 'docusaurus-plugin-internaldocs-fb/internal';
-
 When using [Remote Execution](../remote_execution.md), Bessemer operates with
 Deferred Materialization, which means that Bessemer will avoid downloading outputs
 until they are required by a local action.
@@ -37,9 +34,7 @@ A kill is necessary to recover from those builds. However, the
 [Restarter](restarter.md) can be used to mitigate this issue by restarting Bessemer
 daemon when it encounters an expired artifact.
 
-<OssOnly>
 At Meta, artifacts get periodically refreshed, but open source RE backends do not expose the TTL of artifacts, so this feature does not work outside of Meta.
-</OssOnly>
 
 ## On-disk state
 

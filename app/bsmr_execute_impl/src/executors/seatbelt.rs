@@ -33,6 +33,8 @@ pub struct SeatbeltCache {
 
 struct SeatbeltRuntime {
     digest: String,
+    /// The real developer tool directories, then `/usr/bin:/bin`.
+    path: OsString,
     developer_dir: PathBuf,
     xcode_root: PathBuf,
     sdk_root: PathBuf,
@@ -108,6 +110,19 @@ fn probe_seatbelt() -> bsmr_error::Result<SeatbeltRuntime> {
         fs::canonicalize(run_stdout("xcrun", &["--sdk", "macosx", "--show-sdk-path"])?.trim())
             .map_err(|e| SeatbeltError::Toolchain(e.to_string()))?;
 
+    // The `/usr/bin` developer tools are shims that run `xcrun`, which reaches outside the sandbox.
+    let mut path = OsString::new();
+    for tool in ["clang", "python3"] {
+        let found = fs::canonicalize(run_stdout("xcrun", &["--find", tool])?.trim())
+            .map_err(|e| SeatbeltError::Toolchain(e.to_string()))?;
+        let dir = found
+            .parent()
+            .ok_or_else(|| SeatbeltError::Toolchain(format!("{} has no directory", found.display())))?;
+        path.push(dir);
+        path.push(":");
+    }
+    path.push("/usr/bin:/bin");
+
     let probe_dir = tempfile::Builder::new().prefix("bsmr-sb-").tempdir()?;
     let probe_write = probe_dir.path().join("escape");
     let prof = "(version 1)(deny default)(allow process* sysctl-read file-read-metadata file-map-executable)(allow file-read* (literal \"/\") (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/private/var/db\") (subpath \"/private/preboot\"))";
@@ -154,6 +169,7 @@ fn probe_seatbelt() -> bsmr_error::Result<SeatbeltRuntime> {
     }
     Ok(SeatbeltRuntime {
         digest: hasher.finalize().raw_digest().to_string(),
+        path,
         developer_dir: dev,
         xcode_root,
         sdk_root: sdk,
@@ -288,7 +304,11 @@ impl SeatbeltExecutor {
             s
         };
         arguments.extend([
-            OsString::from("PATH=/usr/bin:/bin"),
+            {
+                let mut path = OsString::from("PATH=");
+                path.push(&self.runtime.path);
+                path
+            },
             env("HOME", &real_tmp),
             env("TMPDIR", &real_tmp),
             env("BSMR_SCRATCH_PATH", &real_tmp),

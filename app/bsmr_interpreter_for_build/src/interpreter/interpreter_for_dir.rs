@@ -139,11 +139,7 @@ impl ParseData {
 }
 
 pub fn get_starlark_warning_link() -> &'static str {
-    if bsmr_core::is_open_source() {
-        "https://oss.dedaluslabs.ai/bsmr/users/faq/starlark_peak_mem"
-    } else {
-        "https://fburl.com/starlark_peak_mem_warning"
-    }
+    "https://oss.dedaluslabs.ai/bsmr/users/faq/starlark_peak_mem"
 }
 /// Interpreter for build files.
 ///

@@ -566,40 +566,21 @@ pub fn get_default_executor_config(
     host_platform: HostPlatformOverride,
     remote_cache_enabled: bool,
 ) -> CommandExecutorConfig {
-    let executor = if bsmr_core::is_open_source() {
-        if remote_cache_enabled {
-            Executor::RemoteEnabled(RemoteEnabledExecutorOptions {
-                executor: RemoteEnabledExecutor::Local(LocalExecutorOptions::default()),
-                re_properties: RePlatformFields::default(),
-                re_use_case: RemoteExecutorUseCase::bsmr_default(),
-                re_action_key: None,
-                cache_upload_behavior: CacheUploadBehavior::Enabled { max_bytes: None },
-                remote_cache_enabled: true,
-                remote_dep_file_cache_enabled: false,
-                dependencies: vec![],
-                meta_internal_extra_params: MetaInternalExtraParams::default_arc(),
-                priority: None,
-            })
-        } else {
-            Executor::Local(LocalExecutorOptions::default())
-        }
-    } else {
+    let executor = if remote_cache_enabled {
         Executor::RemoteEnabled(RemoteEnabledExecutorOptions {
-            executor: RemoteEnabledExecutor::Hybrid {
-                local: LocalExecutorOptions::default(),
-                remote: RemoteExecutorOptions::default(),
-                level: HybridExecutionLevel::Limited,
-            },
-            re_properties: get_default_re_properties(host_platform),
+            executor: RemoteEnabledExecutor::Local(LocalExecutorOptions::default()),
+            re_properties: RePlatformFields::default(),
             re_use_case: RemoteExecutorUseCase::bsmr_default(),
             re_action_key: None,
-            cache_upload_behavior: CacheUploadBehavior::Disabled,
+            cache_upload_behavior: CacheUploadBehavior::Enabled { max_bytes: None },
             remote_cache_enabled: true,
             remote_dep_file_cache_enabled: false,
             dependencies: vec![],
             meta_internal_extra_params: MetaInternalExtraParams::default_arc(),
             priority: None,
         })
+    } else {
+        Executor::Local(LocalExecutorOptions::default())
     };
 
     CommandExecutorConfig {
@@ -610,33 +591,6 @@ pub fn get_default_executor_config(
             use_bazel_protocol_remote_persistent_workers: false,
             network_access: None,
         },
-    }
-}
-
-fn get_default_re_properties(host_platform: HostPlatformOverride) -> RePlatformFields {
-    let linux = &[("platform", "linux-remote-execution")];
-    let macos = &[("platform", "mac"), ("subplatform", "any")];
-    let windows = &[("platform", "windows")];
-
-    let props = match host_platform {
-        HostPlatformOverride::Linux => linux.as_slice(),
-        HostPlatformOverride::MacOs => macos.as_slice(),
-        HostPlatformOverride::Windows => windows.as_slice(),
-        HostPlatformOverride::DefaultPlatform => match std::env::consts::OS {
-            "linux" => linux.as_slice(),
-            "macos" => macos.as_slice(),
-            "windows" => windows.as_slice(),
-            v => unimplemented!("no support yet for operating system `{}`", v),
-        },
-    };
-
-    RePlatformFields {
-        properties: Arc::new(
-            props
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
-        ),
     }
 }
 

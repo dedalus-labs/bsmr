@@ -36,9 +36,6 @@ def _has_content_based_path_attr():
         "has_content_based_path": attrs.bool(
             default = select({
                 "DEFAULT": False,
-                # @oss-disable[end= ]: "config//os/constraints:android": True,
-                # @oss-disable[end= ]: "config//runtime/constraints:android-host-test": True,
-                # @oss-disable[end= ]: "config//runtime/constraints:android-unit-test": True,
             })
         ),
     }
@@ -49,9 +46,6 @@ def _optional_has_content_based_path_attr():
             attrs.bool(),
             default = select({
                 "DEFAULT": None,
-                # @oss-disable[end= ]: "config//os/constraints:android": True,
-                # @oss-disable[end= ]: "config//runtime/constraints:android-host-test": True,
-                # @oss-disable[end= ]: "config//runtime/constraints:android-unit-test": True,
             }),
         ),
     }
@@ -1293,7 +1287,7 @@ test_suite = prelude_rule(
             # On legacy query, tests attribute on test_suite is treated as deps, while on bsmr it is not.
             # While bsmr's behavior makes more sense, we want to preserve legacy behavior on test_suite for now to make TD behavior match between legacy and bsmr.
             # This diff makes the behaviors match by adding a test_deps attribute to test_suite on bsmr that is used as a deps attribute. In the macro layer, we set test_deps = tests if we are using bsmr.
-            # For more context: https://fb.prod.workplace.com/groups/603286664133355/posts/682567096205311/?comment_id=682623719532982&reply_comment_id=682650609530293
+            # For more
             "test_deps": attrs.list(attrs.dep(), default = []),
         }
         | bsmr.licenses_arg()

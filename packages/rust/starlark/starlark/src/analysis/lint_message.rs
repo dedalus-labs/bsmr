@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright 2019 The Starlark in Rust Authors.
  * Copyright (c) Facebook, Inc. and its affiliates.
@@ -23,7 +29,7 @@ use crate::errors::EvalSeverity;
 /// A JSON-deriving type that gives a stable interface to downstream types.
 /// Do NOT change this type, change Message instead.
 ///
-/// [Linter JSON format](https://www.internalfb.com/intern/wiki/Linting/adding-linters/).
+/// Linter JSON format.
 #[derive(Debug, Clone, Serialize)]
 pub struct LintMessage {
     path: String,

@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -11,7 +17,6 @@ load("@prelude//utils:arglike.bzl", "ArgLike")
 load("@prelude//utils:expect.bzl", "expect")
 
 # Platform-specific linker flags handling.  Modeled after the `Linker` abstraction
-# in v1 (https://fburl.com/diffusion/kqd2ylcy).
 # TODO(T110378136): It might make more sense to pass these in via the toolchain.
 Linker = record(
     # Given the soname for the shared library, how to format the install name argument

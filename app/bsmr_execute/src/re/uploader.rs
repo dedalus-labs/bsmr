@@ -95,13 +95,9 @@ impl Uploader {
         Vec<InlinedBlobWithDigest>,
         StdBsmrHashSet<&'a TrackedCasDigest<FileDigestKind>>,
     )> {
-        // RE mentions they usually take 5-10 minutes of leeway so we mirror this here.
+        // Blobs the CAS reports as expiring within this many seconds are uploaded again.
         let now = Utc::now();
-        let ttl_wanted = if bsmr_core::is_open_source() {
-            1
-        } else {
-            600i64
-        };
+        let ttl_wanted = 1;
         let ttl_deadline = now + Duration::seconds(ttl_wanted);
 
         // See if anything needs uploading

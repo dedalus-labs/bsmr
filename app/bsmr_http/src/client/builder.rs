@@ -80,13 +80,6 @@ impl HttpClientBuilder {
         Ok(builder)
     }
 
-    /// Builds an http client using system roots.
-    pub async fn internal() -> bsmr_error::Result<Self> {
-        let builder = Self::https_with_system_roots().await?;
-        tracing::debug!("Using default https client");
-        Ok(builder)
-    }
-
     /// Creates a barebones https client using system roots for TLS authentication.
     pub async fn https_with_system_roots() -> bsmr_error::Result<Self> {
         let tls_config = tls_config_with_system_roots().await?;

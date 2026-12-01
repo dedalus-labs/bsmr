@@ -1127,22 +1127,22 @@ Common options are documented under [Global options](#global-options).
 
 ## `bsmr deps`
 
-Verify, explain, update, and certify DependencySet lockfiles
+Lock, verify, and certify the dependencies in bsmr.toml
 
 **Usage**: `bsmr deps <COMMAND>`
 
 ### Subcommands:
-* `verify`: Verify `bsmr.lock` against component manifests without network access
-* `explain`: Explain contract intersections, closures, and conflicts
-* `update`: Explicitly update locked components from an ordered TOML candidate catalog
-* `receipt`: Create or verify an immutable RFC 0004 release receipt
+* `verify`: Check `bsmr.lock` against the dependency checkouts on disk
+* `update`: Resolve every dependency, the only step that reads image registries, and write `bsmr.lock`
+* `show`: Print locked pins for Terraform, CI and compose files to read
+* `receipt`: Create or verify an immutable release receipt
 
 ### Common Options:
 
 Common options are documented under [Global options](#global-options).
 ## `bsmr deps verify`
 
-Verify `bsmr.lock` against component manifests without network access
+Check `bsmr.lock` against the dependency checkouts on disk
 
 **Usage**: `bsmr deps verify [OPTIONS]`
 
@@ -1151,57 +1151,37 @@ Verify `bsmr.lock` against component manifests without network access
 Common options are documented under [Global options](#global-options).
 
 ### Options:
-* `--manifest <PATH>`
-    Override path to `bsmr.component.toml`
-
-* `--lock <PATH>`
-    Override path to `bsmr.lock`
-
-* `--json`
-    Print machine-readable JSON output
-
-
-## `bsmr deps explain`
-
-Explain contract intersections, closures, and conflicts
-
-**Usage**: `bsmr deps explain [OPTIONS] [COMPONENT]`
-
-### Arguments:
-* `<COMPONENT>`
-    Optional component name to filter contracts and closures
-
-
-### Common Options:
-
-Common options are documented under [Global options](#global-options).
-
-### Options:
-* `--manifest <PATH>`
-    Override path to `bsmr.component.toml`
-
-* `--lock <PATH>`
-    Override path to `bsmr.lock`
-
-* `--catalog <PATH>`
-    Optional TOML candidate catalog to evaluate against current requirements
-
-* `--catalog-digest <SHA256>`
-    Expected `sha256:<64hex>` digest of `--catalog`
-
 * `--json`
     Print machine-readable JSON output
 
 
 ## `bsmr deps update`
 
-Explicitly update locked components from an ordered TOML candidate catalog
+Resolve every dependency, the only step that reads image registries, and write `bsmr.lock`
 
-**Usage**: `bsmr deps update [OPTIONS] [COMPONENTS]...`
+**Usage**: `bsmr deps update [OPTIONS]`
+
+### Common Options:
+
+Common options are documented under [Global options](#global-options).
+
+### Options:
+* `--dry-run`
+    Print what would be locked without writing `bsmr.lock`
+
+* `--json`
+    Print machine-readable JSON output
+
+
+## `bsmr deps show`
+
+Print locked pins for Terraform, CI and compose files to read
+
+**Usage**: `bsmr deps show [OPTIONS] [NAME]`
 
 ### Arguments:
-* `<COMPONENTS>`
-    Component names to update. Updates all cataloged components when omitted
+* `<NAME>`
+    Print only this dependency, as one object
 
 
 ### Common Options:
@@ -1209,36 +1189,18 @@ Explicitly update locked components from an ordered TOML candidate catalog
 Common options are documented under [Global options](#global-options).
 
 ### Options:
-* `--catalog <PATH>`
-    Path to an immutable or authenticated TOML candidate catalog
-
-* `--catalog-digest <SHA256>`
-    Expected `sha256:<64hex>` digest of `--catalog`
-
-* `--refresh-lockfiles`
-    Rehash committed native ecosystem lockfiles on disk
-
-* `--manifest <PATH>`
-    Override path to `bsmr.component.toml`
-
-* `--lock <PATH>`
-    Override path to `bsmr.lock`
-
-* `--dry-run`
-    Evaluate and print candidate decisions without writing `bsmr.lock`
-
 * `--json`
     Print machine-readable JSON output
 
 
 ## `bsmr deps receipt`
 
-Create or verify an immutable RFC 0004 release receipt
+Create or verify an immutable release receipt
 
 **Usage**: `bsmr deps receipt <COMMAND>`
 
 ### Subcommands:
-* `create`: Emit an immutable release receipt for a verified lock without local overlays
+* `create`: Emit an immutable release receipt for a verified lock with clean dependency checkouts
 * `verify`: Verify an existing release receipt against policy and expected digests
 
 ### Common Options:
@@ -1246,7 +1208,7 @@ Create or verify an immutable RFC 0004 release receipt
 Common options are documented under [Global options](#global-options).
 ## `bsmr deps receipt create`
 
-Emit an immutable release receipt for a verified lock without local overlays
+Emit an immutable release receipt for a verified lock with clean dependency checkouts
 
 **Usage**: `bsmr deps receipt create [OPTIONS] --artifacts <PATH> --source-commit <SHA> --builder <IDENTITY> --workflow <WORKFLOW>`
 
@@ -1255,12 +1217,6 @@ Emit an immutable release receipt for a verified lock without local overlays
 Common options are documented under [Global options](#global-options).
 
 ### Options:
-* `--manifest <PATH>`
-    Override path to `bsmr.component.toml`
-
-* `--lock <PATH>`
-    Override path to `bsmr.lock`
-
 * `--artifacts <PATH>`
     Path to a JSON array of produced artifacts (`[{target, digest, image?, task_definition?, action_digest?}]`)
 
@@ -1306,11 +1262,11 @@ Verify an existing release receipt against policy and expected digests
 Common options are documented under [Global options](#global-options).
 
 ### Options:
-* `--expected-set-digest <SHA256>`
-    Optional expected `bsmr.dependency-set.v1` SHA-256 digest
+* `--expected-manifest-digest <SHA256>`
+    Optional expected `bsmr.toml` digest
 
 * `--expected-lock-digest <SHA256>`
-    Optional expected `bsmr.dependency-lock.v1` SHA-256 digest
+    Optional expected `bsmr.lock` digest
 
 * `--json`
     Print machine-readable JSON output

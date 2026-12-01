@@ -8,9 +8,6 @@ title: Common Issues
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly } from 'docusaurus-plugin-internaldocs-fb/internal';
-
 ## Why is stdin being swallowed?
 
 Bessemer offers an interactive console by default.
@@ -33,10 +30,6 @@ The resultant path is relative to the root of the repo (such as
 
 Note: in Legacy, the path is relative to the enclosing cell (such as
 `~/repo_root/cell/...`).
-
-<FbInternalOnly>
-For Meta, repo_root = fbsource, cell = fbcode/fbobjc/...
-</FbInternalOnly>
 
 ## Why is Bessemer hanging?
 

@@ -38,6 +38,12 @@ cargo_checkout = rule(
     },
 )
 
+def _on_package_path(directory: str, package: str) -> bool:
+    """Whether `directory` is the package, one of its ancestors, or inside it."""
+    if directory == "" or package == "" or directory == package:
+        return True
+    return package.startswith(directory + "/") or directory.startswith(package + "/")
+
 def _source(ctx: AnalysisContext) -> list[Provider]:
     """Keep the package, ancestor files and declared extras at their original paths."""
     package = ctx.attrs.package
@@ -51,7 +57,12 @@ def _source(ctx: AnalysisContext) -> list[Provider]:
             prefix = "/".join(parts[:end])
             if prefix in boundaries:
                 owner = prefix
-        if not owner or owner == package or package.startswith(owner + "/"):
+        if owner:
+            if owner == package or package.startswith(owner + "/"):
+                sources[path] = source
+        elif _on_package_path("/".join(parts[:-1]), package):
+            # A file outside every package belongs to this one only on its path: ancestors
+            # hold the workspace manifests and Cargo configuration Cargo reads.
             sources[path] = source
     for path in ctx.attrs.sources.get(package or ".", []):
         if path not in declared:

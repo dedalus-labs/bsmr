@@ -979,14 +979,8 @@ fn lines_for_command_details(
                 ))]));
             }
             Some(Command::RemoteCommand(remote_command)) => {
-                let help_message = if bsmr_core::is_open_source() {
-                    format!("Remote action digest: `{}`", remote_command.action_digest)
-                } else {
-                    format!(
-                        "Reproduce locally: `frecli cas download-action {}`",
-                        remote_command.action_digest
-                    )
-                };
+                let help_message =
+                    format!("Remote action digest: `{}`", remote_command.action_digest);
 
                 lines.push(Line::from_iter([Span::new_styled_lossy(
                     help_message.with(Color::DarkRed),
@@ -1299,7 +1293,7 @@ mod tests {
         }
         .draw_unchecked(
             Dimensions {
-                // Enough to print everything on one line (we need 109 in fbcode and 110 in OSS)
+                // Enough to print everything on one line (we need 110)
                 width: 110,
                 height: 1,
             },

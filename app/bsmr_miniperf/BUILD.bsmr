@@ -7,8 +7,6 @@
 load("@bsmr_build//rules:rust.bzl", "rust_binary")
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 rust_binary(
     name = "bsmr_miniperf",
     srcs = glob(

@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "bsmr"
-version = "0.0.12"
+version = "0.0.16"
 dependencies = [
  "bsmr_action_impl",
  "bsmr_analysis",
@@ -1564,6 +1564,7 @@ dependencies = [
  "globset",
  "hex",
  "http",
+ "http-auth",
  "hyper",
  "hyper-util",
  "indoc",
@@ -1573,11 +1574,13 @@ dependencies = [
  "num_enum",
  "pagable",
  "parking_lot 0.12.5",
+ "pathdiff",
  "prost-types",
  "rand 0.10.3",
  "ref-cast",
  "regex",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "sha1",
@@ -4905,6 +4908,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-auth"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "150fa4a9462ef926824cf4519c84ed652ca8f4fbae34cb8af045b5cbcaf98822"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "http-body"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7402,6 +7414,10 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "sequence_trie"

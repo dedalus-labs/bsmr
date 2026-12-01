@@ -57,7 +57,7 @@
 //!
 //! ```text
 //! error[E0521]: borrowed data escapes outside of closure
-//!   --> fbcode/bsmr/packages/rust/starlark/starlark/src/values/layout/heap/branding.rs:55:32
+//!   --> packages/rust/starlark/starlark/src/values/layout/heap/branding.rs:55:32
 //!    |
 //! 52 |     Heap::temp(|heap1| {
 //!    |                 -----

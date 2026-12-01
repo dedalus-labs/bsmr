@@ -8,9 +8,6 @@ title: Writing Rules
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly } from 'docusaurus-plugin-internaldocs-fb/internal';
-
 This page describes how to write rules for Bessemer and explains the flow for
 implementing rules that are already defined in Legacy.
 
@@ -45,7 +42,7 @@ To add a rule for a language, say `pascal`:
        return [DefaultInfo()]
    ```
 
-3. Create a directory in `fbcode/bsmr/tests/targets/rules/pascal` with
+3. Create a directory in `tests/targets/rules/pascal` with
    `TARGETS` and whatever source files and test targets you need to test your
    project. Note, Apple tests are currently located at
    `xplat/bsmr/tests/apple/...`.
@@ -59,9 +56,6 @@ To add a rule for a language, say `pascal`:
 
 Before merging a diff, it's important that all your Starlark is warning free (if
 you don't want to set up Bessemer for local development, test it in CI).
-<FbInternalOnly>If you do set it up locally, see the `README.md` in the root of
-`fbcode/bsmr`. Running `./test.py --lint-only` will confirm your Starlark code
-is warning free.</FbInternalOnly>
 
 :::
 
@@ -278,7 +272,7 @@ by Bessemer and won't cause errors with Legacy.
 ## New rules
 
 If your rule is **not** already in Legacy, then you can define it wherever you
-like, with a preference for it not being in `fbcode/bsmr/prelude`.
+like, with a preference for it not being in `prelude`.
 
 The only advantage of the `prelude` is that rules can be used without a
 corresponding `load`, which is generally considered a misfeature. The attributes

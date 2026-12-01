@@ -16,7 +16,8 @@ import { cliReferenceAction } from "./cli-reference.ts";
 import { osvAuditAction } from "./osv-audit.ts";
 import { verifySha256Action } from "./verify-sha256.ts";
 import { typescriptCache } from "./typescript/cache.ts";
-import { buildEnvironment } from "./runner/build.ts";
+import { buildEnvironment, macRustPrelude, macRustSteps } from "./runner/build.ts";
+import { setupUv } from "./uv.ts";
 import ociTools from "../prelude/oci/tools.json" with { type: "json" };
 import { ociCache } from "./oci/cache.ts";
 
@@ -66,11 +67,6 @@ const setupGo = {
 	uses: "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
 	with: { "go-version": "1.26.7", cache: false },
 } as const;
-const setupUv = {
-	name: "Set up uv",
-	uses: "astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d",
-	with: { version: "0.13.10", "enable-cache": false },
-} as const;
 const rustToolchain = "nightly-2026-04-11";
 const installRust = {
 	name: "Install pinned Rust toolchain",
@@ -114,6 +110,7 @@ const rustLaneIds = [
 	"rust_tests",
 	"rust_self_host",
 	"rust_sandbox",
+	"rust_macos",
 ] as const;
 const rustAffected = eq(needsOutput("affected", "rust"), "true");
 const selfBuildAffected = eq(needsOutput("affected", "selfBuild"), "true");
@@ -700,6 +697,16 @@ export const ci = workflow({
 					run: command({ file: "sudo", args: ["unlink", "/bsmr-host-sentinel"] }),
 				},
 			],
+		}),
+		rust_macos: job({
+			name: "Rust / macOS",
+			needs: "affected",
+			if: and(trustedCiRun, rustAffected),
+			// An ephemeral hosted VM, never the self-hosted Mac fleet: pull requests run here.
+			"runs-on": "blacksmith-12vcpu-macos-15",
+			"timeout-minutes": 60,
+			permissions: rustPermissions,
+			steps: [checkout, ...macRustPrelude, ...macRustSteps(expr<boolean>("false"))],
 		}),
 		golden_path: job({
 			name: "Golden path",

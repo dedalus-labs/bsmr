@@ -79,7 +79,6 @@ def bsmr_e2e_test(
 
     # Running multiple bsmrs are expensive. This label specifies that each test gets 4 or 8 CPU slots
     # when TPX schedules them. See different possible values for heavyweight label here:
-    # https://www.internalfb.com/wiki/TAE/tpx/Tpx_user_guide/#tests-that-oom-or-time-o.
     labels.append(heavyweight_label)
 
     # Use little threads. We don't do much work in tests but we do run lots of Bsmrs.

@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is licensed under both the MIT license found in the
@@ -8,7 +14,6 @@
 load("@prelude//:prelude.bzl", "native")
 
 # NB: Meta engineers should not use this! Please use tp2 instead:
-# https://fburl.com/wiki/oyy0fi5j
 #
 # If a system has a package installed and that package provides a `.pc` file
 # this rule can be used to make that library visible to other rules. The `name`

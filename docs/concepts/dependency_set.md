@@ -1,83 +1,149 @@
 ---
-title: DependencySet
-description: Cross-repository dependency rules, exact locks, and release proofs.
+title: Dependencies
+description: Cross-repository dependencies declared in bsmr.toml and pinned in bsmr.lock.
 ---
 <!-- ===----------------------------------------------------------------------=== -->
 <!-- Copyright (c) 2026 Dedalus Labs, Inc. and its contributors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-<!-- Explains how DependencySet rules produce exact locks and certified artifacts. -->
+<!-- Explains how bsmr.toml dependencies become an exact lock and certified artifacts. -->
 
-# DependencySet
+# Dependencies
 
-A DependencySet is the authoritative rule graph for a build. It names the
-components that may participate, the interfaces they provide and require, the
-allowed compatibility ranges, patches, and provenance rules.
-It lets repositories move independently without letting an incompatible
-combination enter a build or deployment.
+A project declares every version it depends on in `bsmr.toml`: the
+repositories it builds against, the container images it runs, and the engine
+versions its managed services run. Each dependency names one source and the
+versions the project accepts.
 
-DependencySet separates three claims:
+```toml
+version = "0.4.0"
 
-| Claim | Example | Meaning |
+[deps]
+lynx = { git = "https://github.com/example/lynx", version = "^6.18" }
+web = { dir = "../web", version = "^1" }
+valkey = { image = "docker.io/valkey/valkey", version = "~8.1" }
+valkey-elasticache = { managed = "elasticache/valkey", version = "9.1" }
+```
+
+| Source | What it names | Its versions |
 | --- | --- | --- |
-| Rules | `example.kernel.uapi = { min = 7, max = 7 }` | These are the combinations Bessemer may select. |
-| Resolution | Exact commit plus SHA-256 tree and manifest digest | These exact bytes satisfy the rules. |
-| Certification | Immutable release receipt | This locked resolution passed the required evidence. |
+| `git` | A Git repository | Its tags, such as `v6.18.2` |
+| `dir` | A local checkout, relative to the `bsmr.toml` that declares it | The `version` its own `bsmr.toml` declares |
+| `image` | An OCI repository, `<registry>/<path>` | Its tags, such as `8.1.12` |
+| `managed` | A managed service, such as `elasticache/valkey` | One exact version, written as the service spells it |
 
-A Git commit is an identity, not a compatibility range. Bessemer applies ranges
-to explicit integer contract versions such as a kernel ABI or guest protocol.
-The lock still records the exact commit, tree digest, manifest digest, ordered
-patch digests, and produced artifact digests selected for every component.
+Tags that are not [semver](https://semver.org) versions, with or without a
+leading `v`, are ignored. For `git`, `dir` and `image`, `version` uses Cargo's
+requirement syntax. For `managed`, `version` is the one version the service
+must run, such as `9.1`, and a range is an error. Use `dir` while developing
+two repositories together. A dependency that names no source or more than one
+is an error, and so are unknown keys. The top-level `version` is this
+project's own version, which a `dir` dependent checks.
 
-## Workflow
+An `image` names its registry host. A registry on `localhost` or `127.0.0.1` is
+reached over plain HTTP, every other registry over HTTPS, and `bsmr` asks for
+anonymous pull access.
+
+## Lock
+
+```console
+bsmr deps update
+```
+
+`bsmr deps update` picks the newest tag of each `git` and `image` dependency
+that satisfies its requirement, reads each `dir` checkout's `bsmr.toml`, and follows every
+dependency's own `[deps]` the same way. One name resolves to one source, and
+every requirement on the path must match. A `git` dependency cannot declare a
+`dir` dependency, because that directory exists only on its author's machine.
+`bsmr.lock` records each dependency's `kind`, source and exact version. A `git`
+entry adds its tag, commit and tree, a `dir` entry its commit and tree, an
+`image` entry its tag and the `sha256` digest of the index or manifest the tag
+named, and a `managed` entry nothing more. `bsmr deps update` is the only
+command that reads a registry: builds and `bsmr deps verify` trust the locked
+digest, which is what consumers pull by.
 
 ```console
 bsmr deps verify
-bsmr build apps/api
+bsmr build //...
 ```
 
-Normal builds verify that the committed `bsmr.lock` is one valid resolution of
-the DependencySet before target resolution or build analysis begins. They do
-not update the lockfile or access the network. A missing, stale, or
-incompatible lock fails closed before analysis.
+Builds verify `bsmr.lock` before resolving any target and never write it or
+choose a newer version. A locked tag missing from `~/.bsmr/git-v1` is fetched,
+and it must still name the locked commit, whose tree must match the lock. A tag
+already in the cache was checked when it was fetched, so verifying needs no
+network. A project that declares dependencies without a lock, or whose
+dependencies moved, fails with an instruction to run `bsmr deps update`. A
+project without `bsmr.toml` and `bsmr.lock` skips the check.
 
-Changing a component is explicit:
+The lock verifies what each dependency is. It does not choose what the build
+reads: a `dir` dependency's checkout must match its locked tree, and the build
+compiles the sources the project's cells point at. A `git` dependency is
+verified in the cache, but the build does not read it from there, so a cell
+that builds that dependency must point at a checkout of the locked commit.
+
+Uncommitted edits in a `dir` checkout build normally. `bsmr deps verify --json`
+lists those dependencies under `dirty`.
+
+## Reading pins
+
+`bsmr deps show` prints `bsmr.lock`, so Terraform, CI and compose files read
+one pin instead of copying it. It reads only the lock and never the network.
+With a name it prints one entry; without one it prints them all.
 
 ```console
-bsmr deps update kernel --catalog catalog.toml --catalog-digest sha256:...
-bsmr deps update --refresh-lockfiles
-bsmr deps explain
+bsmr deps show valkey --json
 ```
 
-`bsmr deps update` orders candidates strictly by their declared release number,
-selects the newest candidate satisfying the complete contract intersection, and
-reports the deciding contract for every rejected candidate. Components may also
-pin native ecosystem lockfiles (`Cargo.lock`, `pnpm-lock.yaml`, `go.sum`,
-`pylock.toml`, or `uv.lock`) under `[[components.lockfiles]]`; `bsmr deps verify`
-and `bsmr build` verify those files on disk against their pinned SHA-256
-digests, while `bsmr deps update --refresh-lockfiles` explicitly rehashes them
-after a native resolver update. `bsmr deps explain` prints contract
-intersections, per-component reachable closure digests, and any conflicts.
+```json
+{
+  "digest": "sha256:5032c4dd7abe08d6fd9382054608183e2bf1f7e3895ef619b8784698454325f7",
+  "kind": "image",
+  "name": "valkey",
+  "reference": "docker.io/valkey/valkey@sha256:5032c4dd7abe08d6fd9382054608183e2bf1f7e3895ef619b8784698454325f7",
+  "repository": "docker.io/valkey/valkey",
+  "tag": "8.1.12",
+  "version": "8.1.12"
+}
+```
 
-## Fast local patches
+Every value is a string, which is the shape Terraform's `external` data source
+requires:
 
-Editing local source does not rewrite the DependencySet. Bessemer hashes the
-changed source tree and invalidates only reachable actions. Each component's
-closure digest covers only that component and its transitively required
-contract providers, so updating an unrelated component leaves other closures
-untouched.
+```hcl
+data "external" "valkey_engine" {
+  program = ["bsmr", "deps", "show", "valkey-elasticache", "--json"]
+}
 
-External patches become shareable once their ordered patch blob digests are
-recorded in `bsmr.lock`. Patch order is semantic and enters the lock identity.
-Uncommitted local checkout overlays (`overlay = "..."`) are permitted during
-local `bsmr build` iteration and rejected during release certification.
+resource "aws_elasticache_replication_group" "cache" {
+  engine         = "valkey"
+  engine_version = data.external.valkey_engine.result.version
+}
+```
 
-## Deployment boundary
+A CI step reads the image reference into an output:
 
-Certification binds the verified DependencySet digest, exact lock digest,
-canonical lock bytes, produced artifact digests, action evidence, and builder
-provenance into an immutable receipt:
+```yaml
+- id: valkey
+  run: echo "image=$(bsmr deps show valkey --json | jq -r .reference)" >> "$GITHUB_OUTPUT"
+```
+
+Compose reads it from an environment file:
+
+```console
+echo "VALKEY_IMAGE=$(bsmr deps show valkey --json | jq -r .reference)" > .env
+```
+
+```yaml
+services:
+  valkey:
+    image: ${VALKEY_IMAGE}
+```
+
+## Release receipts
+
+A receipt binds the `bsmr.toml` digest, the exact lock, produced artifact
+digests, action evidence, and builder provenance:
 
 ```console
 bsmr deps receipt create \
@@ -89,12 +155,10 @@ bsmr deps receipt create \
 bsmr deps receipt verify release-receipt.json
 ```
 
-`bsmr deps receipt create` fails closed if any locked component carries a local
-overlay or if the output path already exists. Deployment systems verify the
-receipt and deploy its exact artifact digests without running dependency
-resolution or rebuilding production artifacts.
+`bsmr deps receipt create` fails if any dependency is a `dir` checkout, so a
+release builds only from fetched commits, or if the output path already exists. Deployment systems verify the
+receipt and deploy its exact artifact digests without resolving dependencies or
+rebuilding.
 
-The complete design and rollout are in
-[RFC 0004](../rfcs/0004-dependency-set.md). The existing
-[hermetic build core](hermetic_build_core.md) explains how dependency closures
-enter action keys without invalidating unrelated work.
+The [hermetic build core](hermetic_build_core.md) explains how dependency
+inputs enter action keys without invalidating unrelated work.
