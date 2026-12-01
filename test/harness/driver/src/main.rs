@@ -282,7 +282,7 @@ impl Model {
                 self.judge_golden(&client, outcome);
             }
             OpMeta::CargoBuild { client } => {
-                cargo::judge(&self.references, &client, &outcome);
+                cargo::judge(&self.references, &client, &outcome, false);
             }
             OpMeta::Clean | OpMeta::Health => {}
         }

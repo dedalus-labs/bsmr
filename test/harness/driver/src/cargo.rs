@@ -25,6 +25,8 @@ const CARGO_HTTP_CACHE_DIR: &str = "/var/lib/bsmr-cargo/http-cache";
 /// Reference map key standing in for a fixture commit, since the workspace has one revision.
 pub(crate) const REFERENCE_KEY: &str = "cargo";
 /// One crate snapshot per workspace member: the library, the build-script crate and the binary.
+/// Only a build that executes its actions writes them: one restored from the local action cache
+/// after `bsmr clean` leaves intermediate outputs unmaterialized.
 const MIN_SNAPSHOTS: u64 = 3;
 const FAULT_FREE_WAIT: Duration = Duration::from_secs(120);
 
@@ -64,10 +66,14 @@ pub(crate) fn reference_outputs() -> HashMap<(String, String), ExpectedArtifact>
 }
 
 /// Judges one `build_cargo` outcome against the reference bytes and the snapshot scope.
+///
+/// `executed` marks a build that ran with no local cache after `bsmr clean`, so every crate
+/// snapshot must be on disk to audit.
 pub(crate) fn judge(
     references: &HashMap<(String, String), ExpectedArtifact>,
     client: &str,
     outcome: &ClientOutcome,
+    executed: bool,
 ) -> bool {
     match outcome {
         ClientOutcome::Ok(val) => {
@@ -82,13 +88,19 @@ pub(crate) fn judge(
                 .get("scope_violation_count")
                 .and_then(Value::as_u64)
                 .unwrap_or(u64::MAX);
-            let scope_ok = snapshots >= MIN_SNAPSHOTS && violations == 0;
+            let scope_ok = violations == 0 && (!executed || snapshots >= MIN_SNAPSHOTS);
+            harness_sometimes!(
+                snapshots >= MIN_SNAPSHOTS,
+                "every crate source snapshot is on disk to audit",
+                &json!({ "client": client, "snapshots": snapshots })
+            );
             harness_always!(
                 scope_ok,
                 "no crate source snapshot holds files outside its crate's path",
                 &json!({
                     "client": client,
                     "snapshots": snapshots,
+                    "executed": executed,
                     "violation_count": violations,
                     "violations": val.get("scope_violations"),
                 })
@@ -152,7 +164,10 @@ pub(crate) fn check_fault_free(
         FAULT_FREE_WAIT,
     );
     let (ok, detail) = match res {
-        CallResult::Done(outcome) => (judge(references, &client, &outcome), format!("{outcome:?}")),
+        CallResult::Done(outcome) => (
+            judge(references, &client, &outcome, true),
+            format!("{outcome:?}"),
+        ),
         CallResult::Pending => (false, "timeout".to_owned()),
         CallResult::Lost => (false, "lost".to_owned()),
         CallResult::NotSent => (false, "not_sent".to_owned()),
