@@ -65,8 +65,6 @@ use bsmr_core::category::CategoryRef;
 use bsmr_core::content_hash::ContentBasedPathHash;
 use bsmr_core::deferred::base_deferred_key::BaseDeferredKey;
 use bsmr_core::execution_types::executor_config::MetaInternalExtraParams;
-use bsmr_core::execution_types::executor_config::ReGangWorker;
-use bsmr_core::execution_types::executor_config::RemoteExecutorCustomImage;
 use bsmr_core::execution_types::executor_config::RemoteExecutorDependency;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_core::fs::output_path::BuildArtifactPath;
@@ -247,6 +245,7 @@ pub(crate) fn new_executor_preference(
 pub(crate) struct UnregisteredRunAction {
     pub(crate) executor_preference: ExecutorPreference,
     pub(crate) always_print_stderr: bool,
+    pub(crate) always_run: bool,
     pub(crate) eager_materialization_enabled: bool,
     pub(crate) weight: WeightClass,
     pub(crate) low_pass_filter: bool,
@@ -260,15 +259,11 @@ pub(crate) struct UnregisteredRunAction {
     pub(crate) allow_dep_file_cache_upload: bool,
     pub(crate) allow_offline_output_cache: bool,
     pub(crate) force_full_hybrid_if_capable: bool,
-    pub(crate) unique_input_inodes: bool,
     pub(crate) remote_execution_dependencies: ThinBoxSlice<RemoteExecutorDependency>,
-    pub(crate) re_gang_workers: ThinBoxSlice<ReGangWorker>,
-    // Since this is usually None, use a Box to avoid using memory that is the size
-    // of RemoteExecutorCustomImage.
-    pub(crate) remote_execution_custom_image: Option<Box<RemoteExecutorCustomImage>>,
     pub(crate) meta_internal_extra_params: Arc<MetaInternalExtraParams>,
     pub(crate) expected_eligible_for_dedupe: Option<bool>,
     pub(crate) timeout: Option<Duration>,
+    pub(crate) declared_inputs_only: bool,
 }
 
 impl UnregisteredAction for UnregisteredRunAction {
@@ -1094,9 +1089,13 @@ impl RunAction {
         // First, check in the local dep file cache if an identical action can be found there.
         // Do this before checking the action cache as we can avoid a potentially large download.
         // Once the action cache lookup misses, we will do the full dep file cache look up.
-        let (outputs, should_fully_check_dep_file_cache) = dep_file_bundle
-            .check_local_dep_file_cache_for_identical_action(ctx, self.outputs.as_slice())
-            .await?;
+        let (outputs, should_fully_check_dep_file_cache) = if self.inner.always_run {
+            (None, false)
+        } else {
+            dep_file_bundle
+                .check_local_dep_file_cache_for_identical_action(ctx, self.outputs.as_slice())
+                .await?
+        };
         if let Some((outputs, metadata)) = outputs {
             return Ok(ExecuteResult::LocalDepFileHit(outputs, metadata));
         }
@@ -1105,7 +1104,18 @@ impl RunAction {
             self.command_execution_request(ctx, prepared_run_action, host_sharing_requirements)?;
 
         // Prepare the action, check the action cache, fully check the local dep file cache if needed, then execute the command
-        let prepared_action = ctx.prepare_action(&req, true)?;
+        let prepared_action = ctx.prepare_action(&req)?;
+        if self.inner.always_run {
+            let manager = ctx.command_execution_manager(waiting_data);
+            let result = ctx.exec_cmd(manager, &req, &prepared_action).await;
+            return Ok(ExecuteResult::ExecutedOrReHit {
+                result,
+                dep_file_bundle,
+                executor_preference: req.executor_preference,
+                action_and_blobs: prepared_action.action_and_blobs,
+                input_files_bytes: req.paths().input_files_bytes(),
+            });
+        }
         waiting_data.start_waiting_category_now(WaitingCategory::CheckingCaches);
         let manager = ctx.command_execution_manager(waiting_data);
 
@@ -1191,7 +1201,7 @@ impl RunAction {
                             digest_config,
                             ctx.run_action_knobs().action_paths_interner.as_ref(),
                         )?;
-                        let override_prepared_action = ctx.prepare_action(&override_req, true)?;
+                        let override_prepared_action = ctx.prepare_action(&override_req)?;
                         (override_req, override_prepared_action)
                     } else {
                         (req, prepared_action)
@@ -1256,16 +1266,12 @@ impl RunAction {
             .with_low_pass_filter(self.inner.low_pass_filter)
             .with_outputs_cleanup(!self.inner.no_outputs_cleanup)
             .with_force_full_hybrid_if_capable(self.inner.force_full_hybrid_if_capable)
-            .with_unique_input_inodes(self.inner.unique_input_inodes)
             .with_remote_execution_dependencies(self.inner.remote_execution_dependencies.to_vec())
-            .with_re_gang_workers(self.inner.re_gang_workers.to_vec())
-            .with_remote_execution_custom_image(
-                self.inner.remote_execution_custom_image.clone().map(|s| *s),
-            )
             .with_meta_internal_extra_params(self.inner.meta_internal_extra_params.clone())
-            .with_outputs_for_error_handler(outputs_for_error_handler);
+            .with_outputs_for_error_handler(outputs_for_error_handler)
+            .with_declared_inputs_only(self.inner.declared_inputs_only);
 
-        if !ctx.run_action_knobs().sandboxed {
+        if !ctx.run_action_knobs().sandboxed && !self.inner.declared_inputs_only {
             req = req.with_local_environment_inheritance(
                 EnvironmentInheritance::local_command_exclusions(),
             );
@@ -1450,6 +1456,11 @@ impl Action for RunAction {
         self.inner.always_print_stderr
     }
 
+    /// Discovery must be revalidated before any dependent cache can return a result.
+    fn always_run(&self) -> bool {
+        self.inner.always_run
+    }
+
     fn is_expected_eligible_for_dedupe(&self) -> Option<bool> {
         self.inner.expected_eligible_for_dedupe
     }
@@ -1477,6 +1488,7 @@ impl Action for RunAction {
             "cmd".to_owned() => cmd,
             "executor_preference".to_owned() => self.inner.executor_preference.to_string(),
             "always_print_stderr".to_owned() => self.inner.always_print_stderr.to_string(),
+            "always_run".to_owned() => self.inner.always_run.to_string(),
             "weight".to_owned() => self.inner.weight.to_string(),
             "dep_files".to_owned() => self.inner.dep_files.to_string(),
             "metadata_param".to_owned() => match &self.inner.metadata_param {
@@ -1603,19 +1615,22 @@ impl Action for RunAction {
             ),
         };
 
-        let allow_cache_upload = self
-            .inner
-            .allow_cache_upload
-            .unwrap_or_else(|| ctx.run_action_knobs().default_allow_cache_upload);
-        let allow_local_cache_upload = self
-            .inner
-            .allow_local_cache_upload
-            .unwrap_or(allow_cache_upload);
+        let allow_cache_upload = !self.inner.always_run
+            && self
+                .inner
+                .allow_cache_upload
+                .unwrap_or_else(|| ctx.run_action_knobs().default_allow_cache_upload);
+        let allow_local_cache_upload = !self.inner.always_run
+            && self
+                .inner
+                .allow_local_cache_upload
+                .unwrap_or(allow_cache_upload);
         let local_cache_upload = allow_local_cache_upload
             && result.was_locally_executed()
             && ctx.uses_local_action_cache();
-        let supports_remote_dep_files =
-            self.inner.allow_dep_file_cache_upload && dep_file_bundle.has_dep_files();
+        let supports_remote_dep_files = !self.inner.always_run
+            && self.inner.allow_dep_file_cache_upload
+            && dep_file_bundle.has_dep_files();
         let incremental_kind = match (
             self.inner.no_outputs_cleanup,
             self.inner.incremental_remote_outputs,
@@ -1628,6 +1643,7 @@ impl Action for RunAction {
 
         // If there is a dep file entry AND if dep file cache upload is enabled, upload it
         if result.was_success()
+            && !self.inner.always_run
             && !result.was_served_by_remote_dep_file_cache()
             && (allow_cache_upload
                 || local_cache_upload
@@ -1689,7 +1705,9 @@ impl Action for RunAction {
             }
         }
 
-        populate_dep_files(ctx, dep_file_bundle, &outputs, was_locally_executed).await?;
+        if !self.inner.always_run {
+            populate_dep_files(ctx, dep_file_bundle, &outputs, was_locally_executed).await?;
+        }
 
         Ok((outputs, metadata))
     }

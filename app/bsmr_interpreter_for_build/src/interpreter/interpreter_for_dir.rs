@@ -23,8 +23,8 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use allocative::Allocative;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::package_listing::listing::PackageListing;
 use bsmr_core::build_file_path::BuildFilePath;
 use bsmr_core::bxl::BxlFilePath;
@@ -139,11 +139,7 @@ impl ParseData {
 }
 
 pub fn get_starlark_warning_link() -> &'static str {
-    if bsmr_core::is_open_source() {
-        "https://oss.dedaluslabs.ai/bsmr/users/faq/starlark_peak_mem"
-    } else {
-        "https://fburl.com/starlark_peak_mem_warning"
-    }
+    "https://oss.dedaluslabs.ai/bsmr/users/faq/starlark_peak_mem"
 }
 /// Interpreter for build files.
 ///
@@ -699,7 +695,7 @@ impl InterpreterForDir {
                 section: "bsmr",
                 property: "check_starlark_peak_memory",
             };
-            let starlark_peak_mem_config_enabled = LegacyBsmrConfig::parse_value(
+            let starlark_peak_mem_config_enabled = BsmrConfig::parse_value(
                 bsmrconfig_key,
                 bsmrconfigs
                     .read_root_cell_config(bsmrconfig_key)?

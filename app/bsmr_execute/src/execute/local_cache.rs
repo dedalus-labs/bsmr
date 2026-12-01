@@ -507,20 +507,20 @@ impl LocalActionCache {
             LocalCacheMaterialization::Reflink => reflink_copy::reflink(&source, &temporary),
         };
         if let Err(error) = materialized {
-            let _ignored = fs::remove_file(&temporary);
+            drop(fs::remove_file(&temporary));
             return Err(io_error("materialize cache blob", destination, error));
         }
         let obtained = fs::metadata(&temporary)
             .map_err(|error| io_error("inspect", &temporary, error))?
             .len();
         if let Err(error) = validate_size(&temporary, key.size, obtained) {
-            let _ignored = fs::remove_file(&temporary);
+            drop(fs::remove_file(&temporary));
             return Err(error);
         }
         let input = File::open(&temporary).map_err(|error| io_error("open", &temporary, error))?;
         let obtained = FileDigest::from_reader(input, digest_config.cas_digest_config())?;
         if let Err(error) = validate_digest(&temporary, digest, &obtained) {
-            let _ignored = fs::remove_file(&temporary);
+            drop(fs::remove_file(&temporary));
             return Err(error);
         }
         fs::rename(&temporary, destination)
@@ -767,7 +767,7 @@ fn atomic_publish_inner(
     fs::create_dir_all(parent).map_err(|error| io_error("create directory", parent, error))?;
     let (temporary, mut output) = create_temporary(path)?;
     if let Err(error) = write(&mut output) {
-        let _ignored = fs::remove_file(&temporary);
+        drop(fs::remove_file(&temporary));
         return Err(error);
     }
     if durable {
@@ -1314,10 +1314,10 @@ mod tests {
     }
 
     #[test]
-    fn inventory_verifies_keyed_tree_digests() -> bsmr_error::Result<()> {
+    fn inventory_verifies_blake3_tree_digests() -> bsmr_error::Result<()> {
         let temporary = tempfile::tempdir()?;
         let cache = LocalActionCache::at(temporary.path().to_owned())?;
-        let digest_config = DigestConfig::leak_new(vec![DigestAlgorithm::Blake3KeyedTest], None)?;
+        let digest_config = DigestConfig::leak_new(vec![DigestAlgorithm::Blake3], None)?;
         let action = ActionDigest::from_content(b"action", digest_config.cas_digest_config());
         let file = TrackedFileDigest::from_content(b"file", digest_config.cas_digest_config());
         let tree = remote_execution::Tree {

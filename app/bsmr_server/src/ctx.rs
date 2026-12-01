@@ -52,23 +52,21 @@ use bsmr_cli_proto::client_context::HostArchOverride;
 use bsmr_cli_proto::client_context::HostPlatformOverride;
 use bsmr_cli_proto::client_context::PreemptibleWhen;
 use bsmr_cli_proto::common_build_options::ExecutionStrategy;
-use bsmr_cli_proto::config_override::ConfigType;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::file_ops::ConfigPath;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cycles::CycleDetectorAdapter;
 use bsmr_common::dice::cycles::PairDiceCycleDetector;
+use bsmr_common::execution::DeclaredInputsPlatformKey;
 use bsmr_common::execution::ExecutionPlatformKey;
 use bsmr_common::file_ops::io::initialize_read_dir_cache;
 use bsmr_common::http::SetHttpClient;
 use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_common::io::trace::TracingIoProvider;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::dice::HasInjectedLegacyConfigs;
-use bsmr_common::legacy_configs::file_ops::ConfigPath;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_configured::cycle::ConfiguredGraphCycleDescriptor;
 use bsmr_core::execution_types::executor_config::CommandExecutorConfig;
 use bsmr_core::execution_types::executor_config::RemoteExecutorUseCase;
-use bsmr_core::facebook_only;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
@@ -126,7 +124,6 @@ use bsmr_server_starlark_debug::BsmrStarlarkDebuggerHandle;
 use bsmr_server_starlark_debug::create_debugger_handle;
 use bsmr_test::local_resource_registry::InitLocalResourceRegistry;
 use bsmr_util::arc_str::ArcS;
-use bsmr_util::truncate::truncate_container;
 use bsmr_validation::enabled_optional_validations_key::SetEnabledOptionalValidations;
 use dice::DiceComputations;
 use dice::DiceData;
@@ -138,7 +135,6 @@ use dupe::Dupe;
 use gazebo::prelude::SliceExt;
 use host_sharing::HostSharingBroker;
 use host_sharing::HostSharingStrategy;
-use tracing::warn;
 
 use crate::active_commands::ActiveCommandDropGuard;
 use crate::agent_context_validation::AgentContextSchema;
@@ -172,8 +168,6 @@ fn parse_concurrency(requested: u32) -> Option<usize> {
 /// BaseCommandContext provides access to the global daemon state and information specific to a command (like the
 /// EventDispatcher). Most commands use a ServerCommandContext which has more command/client-specific information.
 pub struct BaseServerCommandContext {
-    /// An fbinit token for using things that require fbinit. fbinit is initialized on daemon startup.
-    pub _fb: fbinit::FacebookInit,
     /// Absolute path to the project root.
     pub project_root: ProjectRoot,
     /// The event dispatcher for this command context.
@@ -208,7 +202,6 @@ pub struct ServerCommandContext<'a> {
     host_arch_override: HostArchOverride,
     host_xcode_version_override: Option<String>,
 
-    reuse_current_config: bool,
     config_overrides: Vec<ConfigOverride>,
 
     // This ensures that there's only one RE connection during the lifetime of this context. It's possible
@@ -358,7 +351,6 @@ impl<'a> ServerCommandContext<'a> {
             host_platform_override: client_context.host_platform(),
             host_arch_override: client_context.host_arch(),
             host_xcode_version_override: client_context.host_xcode_version.clone(),
-            reuse_current_config: client_context.reuse_current_config,
             config_overrides: client_context.config_overrides.clone(),
             oncall,
             client_id_from_client_metadata,
@@ -437,8 +429,11 @@ impl<'a> ServerCommandContext<'a> {
             .and_then(|opts| opts.concurrency.as_ref())
             .and_then(|obj| parse_concurrency(obj.concurrency));
 
-        let executor_config = get_default_executor_config(self.host_platform_override);
         let re_connection = Arc::new(self.get_re_connection());
+        let executor_config = get_default_executor_config(
+            self.host_platform_override,
+            re_connection.has_remote_address(),
+        );
 
         let upload_all_actions = self
             .build_options
@@ -506,10 +501,7 @@ impl<'a> ServerCommandContext<'a> {
 }
 
 impl ServerCommandContext<'_> {
-    async fn load_new_configs(
-        &self,
-        dice_ctx: &mut DiceComputations<'_>,
-    ) -> bsmr_error::Result<BsmrConfigBasedCells> {
+    async fn load_new_configs(&self) -> bsmr_error::Result<BsmrConfigBasedCells> {
         let new_configs = BsmrConfigBasedCells::parse_with_config_args(
             &self.base_context.project_root,
             &self.config_overrides,
@@ -517,47 +509,7 @@ impl ServerCommandContext<'_> {
         .await?;
 
         self.report_traced_config_paths(&new_configs.config_paths)?;
-        if self.reuse_current_config {
-            if dice_ctx
-                .is_injected_external_bsmrconfig_data_key_set()
-                .await?
-            {
-                if !self.config_overrides.is_empty() {
-                    let config_type_str = |c| match ConfigType::try_from(c) {
-                        Ok(ConfigType::Value) => "--config",
-                        Ok(ConfigType::File) => "--config-file",
-                        Err(_) => "",
-                    };
-                    warn!(
-                        "Found config overrides while using --reuse-current-config flag. Ignoring overrides [{}] and using current config instead",
-                        truncate_container(
-                            self.config_overrides.iter().map(|o| {
-                                format!("{} {}", config_type_str(o.config_type), o.config_override)
-                            }),
-                            200
-                        ),
-                    );
-                }
-                // If `--reuse-current-config` is set, use the external config data from the
-                // previous command.
-                Ok(BsmrConfigBasedCells {
-                    cell_resolver: new_configs.cell_resolver,
-                    root_config: new_configs.root_config,
-                    config_paths: StdBsmrHashSet::default(),
-                    external_data: (*dice_ctx.get_injected_external_bsmrconfig_data().await?)
-                        .clone(),
-                })
-            } else {
-                // If there is no previous command but the flag was set, then the flag is ignored,
-                // the command behaves as if there isn't the reuse config flag.
-                warn!(
-                    "--reuse-current-config flag was set, but there was no previous invocation detected. Ignoring --reuse-current-config flag"
-                );
-                Ok(new_configs)
-            }
-        } else {
-            Ok(new_configs)
-        }
+        Ok(new_configs)
     }
 
     fn report_traced_config_paths(
@@ -619,7 +571,7 @@ impl DiceUpdater for DiceCommandUpdater<'_, '_> {
         early_timings: &mut EarlyCommandTimingBuilder,
     ) -> bsmr_error::Result<(DiceTransactionUpdater, UserComputationData)> {
         let existing_state = &mut ctx.existing_state().await.clone();
-        let cells_and_configs = self.cmd_ctx.load_new_configs(existing_state).await?;
+        let cells_and_configs = self.cmd_ctx.load_new_configs().await?;
 
         // Validate agent context against bsmrconfig schema if entries were provided.
         if !self.cmd_ctx.agent_context.is_empty() {
@@ -669,7 +621,7 @@ impl DiceUpdater for DiceCommandUpdater<'_, '_> {
 
         setup_interpreter(
             &mut ctx,
-            cell_resolver,
+            cell_resolver.dupe(),
             configuror,
             cells_and_configs.external_data,
             profiler_instrumentation_override.clone(),
@@ -706,6 +658,13 @@ impl DiceUpdater for DiceCommandUpdater<'_, '_> {
             bsmr_common::native_toolchains::GoSdkMetadata,
             Arc::new(bsmr_common::native_toolchains::capture_go_sdk_metadata()?),
         )])?;
+        ctx.changed_to([(
+            bsmr_common::go_manifests::GoManifests,
+            bsmr_common::go_manifests::capture_go_manifests(
+                self.cmd_ctx.base_context.project_root.root(),
+                &cell_resolver,
+            )?,
+        )])?;
         let invocation = self.cmd_ctx.target_patterns.as_ref().map(|patterns| {
             bsmr_core::pattern::unparsed::UnparsedPatterns::new(
                 patterns.clone(),
@@ -733,7 +692,7 @@ impl DiceCommandUpdater<'_, '_> {
     /// Register isolation before DICE can reuse completed actions.
     async fn make_user_computation_data(
         &self,
-        root_config: &LegacyBsmrConfig,
+        root_config: &BsmrConfig,
         ctx: &mut DiceTransactionUpdater,
     ) -> bsmr_error::Result<UserComputationData> {
         let config_threads = root_config
@@ -826,6 +785,7 @@ impl DiceCommandUpdater<'_, '_> {
 
         let mut data = DiceData::new();
         data.set(self.cmd_ctx.events().dupe());
+        data.set(bsmr_common::go_manifests::GoStateInjected);
         data.set(HasResourceControl(
             self.cmd_ctx.base_context.daemon.memory_tracker.is_some(),
         ));
@@ -855,7 +815,7 @@ impl DiceCommandUpdater<'_, '_> {
                 section: "bsmr",
                 property: "default_allow_cache_upload",
             })?
-            .unwrap_or(false);
+            .unwrap_or_else(|| self.re_connection.has_remote_address());
 
         if root_config
             .parse::<bool>(BsmrconfigKeyRef {
@@ -945,30 +905,36 @@ impl DiceCommandUpdater<'_, '_> {
         let backend = if !self.sandbox {
             LocalExecutionBackend::Host
         } else {
+            let default_backend = if cfg!(target_os = "macos") {
+                "seatbelt"
+            } else {
+                "firecracker"
+            };
             match root_config
                 .get(BsmrconfigKeyRef {
                     section: "sandbox",
                     property: "backend",
                 })
-                .unwrap_or("firecracker")
+                .unwrap_or(default_backend)
             {
+                "seatbelt" => {
+                    let cache = self.cmd_ctx.base_context.daemon.seatbelt_cache.clone();
+                    LocalExecutionBackend::Seatbelt(
+                        tokio::task::spawn_blocking(move || cache.load()).await??,
+                    )
+                }
                 "namespace" => {
-                    let manifest = root_config
-                        .get(BsmrconfigKeyRef {
-                            section: "sandbox",
-                            property: "runtime",
-                        })
-                        .ok_or_else(|| {
-                            bsmr_error::bsmr_error!(
-                                bsmr_error::ErrorTag::Input,
-                                "namespace execution requires [sandbox] runtime"
-                            )
-                        })?;
-                    let manifest = PathBuf::from(manifest);
                     let cache = self.cmd_ctx.base_context.daemon.namespace_cache.clone();
-                    let executor =
-                        tokio::task::spawn_blocking(move || cache.load(&manifest)).await??;
-                    LocalExecutionBackend::Namespace(Arc::new(executor))
+                    let executor = if let Some(manifest) = root_config.get(BsmrconfigKeyRef {
+                        section: "sandbox",
+                        property: "runtime",
+                    }) {
+                        let manifest = PathBuf::from(manifest);
+                        Arc::new(tokio::task::spawn_blocking(move || cache.load(&manifest)).await??)
+                    } else {
+                        tokio::task::spawn_blocking(move || cache.load_host()).await??
+                    };
+                    LocalExecutionBackend::Namespace(executor)
                 }
                 "firecracker" => {
                     let bundle = PathBuf::from(
@@ -1001,13 +967,45 @@ impl DiceCommandUpdater<'_, '_> {
                 }
             }
         };
+        let declared_inputs: Result<LocalExecutionBackend, String> = if cfg!(target_os = "macos") {
+            let cache = self.cmd_ctx.base_context.daemon.seatbelt_cache.clone();
+            match tokio::task::spawn_blocking(move || cache.load()).await {
+                Ok(Ok(executor)) => Ok(LocalExecutionBackend::Seatbelt(executor)),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            }
+        } else if cfg!(target_os = "linux") {
+            let cache = self.cmd_ctx.base_context.daemon.namespace_cache.clone();
+            match tokio::task::spawn_blocking(move || cache.load_host()).await {
+                Ok(Ok(executor)) => Ok(LocalExecutionBackend::Namespace(executor)),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            }
+        } else {
+            Err(format!(
+                "no built-in verified declared-input executor on {}/{}",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+            ))
+        };
         let properties = backend
             .platform()
             .properties
             .into_iter()
-            .map(|property| (property.name, property.value))
+            .map(|p| (p.name, p.value))
             .collect();
+        let declared_props = declared_inputs
+            .as_ref()
+            .map(|b| {
+                b.platform()
+                    .properties
+                    .into_iter()
+                    .map(|p| (p.name, p.value))
+                    .collect()
+            })
+            .map_err(Clone::clone);
         ctx.changed_to([(ExecutionPlatformKey, Arc::new(properties))])?;
+        ctx.changed_to([(DeclaredInputsPlatformKey, Arc::new(declared_props))])?;
         data.set_command_executor(Box::new(CommandExecutorFactory::new(
             self.re_connection.dupe(),
             host_sharing_broker,
@@ -1032,6 +1030,7 @@ impl DiceCommandUpdater<'_, '_> {
             output_trees_download_config.dupe(),
             self.cmd_ctx.base_context.daemon.daemon_id.dupe(),
             backend,
+            declared_inputs,
         )));
         data.set_blocking_executor(self.cmd_ctx.base_context.daemon.blocking_executor.dupe());
         data.set_http_client(self.cmd_ctx.base_context.daemon.http_client.dupe());
@@ -1088,31 +1087,18 @@ impl DiceCommandUpdater<'_, '_> {
 
 struct ConfigMetadataHolder(StdBsmrHashMap<String, String>);
 
-fn collect_config_metadata_into(config: &LegacyBsmrConfig, data: &mut UserComputationData) {
+fn collect_config_metadata_into(config: &BsmrConfig, data: &mut UserComputationData) {
     // Facebook only: metadata collection for Scribe writes
-    facebook_only();
 
     fn add_config(
         map: &mut StdBsmrHashMap<String, String>,
-        cfg: &LegacyBsmrConfig,
+        cfg: &BsmrConfig,
         key: BsmrconfigKeyRef<'static>,
         field_name: &'static str,
     ) {
         if let Some(value) = cfg.get(key) {
             map.insert(field_name.to_owned(), value.to_owned());
         }
-    }
-
-    fn extract_scuba_defaults(
-        config: &LegacyBsmrConfig,
-    ) -> Option<serde_json::Map<String, serde_json::Value>> {
-        let config = config.get(BsmrconfigKeyRef {
-            section: "scuba",
-            property: "defaults",
-        })?;
-        let unescaped_config = shlex::split(config)?.join("");
-        let sample_json: serde_json::Value = serde_json::from_str(&unescaped_config).ok()?;
-        sample_json.get("normals")?.as_object().cloned()
     }
 
     let mut metadata = StdBsmrHashMap::default();
@@ -1127,33 +1113,6 @@ fn collect_config_metadata_into(config: &LegacyBsmrConfig, data: &mut UserComput
         "repository",
     );
 
-    // Legacy honors a configuration field, `scuba.defaults`, by drawing values from the configuration value and
-    // inserting them verbatim into Scuba samples. Bessemer doesn't write to Scuba in the same way that Legacy
-    // does, but metadata in this function indirectly makes its way to Scuba, so it makes sense to respect at
-    // least some of the data within it.
-    //
-    // The configuration field is expected to be the canonical JSON representation for a Scuba sample, which is
-    // to say something like this:
-    // ```
-    // {
-    //   "normals": { "key": "value" },
-    //   "ints": { "key": 0 },
-    // }
-    // ```
-    //
-    // TODO(swgillespie) - This only covers the normals since Bessemer's event protocol only allows for string
-    // metadata. Depending on what sort of things we're missing by dropping int default columns, we might want
-    // to consider adding support to the protocol for integer metadata.
-
-    if let Some(normals_obj) = extract_scuba_defaults(config) {
-        for (key, value) in normals_obj.iter() {
-            if let Some(value) = value.as_str() {
-                metadata.insert(key.clone(), value.to_owned());
-            }
-        }
-    }
-
-    // TODO(pbergen): Remove this when we desupport client.id in config.
     add_config(
         &mut metadata,
         config,
@@ -1178,15 +1137,15 @@ fn collect_config_metadata_into(config: &LegacyBsmrConfig, data: &mut UserComput
                 "Setting `client.id` via config (`-c|--config client.id={}`) is deprecated \
                  because it invalidates the DICE graph which causes performance loss. \
                  Please migrate to `--client-metadata=id={}` instead. \
-                 This will become a hard error in a future Bessemer release. \
-                 For more information, see: https://internalfb.com/intern/staticdocs/bsmr/docs/rule_authors/client_metadata/",
+                 This will become a hard error in a future Bessemer release.",
                 client_id,
                 client_id
             ),
             quiet: false,
             deprecation: true,
             error_on_oss: true,
-        ).ok();
+        )
+        .ok();
     }
 
     if let Ok(schedule_type) = SandcastleScheduleType::new() {
@@ -1294,11 +1253,7 @@ impl ServerCommandContextTrait for ServerCommandContext<'_> {
     /// Gathers metadata to attach to events for when a command starts and stops.
     async fn request_metadata(&self) -> bsmr_error::Result<StdBsmrHashMap<String, String>> {
         // Facebook only: metadata collection for Scribe writes
-        facebook_only();
 
-        #[cfg(fbcode_build)]
-        let mut metadata = metadata::collect(&self.base_context.daemon.daemon_id);
-        #[cfg(not(fbcode_build))]
         let mut metadata = metadata::collect_with_extras(
             &self.base_context.daemon.daemon_id,
             &self.base_context.daemon.bsmrconfig_metadata,
@@ -1321,11 +1276,6 @@ impl ServerCommandContextTrait for ServerCommandContext<'_> {
             );
         }
 
-        #[cfg(all(fbcode_build, target_os = "linux"))]
-        if let Some(agent_identity) = identity_env::agent_identity_from_env() {
-            metadata.insert("daemon_agent_identity_from_env".to_owned(), agent_identity);
-        }
-
         if let Some(oncall) = &self.oncall {
             metadata.insert("oncall".to_owned(), oncall.clone());
         }
@@ -1333,15 +1283,6 @@ impl ServerCommandContextTrait for ServerCommandContext<'_> {
         if let Some(client_id_from_client_metadata) = &self.client_id_from_client_metadata {
             metadata.insert("client".to_owned(), client_id_from_client_metadata.clone());
         }
-
-        metadata.insert(
-            "vpnless".to_owned(),
-            self.base_context
-                .daemon
-                .http_client
-                .supports_vpnless()
-                .to_string(),
-        );
 
         metadata.insert(
             "http_versions".to_owned(),

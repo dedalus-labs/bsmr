@@ -7,8 +7,6 @@
 load("@prelude//toolchains/android/tools:build_rules.bzl", "bsmr_java_library")
 load("@prelude//utils:source_listing.bzl", "source_listing")
 
-oncall("android_devxx")
-
 source_listing()
 
 bsmr_java_library(
@@ -17,10 +15,8 @@ bsmr_java_library(
         "TestResultsOutputEvent.java",
         "TestResultsOutputSender.java",
     ],
-    # @oss-disable[end= ]: source = "8",
-    # @oss-disable[end= ]: target = "8",
-    source = "11", # @oss-enable
-    target = "11", # @oss-enable
+    source = "11",
+    target = "11",
     tests = [
         "prelude//toolchains/android/test/com/dedalus/bsmr/testresultsoutput:testresultsoutput",
     ],

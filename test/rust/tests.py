@@ -97,7 +97,7 @@ value={path="../value",features=["testing"]}
 
 def ordinary(project: Path, binary: str, execution: tuple[str, ...], target: str) -> None:
     """The normal binary must not inherit the test graph's dependency features."""
-    result = run(project, binary, 'build', target, *execution, '--show-full-json-output')
+    result = run(project, binary, 'build', target, *execution, '--show-output=json')
     assert result.returncode == 0, result.stderr
     executable = next(iter(json.loads(result.stdout).values()))
     output = run(project, executable)

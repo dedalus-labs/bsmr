@@ -117,7 +117,7 @@ def test_build_test_run_and_clean_leave_git_tree_untouched(checkout: CleanChecko
     output_root = Path(checkout.bsmr("root", "--kind", "output").stdout.strip())
     assert output_root.is_relative_to(checkout.home.resolve() / ".bsmr" / "checkouts")
 
-    built = json.loads(checkout.bsmr("build", "--show-full-json-output").stdout)
+    built = json.loads(checkout.bsmr("build", "--show-output=json").stdout)
     executable = Path(built["root//:clean-checkout"])
     assert executable.is_relative_to(output_root)
     assert subprocess.run([executable], capture_output=True, text=True, check=True).stdout == "42\n"

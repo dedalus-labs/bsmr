@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright 2018 The Starlark in Rust Authors.
  * Copyright (c) Facebook, Inc. and its affiliates.
@@ -196,9 +202,7 @@ where
 
     fn documentation(&self) -> DocItem {
         // This treats structs as being value-like, and intentionally generates bad docs in the case
-        // of namespace-like usage. See
-        // <https://fb.workplace.com/groups/starlark/permalink/1463680027654154/> for some
-        // additional discussion
+        // of namespace-like usage.
         let typ = self.self_ty();
         DocItem::Member(DocMember::Property(DocProperty { docs: None, typ }))
     }

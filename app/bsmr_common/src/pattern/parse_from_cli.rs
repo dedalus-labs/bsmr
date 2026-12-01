@@ -57,10 +57,14 @@ impl PatternParser {
             {
                 let cwd = self.cell_resolver.resolve_path(self.cwd.as_ref())?;
                 let path = cwd.join_normalized(RelativePath::new(value)?)?;
+                let cell_path = self.cell_resolver.get_cell_path(&path);
                 if let Some(labels) =
-                    crate::rust_graph::dice::directory(ctx, self.cell_resolver.get_cell_path(&path))
-                        .await?
+                    crate::rust_graph::dice::directory(ctx, cell_path.clone()).await?
                 {
+                    expanded.extend(labels.into_iter().map(|label| (label, Origin::Directory)));
+                    continue;
+                }
+                if let Some(labels) = crate::go_manifests::directory(ctx, cell_path).await? {
                     expanded.extend(labels.into_iter().map(|label| (label, Origin::Directory)));
                     continue;
                 }

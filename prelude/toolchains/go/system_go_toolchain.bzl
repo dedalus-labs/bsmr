@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -7,8 +13,6 @@
 # above-listed licenses.
 
 load("@prelude//go:toolchain.bzl", "GoToolchainInfo")
-load("@prelude//os_lookup:defs.bzl", "ScriptLanguage")
-load("@prelude//utils:cmd_script.bzl", "cmd_script")
 
 def go_platform() -> (str, str):
     arch = host_info().arch
@@ -34,9 +38,6 @@ def go_platform() -> (str, str):
 def _system_go_toolchain_impl(ctx):
     go_os, go_arch = go_platform()
 
-    script_language = ScriptLanguage("bat" if go_os == "windows" else "sh")
-    go = "go.exe" if go_os == "windows" else "go"
-
     go_root = ctx.actions.declare_output("goroot", dir = True, has_content_based_path = True)
 
     # HACK: We need a physical artifact for GOROOT to project individual source files.
@@ -52,25 +53,25 @@ def _system_go_toolchain_impl(ctx):
         DefaultInfo(
             sub_targets = {
                 "go": [
-                    RunInfo(go),
+                    RunInfo(go_root.project("bin/go" + suffix)),
                 ]
             }
         ),
         GoToolchainInfo(
-            assembler = RunInfo(cmd_script(ctx.actions, "asm", cmd_args(go, "tool", "asm"), script_language)),
+            assembler = RunInfo(go_root.project(tool_prefix + "/asm" + suffix)),
             cgo = RunInfo(go_root.project(tool_prefix + "/cgo" + suffix)),
             pkg_analyzer = ctx.attrs.pkg_analyzer[RunInfo],
             gen_embedcfg = ctx.attrs.gen_embedcfg[RunInfo],
-            compiler = RunInfo(cmd_script(ctx.actions, "compile", cmd_args(go, "tool", "compile"), script_language)),
-            cover = RunInfo(cmd_script(ctx.actions, "cover", cmd_args(go, "tool", "cover"), script_language)),
+            compiler = RunInfo(go_root.project(tool_prefix + "/compile" + suffix)),
+            cover = RunInfo(go_root.project(tool_prefix + "/cover" + suffix)),
             env_go_arch = go_arch,
             env_go_os = go_os,
             env_go_root = go_root,
             external_linker_flags = [],
-            go = RunInfo(cmd_script(ctx.actions, "go", cmd_args(go), script_language)),
+            go = RunInfo(go_root.project("bin/go" + suffix)),
             go_wrapper = ctx.attrs.go_wrapper[RunInfo],
-            linker = RunInfo(cmd_script(ctx.actions, "link", cmd_args(go, "tool", "link"), script_language)),
-            packer = RunInfo(cmd_script(ctx.actions, "pack", cmd_args(go, "tool", "pack"), script_language)),
+            linker = RunInfo(go_root.project(tool_prefix + "/link" + suffix)),
+            packer = ctx.attrs.tool_pack[RunInfo],
             build_tags = [],
             linker_flags = [],
             assembler_flags = [],
@@ -91,6 +92,7 @@ system_go_toolchain = rule(
         "gen_embedcfg": attrs.default_only(attrs.dep(providers = [RunInfo], default = "prelude//go/tools:gen_embedcfg")),
         "go_wrapper": attrs.default_only(attrs.dep(providers = [RunInfo], default = "prelude//go/tools:go_wrapper")),
         "pkg_analyzer": attrs.default_only(attrs.dep(providers = [RunInfo], default = "prelude//go/tools:pkg_analyzer")),
+        "tool_pack": attrs.default_only(attrs.dep(providers = [RunInfo], default = "prelude//go/tools:tool_pack")),
     },
     is_toolchain_rule = True,
 )

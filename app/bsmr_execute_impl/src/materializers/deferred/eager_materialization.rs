@@ -45,9 +45,10 @@ pub(crate) struct EagerPathLease<T: 'static> {
 
 impl<T: 'static> Drop for EagerPathLease<T> {
     fn drop(&mut self) {
-        let _ignored = self
-            .command_sender
-            .send(MaterializerCommand::ReleaseEagerPath(self.path.dupe()));
+        drop(
+            self.command_sender
+                .send(MaterializerCommand::ReleaseEagerPath(self.path.dupe())),
+        );
     }
 }
 

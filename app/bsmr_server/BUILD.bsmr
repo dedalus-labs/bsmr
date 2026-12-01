@@ -7,21 +7,11 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 rust_library(
     name = "bsmr_server",
     srcs = glob(["src/**/*.rs"]),
     autocargo = {
         "cargo_toml_config": {
-            "dependencies_override": {
-                "dependencies": {
-                    "fbinit": {
-                        "path": None,
-                        "version": "0.2",
-                    },
-                },
-            },
             "extra_bsmr_dependencies": {
                 "dependencies": [
                     (None, "//common/rust/shed/detect_eden:detect_eden"),
@@ -55,7 +45,6 @@ rust_library(
         "bsmr_build//third-party/rust:prost-types",
         "bsmr_build//third-party/rust:rand",
         "bsmr_build//third-party/rust:serde_json",
-        "bsmr_build//third-party/rust:shlex",
         "bsmr_build//third-party/rust:sync_wrapper",
         "bsmr_build//third-party/rust:tokio",
         "bsmr_build//third-party/rust:tokio-stream",
@@ -73,7 +62,6 @@ rust_library(
         "root//app/bsmr_core:bsmr_core",
         "root//app/bsmr_data:bsmr_data",
         "root//app/bsmr_directory:bsmr_directory",
-        # @oss-disable[end= ]: "root//app/bsmr_eden:bsmr_eden",
         "root//app/bsmr_error:bsmr_error",
         "root//app/bsmr_event_observer:bsmr_event_observer",
         "root//app/bsmr_events:bsmr_events",
@@ -104,14 +92,11 @@ rust_library(
         "root//packages/rust/remote_execution:remote_execution",
         "root//packages/rust/starlark/starlark:starlark",
         "root//packages/rust/starlark/starlark_lsp:starlark_lsp",
-        # @oss-disable[end= ]: "//common/rust/shed/detect_eden:detect_eden",
-        "bsmr_build//third-party/rust:fbinit",
     ] + select({
         "DEFAULT": [],
         "ovr_config//os:linux": [
             "bsmr_build//third-party/rust:psutil",
             "root//app/bsmr_forkserver:bsmr_forkserver",
-            # @oss-disable[end= ]: "//common/rust/identity:identity_env",
         ],
         "ovr_config//os:macos": [
             "bsmr_build//third-party/rust:psutil",

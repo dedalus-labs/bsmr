@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
+use bsmr_common::config::configs::BsmrConfig;
 use bsmr_common::package_listing::listing::PackageListing;
 use bsmr_common::package_listing::listing::testing::PackageListingExt;
 use bsmr_core::bzl::ImportPath;
@@ -41,7 +41,7 @@ use starlark::syntax::AstModule;
 use starlark::values::Value;
 
 use crate::attrs::coerce::ctx::BuildAttrCoercionContext;
-use crate::interpreter::bsmrconfig::LegacyConfigsViewForStarlark;
+use crate::interpreter::bsmrconfig::ConfigsViewForStarlark;
 use crate::interpreter::build_context::BuildContext;
 use crate::interpreter::build_context::PerFileTypeContext;
 use crate::interpreter::bzl_eval_ctx::BzlEvalCtx;
@@ -104,8 +104,7 @@ pub fn to_value<'v>(env: &Module<'v>, globals: &Globals, content: &str) -> Value
     )
     .unwrap();
 
-    let mut bsmrconfigs =
-        LegacyConfigsViewForStarlark::new(LegacyBsmrConfig::empty(), LegacyBsmrConfig::empty());
+    let mut bsmrconfigs = ConfigsViewForStarlark::new(BsmrConfig::empty(), BsmrConfig::empty());
     let host_platform = InterpreterHostPlatform::Linux;
     let host_architecture = InterpreterHostArchitecture::X86_64;
     let host_info = HostInfo::new(host_platform, host_architecture, None);

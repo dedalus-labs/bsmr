@@ -16,9 +16,9 @@
 
 use bsmr_build_api::interpreter::rule_defs::provider::registration::register_builtin_providers;
 use bsmr_build_api::interpreter::rule_defs::register_rule_defs;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
-use bsmr_common::legacy_configs::configs::LegacyBsmrConfig;
-use bsmr_common::legacy_configs::configs::testing::TestConfigParserFileOps;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
+use bsmr_common::config::configs::BsmrConfig;
+use bsmr_common::config::configs::testing::TestConfigParserFileOps;
 use bsmr_common::package_listing::listing::PackageListing;
 use bsmr_common::package_listing::listing::testing::PackageListingExt;
 use bsmr_core::build_file_path::BuildFilePath;
@@ -205,7 +205,7 @@ fn cells() -> CellsData {
     (
         cell_resolver.root_cell_cell_alias_resolver().dupe(),
         cell_resolver,
-        LegacyBsmrConfig::empty(),
+        BsmrConfig::empty(),
         CellPathWithAllowedRelativeDir::new(
             CellPath::testing_new("cell1//config/foo"),
             Some(CellPath::testing_new("cell1//config")),

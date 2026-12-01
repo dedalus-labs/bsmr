@@ -8,10 +8,6 @@ title: 'Tutorial: Adding tests'
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly, OssOnly, isInternal } from
-'docusaurus-plugin-internaldocs-fb/internal';
-
 In our previous tutorials, we built a binary `main` target and a `library`
 target that uses it, even incorporating a shared `logging_lib`. Now, let's
 ensure our `library` target works as expected by adding unit tests. Writing
@@ -23,8 +19,7 @@ Our goal is to learn how to define and run Rust unit tests within the Bessemer.
 
 1. Create a dedicated directory for our library's tests.
 2. Write a simple unit test for the greet function in `greeter_lib`.
-3. Update `greeter_lib/BUILD.bsmr` to define a test target using { isInternal() ?
-   <code>rust_unittest</code> : <code>rust_test</code> }.
+3. Update `greeter_lib/BUILD.bsmr` to define a test target using `rust_test`.
 4. Run the tests using Bessemer and see the results.
 
 ## Prerequisites
@@ -81,53 +76,6 @@ Next, we need to tell Bessemer about our test file and how to run it.
 
 1. Edit `greeter_lib/BUILD.bsmr`:
 
-<FbInternalOnly>
-
-```python
-load("@bsmr_build//rules:rust.bzl", "rust_library")
-# Load the rust_unittest rule
-load("@bsmr_build//rules:rust.bzl", "rust_unittest")
-
-
-rust_library(
-    name = "library",
-    srcs = ["src/lib.rs"],
-    visibility = ["PUBLIC"],
-    deps = [
-        "root//docs/bsmr_lab/logging_lib:logging_lib",
-    ],
-)
-
-
-# New test target for our unit tests
-rust_unittest(
-    name = "test",
-    srcs = ["tests/test.rs"],
-    deps = [
-        # The test needs to depend on the library it's testing
-        ":library",
-    ]
-)
-```
-
-Key additions and explanations:
-
-- `load("@bsmr_build//rules:rust.bzl", "rust_unittest"):`
-  - This line imports the `rust_unittest` rule, which knows how to build and run
-    Rust tests.
-
-- `rust_unittest(...)`:
-  - `name = "test"`: We're naming our test target "test".
-  - `srcs = ["tests/test.rs"]`: Specifies our test source file. Bessemer will
-    compile this as a separate test binary.
-  - `deps = [":library"]`: This is crucial. It tells Bessemer that our test code
-    depends on the `:library` target (our `greeter_lib:library`). This makes
-    `library` target available to be imported and used within test.rs.
-
-</FbInternalOnly>
-
-<OssOnly>
-
 ```python
 
 ...
@@ -153,8 +101,6 @@ Key additions and explanations:
     depends on the `:library` target (our `greeter_lib:library`). This makes
     `library` target available to be imported and used within test.rs.
 
-</OssOnly>
-
 ## Step 4: Running Your Tests
 
 With the BUILD.bsmr file updated, let's run our tests!
@@ -167,8 +113,7 @@ bsmr test :test
 ```
 
 - `bsmr test` is the command to run test targets.
-- `:test` refers to the { isInternal() ? <code>rust_unittest</code> :
-  <code>rust_test</code> } target named `test` that we defined in the current
+- `:test` refers to the `rust_test` target named `test` that we defined in the current
   directory's `BUILD.bsmr` file.
 
 3. Expected Output: You should see something like this:
@@ -191,8 +136,7 @@ Bessemer!
 
 We've learned how to:
 
-- Define a test target using { isInternal() ? <code>rust_unittest</code> :
-  <code>rust_test</code> } for a Rust library.
+- Define a test target using `rust_test` for a Rust library.
 - Execute tests using `bsmr test` command.
 
 Testing is a vital skill, and now you know how to integrate it into your Bessemer

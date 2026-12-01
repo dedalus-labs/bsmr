@@ -17,8 +17,8 @@
 use std::sync::Arc;
 
 use bsmr_client_ctx::command_outcome::CommandOutcome;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
 use bsmr_common::invocation_roots::InvocationRoots;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
 use bsmr_fs::working_dir::AbsWorkingDir;
 
 use super::path_completer::PathCompleter;

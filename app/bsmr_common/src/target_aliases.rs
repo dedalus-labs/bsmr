@@ -29,9 +29,9 @@ use itertools::Itertools;
 use pagable::Pagable;
 use pagable::pagable_typetag;
 
+use crate::config::configs::BsmrConfig;
+use crate::config::dice::HasConfigs;
 use crate::dice::cells::HasCellResolver;
-use crate::legacy_configs::configs::LegacyBsmrConfig;
-use crate::legacy_configs::dice::HasLegacyConfigs;
 
 #[derive(bsmr_error::Error, Debug)]
 #[bsmr(tag = Tier0)]
@@ -48,7 +48,7 @@ enum AliasResolutionError {
 
 #[derive(Debug, Dupe, Clone, Allocative, Pagable)]
 pub struct BsmrConfigTargetAliasResolver {
-    config: LegacyBsmrConfig,
+    config: BsmrConfig,
 }
 
 impl PartialEq for BsmrConfigTargetAliasResolver {
@@ -82,7 +82,7 @@ impl TargetAliasResolver for BsmrConfigTargetAliasResolver {
 }
 
 impl BsmrConfigTargetAliasResolver {
-    fn new(config: LegacyBsmrConfig) -> Self {
+    fn new(config: BsmrConfig) -> Self {
         Self { config }
     }
 
@@ -154,8 +154,8 @@ impl Key for TargetAliasResolverKey {
         _cancellations: &CancellationContext,
     ) -> bsmr_error::Result<BsmrConfigTargetAliasResolver> {
         let root_cell = ctx.get_cell_resolver().await?.root_cell();
-        let legacy_configs = ctx.get_legacy_config_for_cell(root_cell).await?;
-        Ok(BsmrConfigTargetAliasResolver::new(legacy_configs.dupe()))
+        let bsmr_config = ctx.get_config_for_cell(root_cell).await?;
+        Ok(BsmrConfigTargetAliasResolver::new(bsmr_config.dupe()))
     }
 
     fn equality(x: &Self::Value, y: &Self::Value) -> bool {
@@ -182,13 +182,13 @@ mod tests {
     use assert_matches::assert_matches;
     use indoc::indoc;
 
-    use crate::legacy_configs;
+    use crate::config;
     use crate::target_aliases::AliasResolutionError;
     use crate::target_aliases::BsmrConfigTargetAliasResolver;
 
     #[test]
     fn test_aliases() -> bsmr_error::Result<()> {
-        let config = legacy_configs::configs::testing::parse(
+        let config = config::configs::testing::parse(
             &[(
                 "config",
                 indoc!(

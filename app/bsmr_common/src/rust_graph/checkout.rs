@@ -33,9 +33,15 @@ pub async fn render(
         )
         .into());
     }
+    let base = root.cell_relative_path().as_str();
+    let prefix = if base.is_empty() {
+        String::new()
+    } else {
+        format!("{base}/")
+    };
     let mut packages = BTreeMap::new();
     let mut unavailable = Vec::new();
-    let mut pending = VecDeque::from([String::new()]);
+    let mut pending = VecDeque::from([base.to_owned()]);
     while let Some(path) = pending.pop_front() {
         let label = PackageLabel::new(
             root.cell_name(),
@@ -44,14 +50,6 @@ pub async fn render(
         let listing = DicePackageListingResolver(ctx)
             .resolve_package_listing(label)
             .await?;
-        if !matches!(listing.build_source(), PackageBuildSource::Native) {
-            unavailable.push(path);
-            continue;
-        }
-        packages.insert(
-            path.clone(),
-            format!("{}//{path}:__bsmr_checkout_sources", root.cell_name()),
-        );
         for nested in listing.subpackages_within(PackageRelativePath::empty()) {
             pending.push_back(if path.is_empty() {
                 nested.to_string()
@@ -59,6 +57,23 @@ pub async fn render(
                 format!("{path}/{nested}")
             });
         }
+        let relative = if base.is_empty() {
+            path.clone()
+        } else if path == base {
+            String::new()
+        } else {
+            path.strip_prefix(&prefix)
+                .expect("descendant package starts with workspace prefix")
+                .to_owned()
+        };
+        if !matches!(listing.build_source(), PackageBuildSource::Native) {
+            unavailable.push(relative);
+            continue;
+        }
+        packages.insert(
+            relative,
+            format!("{}//{path}:__bsmr_checkout_sources", root.cell_name()),
+        );
     }
     let files = ctx.compute(&super::git::GitInputs).await?;
     let git: BTreeMap<_, _> = files

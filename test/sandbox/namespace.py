@@ -178,7 +178,7 @@ def main() -> None:
                 "//:" + target,
                 "--console",
                 "simple",
-                "--show-full-json-output",
+                "--show-output=json",
                 *(["--sandbox"] if sandbox else []),
                 cwd=cwd,
             )
@@ -280,7 +280,7 @@ def main() -> None:
                     assert (output(build("runtime")) / "result").read_text() == value
                 print("  ok  runtime-content invalidation", flush=True)
 
-                shared = run("build", "//:declared", "//:shared", "--sandbox", "-j", "2", "--show-full-json-output", "--console", "simple")
+                shared = run("build", "//:declared", "//:shared", "--sandbox", "-j", "2", "--show-output=json", "--console", "simple")
                 assert shared.returncode == 0, shared.stderr
                 outputs = json.loads(shared.stdout)
                 assert len(outputs) == 2

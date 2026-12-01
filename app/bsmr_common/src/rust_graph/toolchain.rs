@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use super::RustGraphError;
 use super::unsupported;
 
 #[derive(Deserialize)]
@@ -86,14 +87,7 @@ impl RustToolchain {
         let cargo = bin.join("cargo");
         let rustc = bin.join("rustc");
         if !cargo.is_file() || !rustc.is_file() {
-            return Err(unsupported(
-                "toolchain",
-                &format!(
-                    "missing resolver; run `rustup toolchain install {} --profile minimal`",
-                    toolchain.channel
-                ),
-            )
-            .into());
+            return Err(RustGraphError::MissingToolchain(toolchain.channel.clone()).into());
         }
         let rules = toolchain.rules(host, archives);
         Ok(Self {

@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -22,7 +28,6 @@ def _opts_for_tests_arg() -> Attr:
     #     "gang_workers": list<Dict<str, str>> | []
     #     "gang": Dict<str, str | int | Dict<str, str>> | None
     #     "resource_units": int | None
-    #     "remote_execution_dynamic_image": dict<str, str | list<str>> | None
     # }
     return attrs.dict(
         key = attrs.string(),

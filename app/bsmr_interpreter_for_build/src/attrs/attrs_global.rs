@@ -165,7 +165,7 @@ fn attr_module(registry: &mut GlobalsBuilder) {
         #[starlark(require = named, default = "")] doc: &str,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> starlark::Result<StarlarkAttribute> {
-        let _unused = validate;
+        let _ = validate;
         Ok(Attribute::attr(eval, default, doc, AttrType::string())?)
     }
 
@@ -450,7 +450,7 @@ fn attr_module(registry: &mut GlobalsBuilder) {
         #[starlark(require = named, default = false)] anon_target_compatible: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> starlark::Result<StarlarkAttribute> {
-        let _unused = json;
+        let _ = json;
         Ok(Attribute::attr(
             eval,
             default,
@@ -510,7 +510,7 @@ fn attr_module(registry: &mut GlobalsBuilder) {
         #[starlark(require = named, default = "")] doc: &str,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> starlark::Result<StarlarkAttribute> {
-        let _unused = sorted;
+        let _ = sorted;
         let coercer = AttrType::list(value_type.coercer_for_inner()?);
         Ok(Attribute::attr(eval, default, doc, coercer)?)
     }

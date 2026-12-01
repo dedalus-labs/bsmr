@@ -7,8 +7,6 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 rust_library(
     name = "bsmr_common",
     srcs = glob(
@@ -16,14 +14,6 @@ rust_library(
     ),
     autocargo = {
         "cargo_toml_config": {
-            "dependencies_override": {
-                "dependencies": {
-                    "fbinit": {
-                        "path": None,
-                        "version": "0.2",
-                    },
-                },
-            },
             "extra_bsmr_dependencies": {
                 "dependencies": [
                     (None, "//common/rust/shed/hostcaps:hostcaps"),
@@ -42,6 +32,7 @@ rust_library(
         "bsmr_build//third-party/rust:astral-version-ranges",
         "bsmr_build//third-party/rust:async-scoped",
         "bsmr_build//third-party/rust:async-trait",
+        "bsmr_build//third-party/rust:base64",
         "bsmr_build//third-party/rust:blake3",
         "bsmr_build//third-party/rust:bytes",
         "bsmr_build//third-party/rust:chrono",
@@ -54,16 +45,20 @@ rust_library(
         "bsmr_build//third-party/rust:futures",
         "bsmr_build//third-party/rust:globset",
         "bsmr_build//third-party/rust:hex",
+        "bsmr_build//third-party/rust:http",
+        "bsmr_build//third-party/rust:http-auth",
         "bsmr_build//third-party/rust:hyper",
         "bsmr_build//third-party/rust:itertools",
         "bsmr_build//third-party/rust:node-semver",
         "bsmr_build//third-party/rust:num_enum",
         "bsmr_build//third-party/rust:parking_lot",
+        "bsmr_build//third-party/rust:pathdiff",
         "bsmr_build//third-party/rust:prost-types",
         "bsmr_build//third-party/rust:rand",
         "bsmr_build//third-party/rust:ref-cast",
         "bsmr_build//third-party/rust:regex",
         "bsmr_build//third-party/rust:rusqlite",
+        "bsmr_build//third-party/rust:semver",
         "bsmr_build//third-party/rust:serde",
         "bsmr_build//third-party/rust:serde_json",
         "bsmr_build//third-party/rust:sha1",
@@ -79,7 +74,8 @@ rust_library(
         "bsmr_build//third-party/rust:uv-pep508",
         "bsmr_build//third-party/rust:uv-platform-tags",
         "bsmr_build//third-party/rust:yaml-rust2",
-        # @oss-disable[end= ]: "//blake3:blake3-constants-rust-nothrift",
+        "bsmr_build//third-party/rust:zip",
+        "bsmr_build//third-party/rust:zstd",
         "root//packages/rust/allocative/allocative:allocative",
         "root//app/bsmr_cli_proto:bsmr_cli_proto",
         "root//app/bsmr_core:bsmr_core",
@@ -93,18 +89,12 @@ rust_library(
         "root//app/bsmr_wrapper_common:bsmr_wrapper_common",
         "root//packages/rust/dice/dice:dice",
         "root//packages/rust/dice/dice_futures:dice_futures",
-        # @oss-disable[end= ]: "root//facebook/allocator-stats:allocator-stats",
         "root//packages/rust/gazebo/cmp_any:cmp_any",
         "root//packages/rust/gazebo/dupe:dupe",
         "root//packages/rust/gazebo/gazebo:gazebo",
         "root//packages/rust/pagable/pagable:pagable",
         "root//packages/rust/static_interner:static_interner",
         "root//packages/rust/starlark/starlark_map:starlark_map",
-        # @oss-disable[end= ]: "//common/rust/folly/logging:logging",
-        # @oss-disable[end= ]: "//common/rust/folly/memory:memory",
-        # @oss-disable[end= ]: "//common/rust/gflags:gflags",
-        "bsmr_build//third-party/rust:fbinit",
-        # @oss-disable[end= ]: "//common/rust/shed/hostcaps:hostcaps",
     ] + select({
         "DEFAULT": [],
         "ovr_config//os:linux": [

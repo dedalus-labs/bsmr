@@ -83,7 +83,7 @@ impl ActiveCommandHandle {
         let channel = self.daemon_shutdown_channel.lock().take();
 
         if let Some(channel) = channel {
-            let _ignored = channel.send(shutdown); // Nothing to do if receiver hung up.
+            drop(channel.send(shutdown)); // Nothing to do if receiver hung up.
         }
     }
 

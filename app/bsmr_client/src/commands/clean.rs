@@ -67,8 +67,7 @@ pub struct CleanCommand {
 
     #[clap(
         long = "stale",
-        help = "Delete artifacts from bsmr-out older than 1 week or older than
-the specified duration, without killing the daemon",
+        help = "Delete output artifacts older than 1 week or older than the specified duration, without stopping the daemon",
         value_name = "DURATION"
     )]
     stale: Option<Option<humantime::Duration>>,
@@ -79,10 +78,8 @@ the specified duration, without killing the daemon",
 
     /// Only considers tracked artifacts for cleanup.
     ///
-    /// `bsmr-out` can contain untracked artifacts for different reasons:
-    ///  - Outputs from aborted actions
-    ///  - State getting deleted (e.g., new bsmrversion that changes the on-disk state format)
-    ///  - Writing to `bsmr-out` without being expected by Bsmr
+    /// The output directory can contain untracked artifacts from aborted actions,
+    /// state resets after a Bessemer upgrade, or external writes.
     #[clap(long = "tracked-only", requires = "stale")]
     tracked_only: bool,
 
@@ -275,7 +272,7 @@ async fn clean(
             }
         }
 
-        console.print_stderr("Bsmr-out moved to trash. Now cleaning up...")?;
+        console.print_stderr("Build outputs moved to trash. Now cleaning up...")?;
         console.print_stderr(
             "Tip: Use Ctrl-Z to put this in the background, or run in a new terminal.",
         )?;
@@ -394,7 +391,7 @@ impl CleanProgressState {
     fn format_message(&self) -> Line {
         let elapsed = Instant::now() - self.start_time;
         Line::sanitized(&format!(
-            "Cleaning bsmr-out: {} files deleted ({}s)",
+            "Cleaning outputs: {} files deleted ({}s)",
             self.files_deleted(),
             elapsed.as_secs()
         ))

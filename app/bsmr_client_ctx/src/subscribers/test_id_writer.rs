@@ -173,7 +173,7 @@ mod tests {
         let mut writer = TestIdWriter::new(path.clone());
 
         let event = test_discovery_session_event(
-            "https://www.internalfb.com/intern/testinfra/testrun/10414574293803519",
+            "https://ci.example.com/testrun/10414574293803519",
             Some("10414574293803519"),
         );
         writer.handle_events(&[event]).await?;
@@ -257,7 +257,7 @@ mod tests {
         let mut writer = TestIdWriter::new(path.clone());
 
         let event = test_discovery_session_event(
-            "https://www.internalfb.com/intern/testinfra/testrun/12345",
+            "https://ci.example.com/testrun/12345",
             None,
         );
         let result = writer.handle_events(&[event]).await;
@@ -274,7 +274,7 @@ mod tests {
         let mut writer = TestIdWriter::new(path.clone());
 
         let event = test_discovery_session_event(
-            "https://www.internalfb.com/intern/testinfra/testrun/12345",
+            "https://ci.example.com/testrun/12345",
             Some(""),
         );
         let result = writer.handle_events(&[event]).await;

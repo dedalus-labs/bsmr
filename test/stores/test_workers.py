@@ -33,7 +33,7 @@ def build(tmp_path: Path, home: Path) -> tuple[subprocess.CompletedProcess[str],
     config = ["-c", f"test.python={sys.executable}", "-c", f"test.pythonpath={generated}"]
     try:
         result = subprocess.run(
-            [*command, "build", "//:output", "--show-full-json-output", *config],
+            [*command, "build", "//:output", "--show-output=json", *config],
             cwd=root,
             env=env,
             capture_output=True,

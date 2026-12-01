@@ -8,10 +8,6 @@ title: Debugging Excess Starlark Peak Memory
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly, OssOnly } from
-'docusaurus-plugin-internaldocs-fb/internal';
-
 ## Wut memory?
 
 Peak memory is the maximum amount of memory used during evaluation of that
@@ -19,10 +15,7 @@ particular Starlark file. The memory is usually released after we finish the
 evaluation of the file. Because Starlark is only garbage collected in between
 top-level statements in the BUILD.bsmr file, but not garbage collected inside function
 calls/macros, on large servers with 64 hardware threads (or more), memory usage
-might accumulate, causing slowdowns or OOMs <FbInternalOnly> or even SEVs (e.g.
-S372092). See
-[this post](https://fb.workplace.com/groups/1267349253953900/permalink/1312921066063385/)
-for more details on how Starlark's current GC works </FbInternalOnly> .
+might accumulate, causing slowdowns or OOMs .
 
 To prevent such issues until proper GC is implemented, we have set a hard `2GB`
 memory limit for Starlark's evaluation of build files. This is a per-file limit.
@@ -59,10 +52,7 @@ troubleshooting.
 
 There are many reasons why Starlark's evaluation of your build file might use a
 lot of memory. We list a few common cases below but there might be more
-cases.<FbInternalOnly> See
-[this post](https://fb.workplace.com/groups/bsmreng/permalink/3309329642697846/)
-for a few real world examples of debugging Starlark peak memory usage of core
-Android macros that have saved over 5.7GB peak memory!</FbInternalOnly>
+cases.
 
 High level guidance is to pay attention to loops as a starting point. Are there
 any unnecessary computations? Can you shave them off?
@@ -177,7 +167,6 @@ memory.
 ## I still need more help!
 
 If you still can not figure out how to reduce Starlark memory footprint of your
-build files, <FbInternalOnly>please post in
-[Bessemer Users](https://fb.workplace.com/groups/bsmrusers)</FbInternalOnly><OssOnly>raise
+build files,raise
 [an issue](https://github.com/facebook/buck2/issues) in our Github
-project</OssOnly>.
+project.

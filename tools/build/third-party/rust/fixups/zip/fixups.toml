@@ -1,0 +1,2 @@
+# zip reads CARGO_PKG_VERSION with env! at compile time.
+cargo_env = true

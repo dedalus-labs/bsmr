@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -68,8 +74,6 @@ def find_demangler():
     candidates = [
         os.environ.get("RUSTFILT"),
         "rustfilt",
-        os.path.expanduser("~/fbsource/third-party/rust/tools/rustfilt"),
-        os.path.expanduser("~/fbsource2/third-party/rust/tools/rustfilt"),
     ]
     for c in candidates:
         if c and (os.path.isfile(c) or shutil.which(c)):

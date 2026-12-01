@@ -13,8 +13,6 @@ load(
     "linkable_symbol_supports_no_std",
 )
 
-oncall("build_infra")
-
 source_listing()
 
 prelude = native
@@ -40,6 +38,13 @@ prelude.python_bootstrap_binary(
     name = "extract_link_action",
     has_content_based_path = True,
     main = "extract_link_action.py",
+    visibility = ["PUBLIC"],
+)
+
+prelude.python_bootstrap_binary(
+    name = "compiler_identity",
+    has_content_based_path = True,
+    main = "compiler_identity.py",
     visibility = ["PUBLIC"],
 )
 
@@ -148,6 +153,7 @@ prelude.python_library(
     srcs = [
         "buildscript_run.py",
         "cd_run.py",
+        "compiler_identity.py",
         "deferred_link_action.py",
         "extract_link_action.py",
         "failure_filter_action.py",
