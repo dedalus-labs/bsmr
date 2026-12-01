@@ -7,6 +7,7 @@
 
 mod assertions;
 mod cargo;
+mod deps;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
@@ -17,7 +18,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -71,6 +72,9 @@ enum OpMeta {
         client: String,
     },
     CargoBuild {
+        client: String,
+    },
+    DepsCycle {
         client: String,
     },
     Health,
@@ -131,6 +135,7 @@ struct Model {
     active_ops: Mutex<HashMap<u64, OpMeta>>,
     pending_post_kill: Mutex<HashMap<String, String>>,
     last_kill_at: Mutex<HashMap<String, Instant>>,
+    deps_baseline: OnceLock<Value>,
     workload_active: AtomicBool,
 }
 
@@ -142,6 +147,7 @@ impl Model {
             active_ops: Mutex::new(HashMap::new()),
             pending_post_kill: Mutex::new(HashMap::new()),
             last_kill_at: Mutex::new(HashMap::new()),
+            deps_baseline: OnceLock::new(),
             workload_active: AtomicBool::new(false),
         }
     }
@@ -283,6 +289,10 @@ impl Model {
             }
             OpMeta::CargoBuild { client } => {
                 cargo::judge(&self.references, &client, &outcome, false);
+            }
+            OpMeta::DepsCycle { client } => {
+                let baseline = self.deps_baseline.get().expect("dependency baseline is set before the workload");
+                deps::judge_cycle(baseline, &client, &outcome);
             }
             OpMeta::Clean | OpMeta::Health => {}
         }
@@ -1229,6 +1239,8 @@ impl BsmrWorkload {
 
         if nativelink_ok && clients_ok {
             cargo::check_fault_free(&self.pool, &self.model.references);
+            let baseline = self.model.deps_baseline.get().expect("dependency baseline is set before the workload");
+            deps::check_fault_free(&self.pool, baseline);
         }
 
         eprintln!("[driver] eventually: ending run");
@@ -1503,6 +1515,28 @@ impl BsmrWorkload {
         );
     }
 
+    #[rule(groups = ["main"], weight = 1)]
+    fn deps_cycle(&self, tc: TestCase) {
+        if self.eventually_started.load(Ordering::Acquire) {
+            return;
+        }
+        let client_idx = tc.draw(
+            gs::integers::<usize>()
+                .min_value(0)
+                .max_value(self.pool.clients.len() - 1),
+        );
+        let client = &self.pool.clients[client_idx];
+        let _ = self.pool.call(
+            client,
+            "deps_cycle",
+            json!({}),
+            OpMeta::DepsCycle {
+                client: client.clone(),
+            },
+            RULE_BUILD_WAIT,
+        );
+    }
+
     #[rule(groups = ["main"], weight = 2)]
     fn clean_client(&self, tc: TestCase) {
         if self.eventually_started.load(Ordering::Acquire) {
@@ -1725,6 +1759,12 @@ fn main(tc: TestCase) {
         baseline_failed_steps
     );
     model.set_baseline_golden_steps(baseline_golden_steps.clone());
+    let deps_lock = deps::baseline(&pool);
+    eprintln!("[driver] dependency baseline lock: {deps_lock}");
+    model
+        .deps_baseline
+        .set(deps_lock)
+        .expect("dependency baseline is set once");
     let baseline_vec: Vec<String> = baseline_golden_steps.into_iter().collect();
 
     // 5. Report setup complete once the cluster and baselines are ready.

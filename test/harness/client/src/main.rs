@@ -6,6 +6,7 @@
 // Stateful JSON-RPC 2.0 client agent that drives Bessemer and its local daemon inside each client container.
 
 mod cargo;
+mod deps;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -50,14 +51,17 @@ struct AgentState {
     home_dir: PathBuf,
     workspace_lock: Mutex<()>,
     cargo_lock: Mutex<()>,
+    deps_lock: Mutex<()>,
     golden_lock: Mutex<()>,
     proxy_child: Mutex<Option<Child>>,
+    registry_proxy: Mutex<Option<Child>>,
     build_in_flight: AtomicBool,
     daemon_killed_during_build: AtomicBool,
     cargo_build_in_flight: AtomicBool,
     cargo_daemon_killed: AtomicBool,
     report_seq: AtomicU64,
     golden_seq: AtomicU64,
+    deps_seq: AtomicU64,
 }
 
 #[derive(Deserialize)]
@@ -1114,6 +1118,18 @@ fn dispatch_request(state: &AgentState, req: RpcRequest, writer: &Mutex<UnixStre
                 json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
             }
         },
+        "deps_cycle" => match deps::handle_deps_cycle(state) {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": req.id, "result": result }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
+            }
+        },
+        "deps_check" => match deps::handle_deps_check(state) {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": req.id, "result": result }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
+            }
+        },
         "sigkill_daemon" => json!({
             "jsonrpc": "2.0",
             "id": req.id,
@@ -1221,14 +1237,17 @@ fn main() {
         home_dir,
         workspace_lock: Mutex::new(()),
         cargo_lock: Mutex::new(()),
+        deps_lock: Mutex::new(()),
         golden_lock: Mutex::new(()),
         proxy_child: Mutex::new(None),
+        registry_proxy: Mutex::new(None),
         build_in_flight: AtomicBool::new(false),
         daemon_killed_during_build: AtomicBool::new(false),
         cargo_build_in_flight: AtomicBool::new(false),
         cargo_daemon_killed: AtomicBool::new(false),
         report_seq: AtomicU64::new(0),
         golden_seq: AtomicU64::new(0),
+        deps_seq: AtomicU64::new(0),
     });
 
     if let Err(err) = ensure_offline_proxy(&state) {
@@ -1252,9 +1271,11 @@ fn main() {
         }
     }
 
-    if let Some(mut child) = state.proxy_child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        let _ = child.kill();
-        let _ = child.wait();
+    for slot in [&state.proxy_child, &state.registry_proxy] {
+        if let Some(mut child) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
     let _ = fs::remove_file(&sock_path);
 }

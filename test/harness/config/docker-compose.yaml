@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # ===----------------------------------------------------------------------===
 
-# Defines the fault-injection harness topology: one NativeLink server, three Bessemer clients, and one driver.
+# Defines the fault-injection harness topology: NativeLink, a Git server, a registry, three Bessemer clients, and one driver.
 
 services:
   nativelink:
@@ -14,6 +14,18 @@ services:
     volumes:
       - ./nativelink.json:/config/nativelink.json:ro
       - nativelink_data:/var/lib/nativelink
+
+  gitserver:
+    container_name: gitserver
+    hostname: gitserver
+    platform: linux/amd64
+    image: bsmr-harness-gitserver:latest
+
+  registry:
+    container_name: registry
+    hostname: registry
+    platform: linux/amd64
+    image: bsmr-harness-registry:latest
 
   client1:
     container_name: client1

@@ -125,6 +125,15 @@ RUN /tmp/make-cargo-workspace.sh /workspace/cargo \
     && HOME=/tmp/warm-cargo bsmr kill \
     && rm -rf /tmp/warm-cargo
 
+# Install the dependency-pin project and the loopback registry forwarder it locks images through.
+COPY test/harness/client/registry_proxy.py /usr/local/bin/bsmr-registry-proxy
+COPY test/harness/fixtures/deps/ /workspace/deps/
+RUN mkdir -p /tmp/warm-deps \
+    && cd /workspace/deps \
+    && HOME=/tmp/warm-deps bsmr init \
+    && HOME=/tmp/warm-deps bsmr kill \
+    && rm -rf /tmp/warm-deps
+
 # Install the agent and fixture last so changing them reuses the pre-warmed golden caches above.
 COPY --from=build /out/bsmr-client-agent /usr/local/bin/bsmr-client-agent
 
