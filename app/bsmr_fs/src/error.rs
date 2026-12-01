@@ -93,6 +93,14 @@ impl IoError {
         }
     }
 
+    /// Returns the underlying `std::io::Error`, if this error originated from OS I/O.
+    pub fn io_error(&self) -> Option<&io::Error> {
+        match &self.source {
+            IoErrorSource::Io(e) => Some(e),
+            IoErrorSource::Internal(_) => None,
+        }
+    }
+
     fn convert_to_bsmr_error(self) -> bsmr_error::Error {
         let mut tags = vec![ErrorTag::IoSystem];
 
