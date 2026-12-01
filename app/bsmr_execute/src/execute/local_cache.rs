@@ -981,10 +981,10 @@ mod tests {
     }
 
     #[test]
-    fn inventory_verifies_keyed_tree_digests() -> bsmr_error::Result<()> {
+    fn inventory_verifies_blake3_tree_digests() -> bsmr_error::Result<()> {
         let temporary = tempfile::tempdir()?;
         let cache = LocalActionCache::at(temporary.path().to_owned())?;
-        let digest_config = DigestConfig::leak_new(vec![DigestAlgorithm::Blake3KeyedTest], None)?;
+        let digest_config = DigestConfig::leak_new(vec![DigestAlgorithm::Blake3], None)?;
         let action = ActionDigest::from_content(b"action", digest_config.cas_digest_config());
         let file = TrackedFileDigest::from_content(b"file", digest_config.cas_digest_config());
         let tree = remote_execution::Tree {
