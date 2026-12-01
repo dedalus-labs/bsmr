@@ -243,6 +243,18 @@ fn excluded_from_checkout(path: &str) -> bool {
     })
 }
 
+/// Parsed build file and evaluation metadata produced before Starlark execution.
+pub(super) struct PreparedBuildFile {
+    /// Path of the build file or native manifest defining the package.
+    pub(super) build_file_path: BuildFilePath,
+    /// Parsed Starlark AST to evaluate for the package.
+    pub(super) ast: AstModule,
+    /// Loaded `.bzl` module dependencies imported by the AST.
+    pub(super) deps: ModuleDeps,
+    /// Pinned Rust toolchain channel if native Cargo import was skipped for this package.
+    pub(super) missing_rust_toolchain: Option<String>,
+}
+
 impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
     async fn get_bsmr_config_for_starlark(&mut self) -> bsmr_error::Result<OpaqueBsmrConfigOnDice> {
         self.ctx
@@ -311,8 +323,9 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         &mut self,
         package: PackageLabel,
         listing: &mut PackageListing,
-    ) -> bsmr_error::Result<(BuildFilePath, AstModule, ModuleDeps)> {
+    ) -> bsmr_error::Result<PreparedBuildFile> {
         let build_file_path = BuildFilePath::new(package.dupe(), listing.buildfile().to_owned());
+        let mut missing_rust_toolchain = None;
         let (ast, deps) = match listing.build_source() {
             PackageBuildSource::Starlark => {
                 let path = build_file_path.path();
@@ -410,16 +423,27 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                         .get_file(PackageRelativePath::new("Cargo.toml")?)
                         .is_some()
                     {
-                        source.push_str(
-                            &bsmr_common::rust_graph::dice::build_file(self.ctx, package).await?,
-                        );
-                        if bsmr_common::rust_graph::dice::is_workspace_root(self.ctx, package)
-                            .await?
-                        {
-                            source.push_str(
-                                &bsmr_common::rust_graph::checkout::render(self.ctx, package)
-                                    .await?,
-                            );
+                        match bsmr_common::rust_graph::dice::build_file(self.ctx, package).await? {
+                            bsmr_common::rust_graph::dice::RustBuildFile::Rules(rust) => {
+                                source.push_str(&rust);
+                                if bsmr_common::rust_graph::dice::is_workspace_root(
+                                    self.ctx, package,
+                                )
+                                .await?
+                                {
+                                    source.push_str(
+                                        &bsmr_common::rust_graph::checkout::render(
+                                            self.ctx, package,
+                                        )
+                                        .await?,
+                                    );
+                                }
+                            }
+                            bsmr_common::rust_graph::dice::RustBuildFile::MissingToolchain(
+                                channel,
+                            ) => {
+                                missing_rust_toolchain = Some(channel);
+                            }
                         }
                     }
                     if listing
@@ -458,7 +482,12 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 }
             }
         };
-        Ok((build_file_path, ast, deps))
+        Ok(PreparedBuildFile {
+            build_file_path,
+            ast,
+            deps,
+            missing_rust_toolchain,
+        })
     }
 
     /// Parse inferred rules through the same imports and cycle checks as native manifests.
@@ -1099,7 +1128,12 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 )
                 .await?;
 
-            let (build_file_path, ast, deps) = self
+            let PreparedBuildFile {
+                build_file_path,
+                ast,
+                deps,
+                missing_rust_toolchain,
+            } = self
                 .prepare_build_file_eval(package.dupe(), &mut listing)
                 .await?;
             let super_package = self
@@ -1186,6 +1220,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 );
             }
             eval_result.starlark_profile = profile_data.map(|d| d as _);
+            eval_result.set_missing_rust_toolchain(missing_rust_toolchain);
             eval_result
         };
 

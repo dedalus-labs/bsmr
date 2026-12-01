@@ -659,6 +659,10 @@ impl DiceUpdater for DiceCommandUpdater<'_, '_> {
             Arc::new(bsmr_common::native_toolchains::capture_go_sdk_metadata()?),
         )])?;
         ctx.changed_to([(
+            bsmr_common::rust_graph::InstalledRustToolchains,
+            Arc::new(bsmr_common::rust_graph::capture_installed_toolchains()?),
+        )])?;
+        ctx.changed_to([(
             bsmr_common::go_manifests::GoManifests,
             bsmr_common::go_manifests::capture_go_manifests(
                 self.cmd_ctx.base_context.project_root.root(),

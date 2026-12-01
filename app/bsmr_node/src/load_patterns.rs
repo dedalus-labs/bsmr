@@ -305,7 +305,7 @@ fn apply_spec<T: PatternType>(
                 if let Some(missing) = missing {
                     match skip_missing_targets {
                         MissingTargetBehavior::Fail => {
-                            return Err(missing.into_first_error().into());
+                            return Err(missing.into_first_error());
                         }
                         MissingTargetBehavior::Warn => {
                             console_message(missing.missing_targets_warning())

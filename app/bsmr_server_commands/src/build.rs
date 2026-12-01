@@ -1012,13 +1012,10 @@ async fn build_targets_for_spec(
     if let Some(missing) = missing {
         match missing_target_behavior {
             MissingTargetBehavior::Fail => {
-                for err in missing.into_all_errors() {
+                for (label, err) in missing.into_all_errors() {
                     event_consumer.consume(BuildEvent::OtherError {
-                        label: Some(ProvidersLabel::new(
-                            TargetLabel::new(err.package.dupe(), err.target.as_ref()),
-                            ProvidersName::Default,
-                        )),
-                        err: err.into(),
+                        label: Some(ProvidersLabel::new(label, ProvidersName::Default)),
+                        err,
                     });
                 }
             }

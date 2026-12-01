@@ -210,11 +210,11 @@ impl InterpreterCalculationImpl for InterpreterCalculationInstance {
             ))
             .await?;
 
-        let (_build_file_path, _module, module_deps) = calc
+        let prepared = calc
             .prepare_build_file_eval(package.dupe(), &mut listing)
             .await?;
 
-        Ok(module_deps)
+        Ok(prepared.deps)
     }
 
     async fn get_package_file_deps(

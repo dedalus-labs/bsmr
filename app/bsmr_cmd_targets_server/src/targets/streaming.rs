@@ -401,6 +401,13 @@ async fn load_targets(
                         });
                 let err = if miss.is_empty() {
                     None
+                } else if let Some(channel) = result.missing_rust_toolchain() {
+                    Some(
+                        bsmr_common::rust_graph::RustGraphError::MissingToolchain(
+                            channel.to_owned(),
+                        )
+                        .into(),
+                    )
                 } else {
                     Some(TargetsError::MissingTargets(package.dupe(), miss).into())
                 };

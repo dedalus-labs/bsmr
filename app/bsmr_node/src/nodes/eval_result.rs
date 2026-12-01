@@ -246,29 +246,42 @@ pub struct MissingTargets {
     package: PackageLabel,
     buildfile_path: Arc<BuildFilePath>,
     all_target_nodes: Vec<TargetNode>,
+    missing_rust_toolchain: Option<String>,
 }
 
 impl MissingTargets {
-    /// Returns a single missing target error
-    pub fn into_first_error(self) -> MissingTargetError {
+    /// Returns a single missing target error.
+    pub fn into_first_error(self) -> bsmr_error::Error {
+        self.into_first_target_error().1
+    }
+
+    /// Returns the first missing target label paired with its typed error.
+    pub fn into_first_target_error(self) -> (TargetLabel, bsmr_error::Error) {
         self.into_all_errors()
             .next()
             .expect("Should be guaranteed that this vec is non-empty in this same file")
     }
 
-    /// Returns an iterator over all the errors.
-    pub fn into_all_errors(self) -> impl Iterator<Item = MissingTargetError> {
+    /// Returns an iterator over all missing target labels paired with their typed errors.
+    pub fn into_all_errors(self) -> impl Iterator<Item = (TargetLabel, bsmr_error::Error)> {
         let package = self.package;
         let buildfile_path = self.buildfile_path;
         let all_target_nodes = self.all_target_nodes;
+        let missing_rust_toolchain = self.missing_rust_toolchain;
 
         self.missing_targets.into_iter().map(move |target| {
-            MissingTargetError::new(
-                target.name(),
-                package.dupe(),
-                buildfile_path.dupe(),
-                all_target_nodes.iter().map(|node| node.as_ref()),
-            )
+            let error = if let Some(channel) = &missing_rust_toolchain {
+                bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel.clone()).into()
+            } else {
+                MissingTargetError::new(
+                    target.name(),
+                    package.dupe(),
+                    buildfile_path.dupe(),
+                    all_target_nodes.iter().map(|node| node.as_ref()),
+                )
+                .into()
+            };
+            (target, error)
         })
     }
 
@@ -317,6 +330,8 @@ pub struct EvaluationResult {
     imports: Vec<ImportPath>,
     super_package: SuperPackage,
     targets: TargetsMap,
+    /// Pinned Rust toolchain channel when native Cargo import was skipped for this package.
+    missing_rust_toolchain: Option<String>,
     #[pagable(discard = "None")]
     pub starlark_profile: Option<Arc<dyn StarlarkProfileDataAndStatsDyn>>,
     /// Peak allocated bytes on the starlark heap during BUILD.bsmr file evaluation.
@@ -335,10 +350,21 @@ impl EvaluationResult {
             imports,
             super_package,
             targets,
+            missing_rust_toolchain: None,
             // This is populated later when `Evaluator` is finalized.
             starlark_profile: None,
             starlark_peak_allocated_bytes: 0,
         }
+    }
+
+    /// Records that native Cargo import was skipped because the pinned toolchain is not installed.
+    pub fn set_missing_rust_toolchain(&mut self, channel: Option<String>) {
+        self.missing_rust_toolchain = channel;
+    }
+
+    /// Returns the pinned Rust toolchain channel if native Cargo import was skipped for this package.
+    pub fn missing_rust_toolchain(&self) -> Option<&str> {
+        self.missing_rust_toolchain.as_deref()
     }
 
     pub fn buildfile_path(&self) -> &Arc<BuildFilePath> {
@@ -370,6 +396,10 @@ impl EvaluationResult {
         path: &TargetNameRef,
     ) -> bsmr_error::Result<TargetNodeRef<'a>> {
         self.get_target(path).ok_or_else(|| {
+            if let Some(channel) = &self.missing_rust_toolchain {
+                return bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel.clone())
+                    .into();
+            }
             MissingTargetError::new(
                 path,
                 self.package().dupe(),
@@ -423,6 +453,7 @@ impl EvaluationResult {
                             .values()
                             .map(|node| node.to_owned())
                             .collect(),
+                        missing_rust_toolchain: self.missing_rust_toolchain.clone(),
                     })
                 };
                 (label_to_node, missing_targets)

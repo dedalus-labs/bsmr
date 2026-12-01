@@ -34,6 +34,7 @@ use super::invocation::Invocation;
 use super::planner::Planner;
 use super::selection::Selection;
 use super::snapshot;
+use super::toolchain::ResolvedToolchain;
 use super::toolchain::RustToolchain;
 use super::unsupported;
 use crate::file_ops::dice::DiceFileComputations;
@@ -90,6 +91,44 @@ impl RustSnapshot {
         }
         None
     }
+
+    /// Reads the nearest `rust-toolchain.toml` from `workspace_rel` up to the cell root.
+    fn resolve_toolchain(&self, workspace_rel: &str) -> bsmr_error::Result<ResolvedToolchain> {
+        let mut current = Some(workspace_rel);
+        while let Some(rel) = current {
+            let key = if rel.is_empty() {
+                "rust-toolchain.toml".to_owned()
+            } else {
+                format!("{rel}/rust-toolchain.toml")
+            };
+            if let Some(source) = self.files.get(&key) {
+                return RustToolchain::resolve(source);
+            }
+            current = if rel.is_empty() {
+                None
+            } else {
+                match rel.rsplit_once('/') {
+                    Some((parent, _)) => Some(parent),
+                    None => Some(""),
+                }
+            };
+        }
+        Err(unsupported(
+            "workspace",
+            "missing rust-toolchain.toml with an exact channel; add a `rust-toolchain.toml` pinning an exact toolchain channel or generate the package's `BUILD.bsmr` file",
+        )
+        .into())
+    }
+
+    /// Requires an installed pinned Rust toolchain for `workspace_rel`.
+    fn require_toolchain(&self, workspace_rel: &str) -> bsmr_error::Result<RustToolchain> {
+        match self.resolve_toolchain(workspace_rel)? {
+            ResolvedToolchain::Installed(toolchain) => Ok(toolchain),
+            ResolvedToolchain::Missing(channel) => {
+                Err(super::RustGraphError::MissingToolchain(channel).into())
+            }
+        }
+    }
 }
 
 /// Joins an optional cell-relative workspace path onto a materialized snapshot root.
@@ -135,44 +174,6 @@ pub(super) fn read_lockfile(
             ))
         }
     }
-}
-
-/// Reads the nearest `rust-toolchain.toml` from `workspace_rel` up to the cell root.
-fn read_toolchain(cell_root: &Path, workspace_rel: &str) -> bsmr_error::Result<RustToolchain> {
-    let mut current = Some(Path::new(workspace_rel));
-    while let Some(rel) = current {
-        let candidate = if rel.as_os_str().is_empty() {
-            cell_root.join("rust-toolchain.toml")
-        } else {
-            cell_root.join(rel).join("rust-toolchain.toml")
-        };
-        match std::fs::read_to_string(&candidate) {
-            Ok(source) => return RustToolchain::parse(&source),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                current = if rel.as_os_str().is_empty() {
-                    None
-                } else {
-                    rel.parent()
-                };
-            }
-            Err(error) => {
-                let display = if rel.as_os_str().is_empty() {
-                    "rust-toolchain.toml".to_owned()
-                } else {
-                    format!("{}/rust-toolchain.toml", rel.display())
-                };
-                return Err(bsmr_error::bsmr_error!(
-                    bsmr_error::ErrorTag::IoSource,
-                    "failed to read `{display}`: {error}"
-                ));
-            }
-        }
-    }
-    Err(unsupported(
-        "workspace",
-        "missing rust-toolchain.toml with an exact channel; add a `rust-toolchain.toml` pinning an exact toolchain channel or generate the package's `BUILD.bsmr` file",
-    )
-    .into())
 }
 
 #[async_trait]
@@ -269,6 +270,23 @@ impl RustSnapshotKey {
     }
 }
 
+/// Cached Cargo workspace resolution, or the missing pinned toolchain channel that prevented it.
+#[derive(Debug, Eq, PartialEq, allocative::Allocative, Pagable)]
+enum RustGraph {
+    /// Resolved workspace catalog with generated rules and directory target selections.
+    Catalog(catalog::Catalog),
+    /// The pinned Rust release in `rust-toolchain.toml` is not installed in rustup.
+    MissingToolchain(String),
+}
+
+/// Lowered native Cargo rules for a package, or the missing toolchain that skipped them.
+pub enum RustBuildFile {
+    /// Starlark rules for this package's Cargo targets.
+    Rules(String),
+    /// Native Rust import was skipped because the pinned toolchain channel is not installed.
+    MissingToolchain(String),
+}
+
 #[derive(
     Clone,
     Debug,
@@ -286,20 +304,26 @@ struct RustGraphKey(CellName, String);
 
 #[async_trait]
 impl Key for RustGraphKey {
-    type Value = bsmr_error::Result<Arc<catalog::Catalog>>;
+    type Value = bsmr_error::Result<Arc<RustGraph>>;
 
-    /// Recompute only when tracked resolver inputs or target names change.
+    /// Recompute only when tracked resolver inputs, target names, or installed toolchains change.
     async fn compute(
         &self,
         ctx: &mut DiceComputations,
         _cancellations: &CancellationContext,
     ) -> Self::Value {
         let captured = ctx.compute(&RustSnapshotKey(self.0)).await??;
+        let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
+        let toolchain = match captured.resolve_toolchain(&self.1)? {
+            ResolvedToolchain::Installed(toolchain) => toolchain,
+            ResolvedToolchain::Missing(channel) => {
+                return Ok(Arc::new(RustGraph::MissingToolchain(channel)));
+            }
+        };
         let snapshot = tempfile::tempdir()?;
         let root = snapshot.path().canonicalize()?;
         captured.materialize(&root)?;
         let workspace_root = join_rel(&root, &self.1);
-        let toolchain = read_toolchain(&root, &self.1)?;
         let metadata = resolve(&toolchain, &workspace_root, &self.1).await?;
         let mut catalog =
             catalog::render(&metadata, &workspace_root, &root, &self.1, self.0.as_str())?;
@@ -308,12 +332,17 @@ impl Key for RustGraphKey {
             .entry(self.1.clone())
             .or_default()
             .push_str(toolchain.rules());
-        Ok(Arc::new(catalog))
+        Ok(Arc::new(RustGraph::Catalog(catalog)))
     }
 
-    /// Reuse only successful, byte-identical generated graphs.
+    /// Reuse only successful, identical workspace resolutions.
     fn equality(x: &Self::Value, y: &Self::Value) -> bool {
         matches!((x, y), (Ok(x), Ok(y)) if x == y)
+    }
+
+    /// Never cache resolution errors across commands.
+    fn validity(x: &Self::Value) -> bool {
+        x.is_ok()
     }
 
     /// Persist successful graph values through DICE.
@@ -392,21 +421,33 @@ async fn resolve(
 }
 
 /// Workspace members expose entrypoints. Other Cargo packages expose only source inputs.
+///
+/// When the pinned Rust toolchain is not installed, returns `RustBuildFile::MissingToolchain`
+/// so non-Rust targets in the same package still load.
 pub async fn build_file(
     ctx: &mut DiceComputations<'_>,
     package: PackageLabel,
-) -> bsmr_error::Result<String> {
+) -> bsmr_error::Result<RustBuildFile> {
     let captured = ctx.compute(&RustSnapshotKey(package.cell_name())).await??;
     let package_rel = package.as_cell_path().path().as_str();
     let workspace_rel = captured
         .workspace_root(package_rel)
         .unwrap_or_else(|| package_rel.to_owned());
-    let catalog = ctx
+    match ctx
         .compute(&RustGraphKey(package.cell_name(), workspace_rel))
-        .await??;
-    match catalog.rules.get(package_rel) {
-        Some(member) => Ok(member.clone()),
-        None => Ok(catalog::sources().to_owned()),
+        .await??
+        .as_ref()
+    {
+        RustGraph::Catalog(catalog) => {
+            let rules = match catalog.rules.get(package_rel) {
+                Some(member) => member.clone(),
+                None => catalog::sources().to_owned(),
+            };
+            Ok(RustBuildFile::Rules(rules))
+        }
+        RustGraph::MissingToolchain(channel) => {
+            Ok(RustBuildFile::MissingToolchain(channel.clone()))
+        }
     }
 }
 
@@ -446,9 +487,15 @@ pub async fn directory(
     let workspace_rel = captured
         .workspace_root(package_rel)
         .unwrap_or_else(|| package_rel.to_owned());
-    let catalog = ctx
+    let graph = ctx
         .compute(&RustGraphKey(path.cell(), workspace_rel))
         .await??;
+    let catalog = match graph.as_ref() {
+        RustGraph::Catalog(catalog) => catalog,
+        RustGraph::MissingToolchain(channel) => {
+            return Err(super::RustGraphError::MissingToolchain(channel.clone()).into());
+        }
+    };
     let labels = catalog
         .directories
         .get(package_rel)
@@ -498,11 +545,12 @@ impl Key for RustPlanKey {
         let captured = ctx
             .compute(&RustSnapshotKey(first.package.cell_name()))
             .await??;
+        let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
+        let toolchain = captured.require_toolchain(workspace_rel)?;
         let snapshot = tempfile::tempdir()?;
         let root = snapshot.path().canonicalize()?;
         captured.materialize(&root)?;
         let workspace_root = join_rel(&root, workspace_rel);
-        let toolchain = read_toolchain(&root, workspace_rel)?;
         let metadata = resolve(&toolchain, &workspace_root, workspace_rel).await?;
         RustGraphKey(first.package.cell_name(), workspace_rel.to_owned())
             .entrypoints(ctx, &root, &metadata)
@@ -571,6 +619,11 @@ impl Key for RustPlanKey {
         matches!((x, y), (Ok(x), Ok(y)) if x == y)
     }
 
+    /// Never cache planning errors across commands.
+    fn validity(x: &Self::Value) -> bool {
+        x.is_ok()
+    }
+
     /// Persist successful generated graphs through the engine's normal cache.
     fn value_serialize() -> impl ValueSerialize<Value = Self::Value> {
         OkPagableValueSerialize::<Self::Value>::new()
@@ -609,11 +662,12 @@ impl Key for CargoRoots {
         )
         .await?;
         let captured = ctx.compute(&RustSnapshotKey(self.0)).await??;
+        let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
+        let toolchain = captured.require_toolchain(&self.2)?;
         let snapshot = tempfile::tempdir()?;
         let root = snapshot.path().canonicalize()?;
         captured.materialize(&root)?;
         let workspace_root = join_rel(&root, &self.2);
-        let toolchain = read_toolchain(&root, &self.2)?;
         let metadata = resolve(&toolchain, &workspace_root, &self.2).await?;
         Ok(Arc::new(catalog::selected(
             &metadata, &root, self.0, self.1, &patterns,
@@ -623,6 +677,11 @@ impl Key for CargoRoots {
     /// Pattern spelling changes can reuse a plan when the selected entries agree.
     fn equality(x: &Self::Value, y: &Self::Value) -> bool {
         matches!((x, y), (Ok(x), Ok(y)) if x == y)
+    }
+
+    /// Never cache root-selection errors across commands.
+    fn validity(x: &Self::Value) -> bool {
+        x.is_ok()
     }
 
     /// Preserve only successful selections through DICE paging.

@@ -6,14 +6,92 @@
 //! Selects pinned Rust distributions from the project's standard toolchain file.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use allocative::Allocative;
+use dice::InjectedKey;
+use dice::PagableValueSerialize;
+use dice::ValueSerialize;
+use dupe::Dupe;
+use pagable::Pagable;
+use pagable::pagable_typetag;
 use serde::Deserialize;
 
 use super::RustGraphError;
 use super::unsupported;
+
+/// Installed rustup toolchain directory names with both `bin/cargo` and `bin/rustc`, read once per command.
+///
+/// `rustup toolchain install` writes outside every checkout, so the file watcher never sees a
+/// change; injecting the installed set per command lets a running daemon pick up a newly
+/// installed release.
+#[derive(
+    Clone,
+    Dupe,
+    Debug,
+    Eq,
+    PartialEq,
+    Hash,
+    Allocative,
+    Pagable,
+    derive_more::Display
+)]
+#[display("InstalledRustToolchains")]
+#[pagable_typetag(dice::DiceKeyDyn)]
+pub struct InstalledRustToolchains;
+
+impl InjectedKey for InstalledRustToolchains {
+    type Value = Arc<BTreeSet<String>>;
+
+    fn equality(x: &Self::Value, y: &Self::Value) -> bool {
+        x == y
+    }
+
+    fn value_serialize() -> impl ValueSerialize<Value = Self::Value> {
+        PagableValueSerialize::<Self::Value>::new()
+    }
+}
+
+/// Returns the rustup home directory from `RUSTUP_HOME` or `~/.rustup`.
+fn rustup_home() -> Option<PathBuf> {
+    std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|p| p.join(".rustup")))
+}
+
+/// Reads installed rustup toolchain directory names that contain both `bin/cargo` and `bin/rustc`.
+pub fn capture_installed_toolchains() -> bsmr_error::Result<BTreeSet<String>> {
+    let Some(home) = rustup_home() else {
+        return Ok(BTreeSet::new());
+    };
+    let directory = home.join("toolchains");
+    let entries = match std::fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut toolchains = BTreeSet::new();
+    for entry in entries {
+        let entry = entry?;
+        let bin = entry.path().join("bin");
+        if bin.join("cargo").is_file() && bin.join("rustc").is_file() {
+            toolchains.insert(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    Ok(toolchains)
+}
+
+/// Outcome of resolving a `rust-toolchain.toml` pin against the host rustup installation.
+pub(super) enum ResolvedToolchain {
+    /// Pinned release is installed and ready for offline Cargo resolution.
+    Installed(RustToolchain),
+    /// Pinned release is supported by Bessemer but not installed in rustup.
+    Missing(String),
+}
 
 #[derive(Deserialize)]
 struct ToolchainFile {
@@ -57,8 +135,8 @@ pub(super) struct RustToolchain {
 }
 
 impl RustToolchain {
-    /// Require a supported exact pin and an installed Cargo for offline resolution.
-    pub fn parse(source: &str) -> bsmr_error::Result<Self> {
+    /// Validate a supported exact pin and report whether its host toolchain is installed.
+    pub(super) fn resolve(source: &str) -> bsmr_error::Result<ResolvedToolchain> {
         let ToolchainFile { toolchain } = toml::from_str(source)?;
         let host = toolchain.host()?;
         let releases: BTreeMap<String, BTreeMap<String, BTreeMap<String, Archive>>> =
@@ -76,10 +154,7 @@ impl RustToolchain {
                     ),
                 )
             })?;
-        let home = std::env::var_os("RUSTUP_HOME")
-            .map(PathBuf::from)
-            .or_else(|| dirs::home_dir().map(|p| p.join(".rustup")))
-            .ok_or_else(|| unsupported("toolchain", "missing rustup home"))?;
+        let home = rustup_home().ok_or_else(|| unsupported("toolchain", "missing rustup home"))?;
         let bin = home
             .join("toolchains")
             .join(format!("{}-{host}", toolchain.channel))
@@ -87,14 +162,24 @@ impl RustToolchain {
         let cargo = bin.join("cargo");
         let rustc = bin.join("rustc");
         if !cargo.is_file() || !rustc.is_file() {
-            return Err(RustGraphError::MissingToolchain(toolchain.channel.clone()).into());
+            return Ok(ResolvedToolchain::Missing(toolchain.channel));
         }
         let rules = toolchain.rules(host, archives);
-        Ok(Self {
+        Ok(ResolvedToolchain::Installed(Self {
             cargo,
             rustc,
             rules,
-        })
+        }))
+    }
+
+    /// Require a supported exact pin and an installed Cargo for offline resolution.
+    pub fn parse(source: &str) -> bsmr_error::Result<Self> {
+        match Self::resolve(source)? {
+            ResolvedToolchain::Installed(toolchain) => Ok(toolchain),
+            ResolvedToolchain::Missing(channel) => {
+                Err(RustGraphError::MissingToolchain(channel).into())
+            }
+        }
     }
 
     /// Return the installed resolver paired with the admitted compiler distribution.
