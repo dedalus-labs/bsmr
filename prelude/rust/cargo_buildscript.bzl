@@ -395,6 +395,9 @@ def _cargo_buildscript_impl(ctx: AnalysisContext) -> list[Provider]:
         env = env,
         category = "buildscript",
         declared_inputs_only = ctx.attrs.declared_inputs_only,
+        # A sandboxed run reads only declared inputs, and the sandbox's runtime digest is in
+        # the action key, so its output is safe to reuse after the daemon restarts.
+        allow_local_cache_upload = True if ctx.attrs.declared_inputs_only else None,
     )
 
     return [
