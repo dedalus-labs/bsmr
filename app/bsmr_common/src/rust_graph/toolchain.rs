@@ -109,8 +109,11 @@ fn find_rustup() -> Option<PathBuf> {
 
 /// Reports whether `path` is a regular file with execute permission.
 fn is_executable(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
+    // POSIX `PATH` lookup skips missing or inaccessible entries so a stale directory on `PATH`
+    // does not prevent locating a later valid `rustup` binary.
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(_) => return false,
     };
     if !metadata.is_file() {
         return false;
@@ -187,7 +190,7 @@ async fn verify_installed(
             channel: channel.to_owned(),
             message: format!(
                 "installed rustc did not match `{channel}` for `{host}`: {}",
-                rustc_version.lines().next().unwrap_or("")
+                rustc_version.lines().next().unwrap_or("<empty>")
             ),
         });
     }
@@ -197,7 +200,7 @@ async fn verify_installed(
             channel: channel.to_owned(),
             message: format!(
                 "unexpected cargo version output: {}",
-                cargo_version.lines().next().unwrap_or("")
+                cargo_version.lines().next().unwrap_or("<empty>")
             ),
         });
     }

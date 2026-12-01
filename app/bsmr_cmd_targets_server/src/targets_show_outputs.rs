@@ -158,6 +158,12 @@ async fn retrieve_artifacts_for_targets(
                     let res = ctx
                         .get_interpreter_results(package_with_modifiers.package.dupe())
                         .await?;
+                    let res = if res.needs_rust_toolchain(&spec) {
+                        ctx.get_interpreter_results_with_rust(package_with_modifiers.package.dupe())
+                            .await?
+                    } else {
+                        res
+                    };
                     retrieve_artifacts_for_spec(
                         ctx,
                         package_with_modifiers.package.dupe(),

@@ -390,13 +390,13 @@ impl EvaluationResult {
         self.missing_rust_toolchain.as_deref()
     }
 
-    /// Returns whether `spec` requests a target absent from this package while native Rust import was skipped.
+    /// Returns whether `spec` requests a wildcard or a target absent from this package while native Rust import was skipped.
     pub fn needs_rust_toolchain<T: PatternType>(&self, spec: &PackageSpec<T>) -> bool {
         if self.missing_rust_toolchain.is_none() {
             return false;
         }
         match spec {
-            PackageSpec::All() => false,
+            PackageSpec::All() => true,
             PackageSpec::Targets(targets) => targets
                 .iter()
                 .any(|(name, _)| self.get_target(name.as_ref()).is_none()),
