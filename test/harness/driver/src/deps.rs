@@ -105,37 +105,31 @@ pub(crate) fn check_fault_free(pool: &Arc<ClientPool>, baseline: &Value) {
         "a build refetches the locked Git commit after its cache is deleted",
         &json!({ "client": client, "build": val.get("refetch_build") })
     );
-    fails_closed(
-        client,
-        &val,
-        "tampered_tree_verify",
-        &["lib", "tree"],
+    let tree = val.get("tampered_tree_verify").unwrap_or(&Value::Null);
+    harness_always!(
+        failed_closed(tree, &["lib", "tree"]),
         "a tampered Git tree in bsmr.lock fails closed with a clear error",
+        &json!({ "client": client, "step": tree })
     );
-    fails_closed(
-        client,
-        &val,
-        "tampered_registry_update",
-        &["hashes to", "registry reports"],
+    let registry = val.get("tampered_registry_update").unwrap_or(&Value::Null);
+    harness_always!(
+        failed_closed(registry, &["hashes to", "registry reports"]),
         "a registry manifest that does not match its digest fails closed with a clear error",
+        &json!({ "client": client, "step": registry })
     );
 }
 
-/// Asserts that a tampering step failed without crashing and named what it rejected.
-fn fails_closed(client: &str, val: &Value, key: &str, expected: &[&str], message: &str) {
-    let step = val.get(key).unwrap_or(&Value::Null);
+/// Whether a tampering step failed without crashing and its error named every expected phrase.
+fn failed_closed(step: &Value, expected: &[&str]) -> bool {
     let exit_code = step.get("exit_code").and_then(Value::as_i64);
     let panicked = step
         .get("panicked")
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let stderr = step.get("stderr").and_then(Value::as_str).unwrap_or("");
-    let named = expected.iter().all(|needle| stderr.contains(needle));
-    harness_always!(
-        exit_code.is_some_and(|code| code != 0) && !panicked && named,
-        message,
-        &json!({ "client": client, "step": step, "expected_in_stderr": expected })
-    );
+    exit_code.is_some_and(|code| code != 0)
+        && !panicked
+        && expected.iter().all(|needle| stderr.contains(needle))
 }
 
 /// Asserts one failed dependency command under faults exited cleanly with an error message.
