@@ -1228,7 +1228,10 @@ impl LocalExecutor {
                         // (1) We create a symlink from the configuration-based path to the content-based path
                         //     (for any users/tooling that only has access to the configuration-based path)
                         // (2) Declare an existing artifact at the "placeholder" output path that the action wrote to.
-                        // (3) Then we declare a copy from the "placeholder" output path to the content-based path.
+                        // (3) Then we declare a read-only hard link from the "placeholder" output path to the
+                        //     content-based path so both paths share one read-only inode on the output filesystem.
+                        //     This is safe because every later run of the action (including incremental runs with
+                        //     `outputs_cleanup = false`) unlinks the placeholder before writing.
                         // (4) Finally, we ensure everything is materialized.
                         // (5) Note that we don't need to invalidate the "placeholder" output path, as that is
                         //     the responsibility of any action that subsequently uses it.
@@ -1265,12 +1268,11 @@ impl LocalExecutor {
                             output_path_to_content_based_path_copies.push((
                                 hashed_path.clone(),
                                 value.dupe(),
-                                vec![CopiedArtifact {
-                                    src: output_path.clone(),
-                                    dest: hashed_path,
-                                    dest_entry: value.entry().dupe().map_dir(|d| d.as_immutable()),
-                                    executable_bit_override: None,
-                                }],
+                                vec![CopiedArtifact::hard_link_read_only(
+                                    output_path.clone(),
+                                    hashed_path,
+                                    value.entry().dupe().map_dir(|d| d.as_immutable()),
+                                )],
                                 cfg_path,
                             ));
                         } else {
@@ -1495,12 +1497,18 @@ impl LocalExecutor {
                     copy_futs.push(async move {
                         self.blocking_executor
                             .execute_io_inline(|| {
-                                self.artifact_fs.fs().copy(
-                                    content_path.clone(),
-                                    self.artifact_fs.resolve_build(
-                                        &output,
-                                        Some(&ContentBasedPathHash::OutputArtifact),
-                                    )?,
+                                let placeholder = self.artifact_fs.resolve_build(
+                                    &output,
+                                    Some(&ContentBasedPathHash::OutputArtifact),
+                                )?;
+                                self.artifact_fs
+                                    .fs()
+                                    .copy(content_path.clone(), placeholder.clone())?;
+                                // Content-addressed outputs are read-only; restore owner write bits on
+                                // the fresh placeholder copy so the incremental action can mutate it
+                                // without aliasing `content_path`.
+                                make_owner_writable_recursive(
+                                    &self.artifact_fs.fs().resolve(&placeholder),
                                 )
                             })
                             .await
@@ -1515,6 +1523,43 @@ impl LocalExecutor {
 
         Ok(())
     }
+}
+
+/// Restores owner write permissions on freshly copied incremental placeholder files.
+fn make_owner_writable_recursive(
+    path: &bsmr_fs::paths::abs_norm_path::AbsNormPath,
+) -> bsmr_error::Result<()> {
+    let meta = fs_util::symlink_metadata(path).categorize_internal()?;
+    if meta.file_type().is_dir() {
+        for entry in fs_util::read_dir(path).categorize_internal()? {
+            let entry = entry?;
+            make_owner_writable_recursive(&entry.path())?;
+        }
+        return Ok(());
+    }
+    if !meta.file_type().is_file() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = meta.permissions();
+        let mode = perms.mode();
+        if mode & 0o200 == 0 {
+            perms.set_mode(mode | 0o200);
+            fs_util::set_permissions(path, perms).categorize_internal()?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            fs_util::set_permissions(path, perms).categorize_internal()?;
+        }
+    }
+    Ok(())
 }
 
 #[async_trait]

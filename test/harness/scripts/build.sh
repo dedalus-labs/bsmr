@@ -37,6 +37,18 @@ docker build --platform linux/amd64 \
 	-t bsmr-harness-nativelink:latest \
 	"${HARNESS_DIR}"
 
+echo "==> Building Git dependency server image"
+docker build --platform linux/amd64 \
+	-f "${HARNESS_DIR}/gitserver/Dockerfile" \
+	-t bsmr-harness-gitserver:latest \
+	"${HARNESS_DIR}"
+
+echo "==> Building seeded registry image"
+docker build --platform linux/amd64 \
+	-f "${HARNESS_DIR}/registry/Dockerfile" \
+	-t bsmr-harness-registry:latest \
+	"${HARNESS_DIR}"
+
 echo "==> Building Bessemer binary image"
 docker build --platform linux/amd64 \
 	--build-arg "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}" \

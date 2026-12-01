@@ -246,8 +246,8 @@ where
             } else {
                 tokio::fs::copy(&entry.path(), &entry_destination_path)
                     .await
-                    .bsmr_error_context(format!("Copying file {:?}", entry.path()))
-                    .map(|_| ())
+                    .bsmr_error_context(format!("Copying file {:?}", entry.path()))?;
+                make_owner_writable(&entry_destination_path).await
             }
         })
         .await?;
@@ -274,7 +274,7 @@ async fn copy_file(src: &Path, dst: &Path) -> bsmr_error::Result<()> {
     // NOTE: We don't do the overwrite since we might be writing to e.g. a pipe here and we can't
     // do an atomic move into it.
     match tokio::fs::copy(src, &dest_path).await {
-        Ok(..) => Ok(()),
+        Ok(..) => make_owner_writable(&dest_path).await,
         Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => {
             let dir = dest_path
                 .parent()
@@ -286,11 +286,46 @@ async fn copy_file(src: &Path, dst: &Path) -> bsmr_error::Result<()> {
             tmp_name.push(".bsmr.tmp");
             let tmp_path = dir.join(tmp_name);
             tokio::fs::copy(src, &tmp_path).await?;
+            make_owner_writable(&tmp_path).await?;
             tokio::fs::rename(&tmp_path, dest_path).await?;
             Ok(())
         }
         Err(e) => Err(convert_broken_pipe_error(e)),
     }
+}
+
+/// Ensures regular files copied to `--out` remain owner-writable even when sourced from read-only outputs.
+async fn make_owner_writable(path: &Path) -> bsmr_error::Result<()> {
+    let meta = tokio::fs::symlink_metadata(path)
+        .await
+        .map_err(convert_broken_pipe_error)?;
+    if !meta.file_type().is_file() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = meta.permissions();
+        let mode = perms.mode();
+        if mode & 0o200 == 0 {
+            perms.set_mode(mode | 0o200);
+            tokio::fs::set_permissions(path, perms)
+                .await
+                .map_err(convert_broken_pipe_error)?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            tokio::fs::set_permissions(path, perms)
+                .await
+                .map_err(convert_broken_pipe_error)?;
+        }
+    }
+    Ok(())
 }
 
 fn convert_broken_pipe_error(e: io::Error) -> bsmr_error::Error {
