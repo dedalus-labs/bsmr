@@ -9,6 +9,31 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.17](https://github.com/dedalus-labs/bsmr/compare/v0.0.16...v0.0.17) (2026-12-02)
+
+
+### Features
+
+* **cache:** bound local action storage ([#244](https://github.com/dedalus-labs/bsmr/issues/244)) ([1543a60](https://github.com/dedalus-labs/bsmr/commit/1543a60d98ef213f81611215d78da51b5deeae7a))
+* **cache:** collect local storage during initialization ([#246](https://github.com/dedalus-labs/bsmr/issues/246)) ([9ad0481](https://github.com/dedalus-labs/bsmr/commit/9ad048108991d566504bee4e1a0b60a969eab9de))
+* **cache:** inventory local action storage ([#241](https://github.com/dedalus-labs/bsmr/issues/241)) ([83bc06c](https://github.com/dedalus-labs/bsmr/commit/83bc06ce8c96ceffe4c26746e8dfeb829c88432a))
+* **rust:** acquire and verify the pinned toolchain on first Rust build ([#593](https://github.com/dedalus-labs/bsmr/issues/593)) ([8c05482](https://github.com/dedalus-labs/bsmr/commit/8c05482091473df74c222726f1ae8c766baff26e))
+
+
+### Bug Fixes
+
+* **build:** resolve build-report output paths to materialized files ([#591](https://github.com/dedalus-labs/bsmr/issues/591)) ([4050a8e](https://github.com/dedalus-labs/bsmr/commit/4050a8e667458e2f84c35d0c92be311e966ee385))
+* **cache:** collect interrupted writes ([#247](https://github.com/dedalus-labs/bsmr/issues/247)) ([2468d17](https://github.com/dedalus-labs/bsmr/commit/2468d17d5c44157eeec0db44d6b413657973c3ce))
+* **cache:** pin deferred local cache hits ([#243](https://github.com/dedalus-labs/bsmr/issues/243)) ([8d1c97f](https://github.com/dedalus-labs/bsmr/commit/8d1c97f277b7ae5ce33e355975a74c0cb350c065))
+* **cache:** publish action closures atomically ([#242](https://github.com/dedalus-labs/bsmr/issues/242)) ([f7aa5bd](https://github.com/dedalus-labs/bsmr/commit/f7aa5bd2c75163816dccb862dfba2dc0571a2a14))
+* **go:** run the SDK build with the parent's config ([#600](https://github.com/dedalus-labs/bsmr/issues/600)) ([34c2d8d](https://github.com/dedalus-labs/bsmr/commit/34c2d8d3ba9f01e98d0ef2a7c543f8588b932bd9))
+* **harness:** clone the Go fixture without hardlinks ([#601](https://github.com/dedalus-labs/bsmr/issues/601)) ([6d24e1f](https://github.com/dedalus-labs/bsmr/commit/6d24e1f5070c815f94b43df03d22feb395083391))
+* **materializer:** hard-link read-only content-based outputs instead of copying ([#431](https://github.com/dedalus-labs/bsmr/issues/431)) ([3211201](https://github.com/dedalus-labs/bsmr/commit/32112013b3ada36f49fd3cdb71cf6aa45e375a6e))
+* **rust:** allow host /etc/ld.so.preload libraries in system Rust identity ([#596](https://github.com/dedalus-labs/bsmr/issues/596)) ([f123a62](https://github.com/dedalus-labs/bsmr/commit/f123a620479314a873c1ea16cc6725b00d4520c5))
+* **rust:** keep non-Rust targets loadable when the pinned Rust toolchain is absent ([#588](https://github.com/dedalus-labs/bsmr/issues/588)) ([0c04894](https://github.com/dedalus-labs/bsmr/commit/0c04894904ea0281dec1249d1e62c554af72d40f))
+* **rust:** limit build-script working directories to package sources ([#595](https://github.com/dedalus-labs/bsmr/issues/595)) ([6cfd85c](https://github.com/dedalus-labs/bsmr/commit/6cfd85c346bf399d922f01e51ab476f330c59292))
+* **rust:** run all native Cargo build units in the declared-input sandbox ([#594](https://github.com/dedalus-labs/bsmr/issues/594)) ([c2824ae](https://github.com/dedalus-labs/bsmr/commit/c2824ae543a93d1f1595850fee98490e48eedaf9))
+
 ## [0.0.16](https://github.com/dedalus-labs/bsmr/compare/v0.0.15...v0.0.16) (2026-12-01)
 
 
