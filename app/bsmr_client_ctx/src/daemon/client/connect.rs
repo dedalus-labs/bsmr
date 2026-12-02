@@ -742,6 +742,7 @@ fn explain_failed_to_connect_reason(reason: bsmr_data::DaemonWasStartedReason) -
         DaemonWasStartedReason::NoBsmrdInfo => "No bsmrd.info",
         DaemonWasStartedReason::CouldNotLoadBsmrdInfo => "Could not load bsmrd.info",
         DaemonWasStartedReason::NoDaemonProcess => "bsmr daemon is not running",
+        DaemonWasStartedReason::DaemonDraining => "bsmr daemon was draining",
     }
 }
 
