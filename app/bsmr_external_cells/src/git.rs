@@ -124,7 +124,7 @@ impl IoRequest for GitFetchIoRequest {
         });
 
         // FIXME(JakobDegen): Ideally we'd use libgit2 directly here instead of shelling out, but
-        // unfortunately the third party situation for that library in fbsource isn't great, so
+        // unfortunately that library is not a dependency yet, so
         // let's do this for now
         fn run_git(cwd: &AbsNormPath, f: impl FnOnce(&mut Command)) -> bsmr_error::Result<()> {
             let mut cmd = background_command("git");

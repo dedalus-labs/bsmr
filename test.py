@@ -155,7 +155,6 @@ def list_starlark_files(git: bool):
     ]
     excludes = [
         "packages/rust/starlark/starlark/testcases/",
-        "tests/core/**/test_*_data/**",
         "tests/e2e/**/test_*_data/**",
         "**.rs",
         "**.fixture",
@@ -201,8 +200,7 @@ def rustfmt(bsmr_dir: Path, ci: bool, git: bool) -> None:
     Mixing and matching cargo-fmt and rust-fmt doesn't work on Windows,
     so skip formatting for now.
     """
-    # @oss-disable[end= ]: internal = True
-    internal = False # @oss-enable
+    internal = False
     if not internal:
         return
 

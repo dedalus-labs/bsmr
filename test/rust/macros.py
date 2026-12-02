@@ -51,7 +51,7 @@ def build(project: Path, binary: str, expected: str) -> list[str]:
         '--sandbox',
         '--console',
         'simple',
-        '--show-full-json-output',
+        '--show-output=json',
     )
     assert result.returncode == 0, result.stderr
     executable = next(iter(json.loads(result.stdout).values()))
@@ -103,10 +103,11 @@ def initialize(project: Path, binary: str, runtime: Path) -> None:
     assert result.returncode == 0, result.stderr
     result = run(project, binary, 'init')
     assert result.returncode == 0, result.stderr
-    (project / '.bsmr.local').write_text(
-        '[bsmr]\ndefault_allow_cache_upload = true\n'
-        f'[sandbox]\nbackend = namespace\nruntime = {runtime}\n'
-    )
+    with (project / '.bsmr').open('a') as config:
+        config.write(
+            '\n[bsmr]\ndefault_allow_cache_upload = true\n'
+            f'[sandbox]\nbackend = namespace\nruntime = {runtime}\n'
+        )
 
 
 def qualify(project: Path, binary: str) -> None:

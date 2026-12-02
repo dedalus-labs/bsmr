@@ -107,7 +107,6 @@ public class CompileStrings {
 
   /**
    * The pattern to be bypassed if we see mcc qualifier in the path. See more context in:
-   * https://fb.workplace.com/groups/i18n.QandA/permalink/4066577280057523/
    */
   private static final Pattern BYPASSING_STRING_PATH_PATTERN =
       Pattern.compile(".*res/values-mcc[0-9]{3}/strings.xml");

@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -1162,7 +1168,6 @@ def get_framework_linker_args(ctx: AnalysisContext, framework_names: list[str]) 
             introduced = versions.get(sdk_name, None)
             if not introduced:
                 message = "SDK framework {} is not compatible with platform {}".format(name, sdk_name)
-                # @oss-disable[end= ]: message += "\n\nFor help, see: https://fburl.com/apple_build_errors/sdk_framework_is_not_compatible\n"
                 fail(message)
 
             if _version_is_greater_than(introduced, deployment_target):

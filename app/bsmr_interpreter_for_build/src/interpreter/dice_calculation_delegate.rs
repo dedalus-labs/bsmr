@@ -14,24 +14,27 @@
  * above-listed licenses.
  */
 
+use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use allocative::Allocative;
 use async_trait::async_trait;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::dice::OpaqueBsmrConfigOnDice;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
 use bsmr_common::dice::cycles::CycleGuard;
 use bsmr_common::file_ops::dice::DiceFileComputations;
 use bsmr_common::file_ops::error::FileReadErrorContext;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::dice::OpaqueLegacyBsmrConfigOnDice;
 use bsmr_common::package_boundary::HasPackageBoundaryExceptions;
 use bsmr_common::package_listing::PackageBuildSource;
 use bsmr_common::package_listing::dice::DicePackageListingResolver;
 use bsmr_common::package_listing::listing::PackageListing;
+use bsmr_common::package_listing::resolver::PackageListingResolver;
 use bsmr_common::pnpm_workspace::HasPnpmWorkspaceGraph;
 use bsmr_common::pnpm_workspace::is_native_pnpm_workspace;
-use bsmr_common::pnpm_workspace::render_typescript_build_file;
+use bsmr_common::pnpm_workspace::render_typescript_build_file_with_test_inputs;
 use bsmr_common::python_lock::PylockToml;
 use bsmr_common::python_project::NativePythonBuildError;
 use bsmr_common::python_project::PythonRootFiles;
@@ -104,6 +107,8 @@ use crate::super_package::package_value::SuperPackageValuesImpl;
 enum NativeBuildFileError {
     #[error("native Python builds require pylock.build.toml at the BSMR project root")]
     PythonBuildLockRequired,
+    #[error("invalid [typescript] test_inputs configuration: {0}")]
+    InvalidTypeScriptTestInputs(String),
 }
 
 /// Makes only declared Git database inputs visible to source-attribute coercion.
@@ -229,8 +234,8 @@ pub struct DiceCalculationDelegate<'c, 'd> {
 
 /// Directory names whose contents never enter a native package's workspace checkout.
 ///
-/// Version control state, build outputs, and the host-specific Go SDK and bootstrap tools that
-/// `bsmr go toolchain` installs in `toolchains//` are local state, not workspace sources.
+/// Version control state, build outputs, and the host-specific Go SDK that earlier releases of
+/// `bsmr go toolchain` copied into `toolchains//` are local state, not workspace sources.
 fn excluded_from_checkout(path: &str) -> bool {
     path.split('/').any(|part| {
         [".git", "target", "bsmr-out"].contains(&part)
@@ -239,11 +244,9 @@ fn excluded_from_checkout(path: &str) -> bool {
 }
 
 impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
-    async fn get_legacy_bsmr_config_for_starlark(
-        &mut self,
-    ) -> bsmr_error::Result<OpaqueLegacyBsmrConfigOnDice> {
+    async fn get_bsmr_config_for_starlark(&mut self) -> bsmr_error::Result<OpaqueBsmrConfigOnDice> {
         self.ctx
-            .get_legacy_config_on_dice(self.build_file_cell.name())
+            .get_config_on_dice(self.build_file_cell.name())
             .await
     }
 
@@ -313,13 +316,21 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         let (ast, deps) = match listing.build_source() {
             PackageBuildSource::Starlark => {
                 let path = build_file_path.path();
-                let mut source = DiceFileComputations::read_file(self.ctx, path.as_ref())
+                let source = DiceFileComputations::read_file(self.ctx, path.as_ref())
                     .await
                     .with_package_context_information(path.path().to_string())?;
-                source.push('\n');
-                source.push_str(
-                    &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
-                );
+                let mut source =
+                    bsmr_common::native_toolchains::apply(self.ctx, package, listing, source)
+                        .await?;
+                if package.cell_relative_path().is_empty()
+                    && listing
+                        .get_file(PackageRelativePath::new("pylock.toml")?)
+                        .is_some()
+                    && let Some(python) = self.render_native_python(package, listing, None).await?
+                {
+                    source.push('\n');
+                    source.push_str(&python);
+                }
                 self.prepare_generated_build_file(&build_file_path, source)
                     .await?
             }
@@ -330,72 +341,121 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 self.prepare_generated_build_file(&build_file_path, source)
                     .await?
             }
-            PackageBuildSource::Native => {
-                let mut source = String::new();
-                let files: Vec<_> = listing
-                    .files()
-                    .files()
-                    .filter(|file| !excluded_from_checkout(file.as_str()))
-                    .map(|file| file.as_str())
-                    .collect();
-                let directories: Vec<_> = listing
-                    .empty_directories()
-                    .filter(|path| !excluded_from_checkout(path.as_str()))
-                    .map(|path| path.as_str())
-                    .collect();
-                source.push_str(&format!(
-                    "load(\"@prelude//rust:checkout.bzl\", \"checkout_files\")\n\
-                     checkout_files(name = \"__bsmr_checkout_sources\", srcs = {}, directories = {}, visibility = [\"PUBLIC\"])\n",
-                    serde_json::to_string(&files)?,
-                    serde_json::to_string(&directories)?,
-                ));
-                if listing
-                    .get_file(PackageRelativePath::new("package.json")?)
-                    .is_some()
-                    && self.root_is_pnpm_workspace(package).await?
-                {
-                    let graph = self
-                        .ctx
-                        .get_pnpm_workspace_graph(package.cell_name())
-                        .await?;
-                    if let Some(typescript) = render_typescript_build_file(
-                        &graph,
-                        package.as_cell_path().path().to_owned(),
-                        listing,
-                    )? {
-                        source.push_str(&typescript);
-                    }
-                }
-                if listing
-                    .get_file(PackageRelativePath::new("Cargo.toml")?)
-                    .is_some()
-                {
-                    source.push_str(
-                        &bsmr_common::rust_graph::dice::build_file(self.ctx, package).await?,
-                    );
-                    if package.cell_relative_path().is_empty() {
-                        source.push_str(
-                            &bsmr_common::rust_graph::checkout::render(self.ctx, package).await?,
-                        );
-                    }
-                }
-                if listing
-                    .get_file(PackageRelativePath::new("pyproject.toml")?)
-                    .is_some()
-                {
-                    let manifest = self.read_package_file(package, "pyproject.toml").await?;
-                    if let Some(python) = self
-                        .render_native_python(package, listing, &manifest)
-                        .await?
-                    {
-                        source.push_str(&python);
-                    }
-                }
+            PackageBuildSource::GoManifest => {
+                let manifests = bsmr_common::go_manifests::get_go_manifests(self.ctx).await?;
+                let mut source = manifests
+                    .get(&package)
+                    .ok_or_else(|| {
+                        internal_error!("missing state-root Go manifest for `{package}`")
+                    })?
+                    .to_string();
+                source.push('\n');
                 source.push_str(
                     &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
                 );
                 self.prepare_generated_build_file(&build_file_path, source)
                     .await?
+            }
+            PackageBuildSource::Native => {
+                if listing
+                    .get_file(PackageRelativePath::new("Cargo.toml")?)
+                    .is_some()
+                    && listing
+                        .get_file(PackageRelativePath::new("reindeer.toml")?)
+                        .is_some()
+                {
+                    let source =
+                        bsmr_common::rust_third_party::build_file(self.ctx, package).await?;
+                    self.prepare_generated_build_file(&build_file_path, source)
+                        .await?
+                } else {
+                    let mut source = String::new();
+                    let files: Vec<_> = listing
+                        .files()
+                        .files()
+                        .filter(|file| !excluded_from_checkout(file.as_str()))
+                        .map(|file| file.as_str())
+                        .collect();
+                    let directories: Vec<_> = listing
+                        .empty_directories()
+                        .filter(|path| !excluded_from_checkout(path.as_str()))
+                        .map(|path| path.as_str())
+                        .collect();
+                    source.push_str(&format!(
+                        "load(\"@prelude//rust:checkout.bzl\", \"checkout_files\")\n\
+                         checkout_files(name = \"__bsmr_checkout_sources\", srcs = {}, directories = {}, visibility = [\"PUBLIC\"])\n",
+                        serde_json::to_string(&files)?,
+                        serde_json::to_string(&directories)?,
+                    ));
+                    if listing
+                        .get_file(PackageRelativePath::new("package.json")?)
+                        .is_some()
+                        && self.root_is_pnpm_workspace(package).await?
+                    {
+                        let graph = self
+                            .ctx
+                            .get_pnpm_workspace_graph(package.cell_name())
+                            .await?;
+                        let extra_test_sources = self.typescript_test_inputs(package).await?;
+                        if let Some(typescript) = render_typescript_build_file_with_test_inputs(
+                            &graph,
+                            package.as_cell_path().path().to_owned(),
+                            listing,
+                            &extra_test_sources,
+                        )? {
+                            source.push_str(&typescript);
+                        }
+                    }
+                    if listing
+                        .get_file(PackageRelativePath::new("Cargo.toml")?)
+                        .is_some()
+                    {
+                        source.push_str(
+                            &bsmr_common::rust_graph::dice::build_file(self.ctx, package).await?,
+                        );
+                        if bsmr_common::rust_graph::dice::is_workspace_root(self.ctx, package)
+                            .await?
+                        {
+                            source.push_str(
+                                &bsmr_common::rust_graph::checkout::render(self.ctx, package)
+                                    .await?,
+                            );
+                        }
+                    }
+                    if listing
+                        .get_file(PackageRelativePath::new("pyproject.toml")?)
+                        .is_some()
+                    {
+                        let manifest = self.read_package_file(package, "pyproject.toml").await?;
+                        if let Some(python) = self
+                            .render_native_python(package, listing, Some(&manifest))
+                            .await?
+                        {
+                            source.push_str(&python);
+                        }
+                    } else if package.cell_relative_path().is_empty()
+                        && listing
+                            .get_file(PackageRelativePath::new("pylock.toml")?)
+                            .is_some()
+                        && let Some(python) =
+                            self.render_native_python(package, listing, None).await?
+                    {
+                        source.push_str(&python);
+                    }
+                    if let Some(go_manifest) = bsmr_common::go_manifests::get_go_manifests(self.ctx)
+                        .await?
+                        .get(&package)
+                    {
+                        source.push('\n');
+                        source.push_str(go_manifest);
+                        source.push('\n');
+                    }
+                    source.push_str(
+                        &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
+                    );
+                    self.prepare_generated_build_file(&build_file_path, source)
+                        .await?
+                }
             }
         };
         Ok((build_file_path, ast, deps))
@@ -422,21 +482,34 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         &mut self,
         package: PackageLabel,
         listing: &mut PackageListing,
-        manifest: &str,
+        manifest: Option<&str>,
     ) -> bsmr_error::Result<Option<String>> {
         let root_path = CellRelativePathBuf::unchecked_new(String::new());
         let root = PackageLabel::new(package.cell_name(), &root_path)?;
+        let root_pylock = root
+            .to_cell_path()
+            .join(ForwardRelativePath::new("pylock.toml").expect("static lockfile path is valid"));
+        if DiceFileComputations::read_path_metadata_if_exists(self.ctx, root_pylock.as_ref())
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
         let workspace_listing = DicePackageListingResolver(self.ctx)
             .resolve_package_listing(root)
             .await?;
         if !is_native_python_workspace(&workspace_listing) {
             return Ok(None);
         }
-        let is_project = python_project_name(manifest)?.is_some();
+        let manifest_text = manifest.unwrap_or("");
+        let is_project = python_project_name(manifest_text)?.is_some();
         let (members, workspace_uses_vcs) = self
             .python_workspace_members(root, &workspace_listing)
             .await?;
-        if !is_project && (!package.cell_relative_path().is_empty() || members.is_empty()) {
+        if manifest.is_some()
+            && !is_project
+            && (!package.cell_relative_path().is_empty() || members.is_empty())
+        {
             return Ok(None);
         }
         let lock = self.read_package_file(root, "pylock.toml").await?;
@@ -451,7 +524,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         let build_lock = self.read_package_file(root, "pylock.build.toml").await?;
         let build_lock = PylockToml::parse(&build_lock)?;
         let build_packages = build_lock.installation_fragments()?;
-        let uses_vcs = workspace_uses_vcs || python_project_uses_vcs(manifest)?;
+        let uses_vcs = workspace_uses_vcs || python_project_uses_vcs(manifest_text)?;
         let vcs = if uses_vcs {
             Some(
                 self.python_vcs_files(root)
@@ -471,11 +544,11 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
             let lock = self.read_package_file(root, &test_lock.file).await?;
             test_lock.packages = PylockToml::parse(&lock)?.installation_fragments()?;
         }
-        let members = python_workspace_closure(manifest, &members)?;
-        validate_python_build_requirements(manifest, &members, &lock, &build_lock)?;
+        let members = python_workspace_closure(manifest_text, &members)?;
+        validate_python_build_requirements(manifest_text, &members, &lock, &build_lock)?;
         Ok(Some(render_python_build_file(
             package.cell_relative_path().to_owned(),
-            manifest,
+            manifest_text,
             listing,
             &PythonRootFiles {
                 config_files: python_root_config_files(&workspace_listing),
@@ -496,6 +569,12 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
     ) -> bsmr_error::Result<(Vec<PythonWorkspaceMember>, bool)> {
         let mut members = Vec::new();
         let mut uses_vcs = false;
+        if listing
+            .get_file(PackageRelativePath::new("pyproject.toml")?)
+            .is_none()
+        {
+            return Ok((members, uses_vcs));
+        }
         let root_manifest = self.read_package_file(root, "pyproject.toml").await?;
         for file in python_workspace_manifest_paths(&root_manifest, listing)? {
             let manifest = self.read_package_file(root, file).await?;
@@ -573,6 +652,70 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         }
         files.sort();
         Ok(files)
+    }
+
+    /// Resolves declared cross-package test inputs for a TypeScript package from `[typescript] test_inputs`.
+    async fn typescript_test_inputs(
+        &mut self,
+        package: PackageLabel,
+    ) -> bsmr_error::Result<BTreeMap<String, (String, Vec<String>)>> {
+        let Some(raw) = self
+            .ctx
+            .get_config_property(
+                package.cell_name(),
+                BsmrconfigKeyRef {
+                    section: "typescript",
+                    property: "test_inputs",
+                },
+            )
+            .await?
+        else {
+            return Ok(BTreeMap::new());
+        };
+        let configured: BTreeMap<String, Vec<String>> = serde_json::from_str(&raw)
+            .map_err(|err| NativeBuildFileError::InvalidTypeScriptTestInputs(err.to_string()))?;
+        let key = if package.cell_relative_path().is_empty() {
+            "."
+        } else {
+            package.cell_relative_path().as_str()
+        };
+        let Some(paths) = configured.get(key) else {
+            return Ok(BTreeMap::new());
+        };
+        let mut grouped: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+        for raw_path in paths {
+            let normalized = ForwardRelativePath::new(raw_path).map_err(|err| {
+                NativeBuildFileError::InvalidTypeScriptTestInputs(format!("`{raw_path}`: {err}"))
+            })?;
+            let cell_path = CellPath::new(
+                package.cell_name(),
+                CellRelativePathBuf::from(normalized.to_owned()),
+            );
+            let owner = DicePackageListingResolver(self.ctx)
+                .get_enclosing_package(cell_path.as_ref())
+                .await?;
+            let owner_prefix = owner.cell_relative_path().as_str().to_owned();
+            let rel = if owner_prefix.is_empty() {
+                normalized.as_str().to_owned()
+            } else {
+                let prefix_slash = format!("{owner_prefix}/");
+                normalized
+                    .as_str()
+                    .strip_prefix(&prefix_slash)
+                    .ok_or_else(|| {
+                        NativeBuildFileError::InvalidTypeScriptTestInputs(format!(
+                            "`{raw_path}` must name a file or subdirectory inside package `{owner_prefix}`"
+                        ))
+                    })?
+                    .to_owned()
+            };
+            grouped
+                .entry(owner_prefix)
+                .or_insert_with(|| (format!("{owner}:__bsmr_checkout_sources"), Vec::new()))
+                .1
+                .push(rel);
+        }
+        Ok(grouped)
     }
 
     /// Tests the root pnpm contract without promoting incidental package metadata.
@@ -692,8 +835,8 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
     ) -> bsmr_error::Result<LoadedModule> {
         let (ast, deps) = self.prepare_eval(starlark_file.into()).await?;
         let loaded_modules = deps.get_loaded_modules();
-        let bsmrconfig = self.get_legacy_bsmr_config_for_starlark().await?;
-        let root_bsmrconfig = self.ctx.get_legacy_root_config_on_dice().await?;
+        let bsmrconfig = self.get_bsmr_config_for_starlark().await?;
+        let root_bsmrconfig = self.ctx.get_root_config_on_dice().await?;
 
         let configs = &self.configs;
         let ctx = &mut *self.ctx;
@@ -833,8 +976,8 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
             }
         };
 
-        let bsmrconfig = self.get_legacy_bsmr_config_for_starlark().await?;
-        let root_bsmrconfig = self.ctx.get_legacy_root_config_on_dice().await?;
+        let bsmrconfig = self.get_bsmr_config_for_starlark().await?;
+        let root_bsmrconfig = self.ctx.get_root_config_on_dice().await?;
 
         let configs = &self.configs;
         let ctx = &mut *self.ctx;
@@ -968,8 +1111,8 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 .get_package_boundary_exception(package.as_cell_path())
                 .await?
                 .is_some();
-            let bsmrconfig = self.get_legacy_bsmr_config_for_starlark().await?;
-            let root_bsmrconfig = self.ctx.get_legacy_root_config_on_dice().await?;
+            let bsmrconfig = self.get_bsmr_config_for_starlark().await?;
+            let root_bsmrconfig = self.ctx.get_root_config_on_dice().await?;
             let module_id = build_file_path.to_string();
             let cell_str = build_file_path.cell().as_str().to_owned();
             let start_event = bsmr_data::LoadBuildFileStart {

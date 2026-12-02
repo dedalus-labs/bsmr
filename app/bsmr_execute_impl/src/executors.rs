@@ -25,6 +25,7 @@ pub mod local;
 pub mod local_cache;
 pub mod namespace;
 pub mod re;
+pub mod seatbelt;
 pub mod stacked;
 pub mod to_re_platform;
 pub mod worker;

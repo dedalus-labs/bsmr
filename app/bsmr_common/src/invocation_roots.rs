@@ -24,13 +24,20 @@ use bsmr_error::BsmrErrorContext;
 use bsmr_error::internal_error;
 use bsmr_fs::error::IoResultExt;
 use bsmr_fs::fs_util;
+use bsmr_fs::paths::RelativePath;
 use bsmr_fs::paths::abs_norm_path::AbsNormPath;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use bsmr_fs::paths::abs_path::AbsPathBuf;
 use bsmr_fs::paths::file_name::FileName;
 use bsmr_fs::paths::file_name::FileNameBuf;
 use bsmr_fs::working_dir::AbsWorkingDir;
+use sha2::Digest;
+use sha2::Sha256;
 
+use crate::config::configs::BsmrConfig;
+use crate::config::file_ops::ConfigPath;
+use crate::config::file_ops::DefaultConfigParserFileOps;
+use crate::config::parser::ConfigParser;
 use crate::invocation_paths::InvocationPaths;
 use crate::invocation_paths_result::InvocationPathsResult;
 
@@ -69,10 +76,13 @@ impl InvocationRoots {
 
 /// Finds the project root.
 ///
-/// The nearest `.bsmr` with `[project] root = .` is both config and root marker.
+/// The nearest `.bsmr` is both config and root marker, unless an enclosing
+/// `.bsmr` declares that directory as a cell and the nested `.bsmr` does not
+/// explicitly declare `[project] root = .`.
 fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>> {
     let home_dir = dirs::home_dir();
     let mut cargo = false;
+    let mut candidates = Vec::new();
     for curr in from.path().ancestors() {
         // Never treat a user's home-level configuration as a project.
         if home_dir.as_ref().is_some_and(|home| home == curr.as_path()) {
@@ -80,49 +90,84 @@ fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>
         }
         let project_file = curr.join(FileName::unchecked_new(".bsmr"));
         cargo |= fs_util::try_exists(curr.join(FileName::unchecked_new("Cargo.toml")))?;
-        if fs_util::try_exists(&project_file)?
-            && has_project_marker(&fs_util::read_to_string(&project_file).categorize_internal()?)
-        {
-            let rel_cwd = from
-                .path()
-                .strip_prefix(curr)
-                .expect("ancestor must prefix working directory")
-                .into_owned();
-            return Ok(Some(InvocationRoots {
-                project_root: ProjectRoot::new_unchecked(curr.to_owned()),
-                cwd: rel_cwd.into(),
-            }));
+        if fs_util::try_exists(&project_file)? {
+            candidates.push((curr.to_owned(), read_project_file(&project_file, curr)?));
         }
+    }
+    for (index, (curr, config)) in candidates.iter().enumerate() {
+        if !has_project_marker(config) {
+            let mut declared = false;
+            for (parent, parent_config) in &candidates[index + 1..] {
+                let relative = curr
+                    .strip_prefix(parent)
+                    .expect("candidates are ancestors of each other");
+                declared |= declares_cell_path(parent_config, relative.as_str());
+            }
+            if declared {
+                continue;
+            }
+        }
+        let rel_cwd = from
+            .path()
+            .strip_prefix(curr)
+            .expect("ancestor must prefix working directory")
+            .into_owned();
+        let output_root = checkout_output_root(curr)?;
+        return Ok(Some(InvocationRoots {
+            project_root: ProjectRoot::new_unchecked(curr.clone()).with_output_root(output_root),
+            cwd: rel_cwd.into(),
+        }));
     }
     if cargo {
         let root = AbsNormPathBuf::new(crate::rust_graph::project::root(from.path().as_path())?)?;
         let cwd = from.path().strip_prefix(&root)?.into_owned().into();
+        let output_root = checkout_output_root(&root)?;
         return Ok(Some(InvocationRoots {
-            project_root: ProjectRoot::new_unchecked(root),
+            project_root: ProjectRoot::new_unchecked(root).with_output_root(output_root),
             cwd,
         }));
     }
     Ok(None)
 }
 
-/// Recognizes the explicit root marker embedded in the canonical project file.
-fn has_project_marker(source: &str) -> bool {
-    let mut in_project_section = false;
-    for line in source.lines() {
-        let line = line.split(['#', ';']).next().unwrap_or("").trim();
-        if line.starts_with('[') && line.ends_with(']') {
-            in_project_section = line == "[project]";
-            continue;
-        }
-        if in_project_section
-            && line
-                .split_once('=')
-                .is_some_and(|(key, value)| key.trim() == "root" && value.trim() == ".")
-        {
-            return true;
-        }
-    }
-    false
+/// Parses one `.bsmr` with the project's own config parser, without following includes.
+fn read_project_file(file: &AbsNormPath, dir: &AbsNormPath) -> bsmr_error::Result<BsmrConfig> {
+    let mut parser = ConfigParser::new();
+    let mut file_ops = DefaultConfigParserFileOps {
+        project_fs: ProjectRoot::new_unchecked(dir.to_owned()),
+    };
+    futures::executor::block_on(parser.parse_file(
+        &ConfigPath::Global(file.to_owned().into_abs_path_buf()),
+        None,
+        false,
+        &mut file_ops,
+    ))?;
+    parser.finish()
+}
+
+/// Returns whether a `.bsmr` declares a cell at `relative_path`.
+fn declares_cell_path(config: &BsmrConfig, relative_path: &str) -> bool {
+    let Some(cells) = config
+        .get_section("cells")
+        .or_else(|| config.get_section("repositories"))
+    else {
+        return false;
+    };
+    // A cell outside this file's directory keeps its leading `..` and so never names a descendant.
+    cells.iter().any(|(_, path)| {
+        RelativePath::unchecked_new(path.as_str())
+            .normalize()
+            .as_str()
+            == relative_path
+    })
+}
+
+/// Recognizes the explicit `[project] root = .` marker.
+fn has_project_marker(config: &BsmrConfig) -> bool {
+    config
+        .get_section("project")
+        .and_then(|section| section.get("root"))
+        .is_some_and(|root| root.as_str() == ".")
 }
 
 pub fn find_invocation_roots(from: &AbsWorkingDir) -> bsmr_error::Result<InvocationRoots> {
@@ -142,7 +187,7 @@ pub fn get_invocation_paths_result(
     }
 }
 
-/// `~/.bsmr`.
+/// Returns the absolute per-user state root `~/.bsmr` without creating it.
 /// TODO(cjhopman): We currently place all bsmrd info into a directory owned by the user.
 /// This is broken when multiple users try to share the same checkout.
 ///
@@ -160,18 +205,49 @@ pub fn get_invocation_paths_result(
 ///
 /// 2. Keep user-owned .bsmrd directory, use some other mechanism to move ownership of
 ///    output directories between different bsmrd instances.
-pub(crate) fn home_bsmr_dir() -> bsmr_error::Result<&'static AbsNormPath> {
+pub fn home_bsmr_dir() -> bsmr_error::Result<&'static AbsNormPath> {
     fn find_dir() -> bsmr_error::Result<AbsNormPathBuf> {
         let home = dirs::home_dir()
             .ok_or_else(|| internal_error!("Expected a HOME directory to be available"))?;
         let home =
             AbsNormPathBuf::new(home).bsmr_error_context("Expected an absolute HOME directory")?;
+        let home = if fs_util::try_exists(&home)? {
+            fs_util::canonicalize(&home).categorize_internal()?
+        } else {
+            home
+        };
         Ok(home.join(FileName::new(".bsmr")?))
     }
 
     static DIR: LazyLock<bsmr_error::Result<AbsNormPathBuf>> = LazyLock::new(find_dir);
 
     Ok(LazyLock::force(&DIR).as_ref().map_err(dupe::Dupe::dupe)?)
+}
+
+/// Returns a deterministic 32-hex-character key identifying a canonical project root.
+pub fn project_state_key(project_root: &AbsNormPath) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(project_root.as_path().as_os_str().as_encoded_bytes());
+    let digest = hex::encode(hasher.finalize());
+    digest[..32].to_owned()
+}
+
+/// Returns the user-root directory backing `bsmr-out` for `project_root` without creating it.
+pub fn checkout_output_root(project_root: &AbsNormPath) -> bsmr_error::Result<AbsNormPathBuf> {
+    let key = project_state_key(project_root);
+    Ok(home_bsmr_dir()?
+        .join(FileName::unchecked_new("checkouts"))
+        .join(FileName::unchecked_new(&key)))
+}
+
+/// Returns the per-isolation execution view directory for local host actions in `project_root`.
+pub fn checkout_exec_root(
+    project_root: &AbsNormPath,
+    isolation: &FileName,
+) -> bsmr_error::Result<AbsNormPathBuf> {
+    Ok(checkout_output_root(project_root)?
+        .join(FileName::unchecked_new(".execroot"))
+        .join(isolation))
 }
 
 #[cfg(test)]
@@ -187,10 +263,7 @@ mod tests {
         let project = AbsNormPathBuf::new(temp.path().canonicalize()?)?;
         let nested = project.join(FileName::unchecked_new("nested"));
         fs_util::create_dir_all(&nested)?;
-        fs_util::write(
-            project.join(FileName::unchecked_new(".bsmr")),
-            "[project]\nroot = .\n",
-        )?;
+        fs_util::write(project.join(FileName::unchecked_new(".bsmr")), "")?;
 
         let roots = find_invocation_roots(&AbsWorkingDir::unchecked_new(nested))?;
 
@@ -211,7 +284,7 @@ mod tests {
         fs_util::create_dir_all(&cell)?;
         fs_util::write(
             project.join(FileName::unchecked_new(".bsmr")),
-            "[project]\nroot = .\n",
+            "[cells]\nroot = .\nnested = cell\n",
         )?;
         fs_util::write(
             cell.join(FileName::unchecked_new(".bsmr")),

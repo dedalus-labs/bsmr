@@ -14,6 +14,12 @@
  * above-listed licenses.
  */
 
+use std::io;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use bsmr_directory::directory::directory::Directory;
@@ -24,11 +30,46 @@ use bsmr_execute::directory::ActionDirectoryMember;
 use bsmr_execute::directory::ActionDirectoryRef;
 use bsmr_execute::directory::ActionSharedDirectory;
 use bsmr_execute::execute::blocking::IoRequest;
+use bsmr_execute::materialize::materializer::CopiedFileMode;
+use bsmr_fs::error::IoError;
+use bsmr_fs::error::IoErrorSource;
 use bsmr_fs::error::IoResultExt;
 use bsmr_fs::fs_util;
 use bsmr_fs::paths::abs_norm_path::AbsNormPath;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use bsmr_hash::StdBsmrHashMap;
+
+/// Typed errors returned when a content-addressed output cannot be hard-linked.
+#[derive(Debug, bsmr_error::Error)]
+#[bsmr(tag = Environment)]
+enum HardLinkMaterializationError {
+    #[error(
+        "Cannot hard-link content-addressed output `{src}` to `{dest}` because they are on different filesystems; keep the build output root on a single filesystem"
+    )]
+    CrossDevice {
+        src: AbsNormPathBuf,
+        dest: AbsNormPathBuf,
+    },
+    #[error(
+        "Cannot hard-link content-addressed output `{src}` to `{dest}` because the filesystem does not support hard links ({source}); place the build output root on a filesystem that supports hard links"
+    )]
+    Unsupported {
+        src: AbsNormPathBuf,
+        dest: AbsNormPathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("Cannot hard-link `{src}` to `{dest}` because the source is not a regular file")]
+    NotRegularFile {
+        src: AbsNormPathBuf,
+        dest: AbsNormPathBuf,
+    },
+    #[error("Cannot hard-link `{src}` to `{dest}` because the destination has no parent directory")]
+    MissingParent {
+        src: AbsNormPathBuf,
+        dest: AbsNormPathBuf,
+    },
+}
 
 pub struct MaterializeTreeStructure {
     pub path: ProjectRelativePathBuf,
@@ -37,7 +78,7 @@ pub struct MaterializeTreeStructure {
 
 impl IoRequest for MaterializeTreeStructure {
     fn execute(self: Box<Self>, project_fs: &ProjectRoot) -> bsmr_error::Result<()> {
-        materialize_dirs_and_syms(self.entry.as_ref(), project_fs.root().join(&self.path))?;
+        materialize_dirs_and_syms(self.entry.as_ref(), project_fs, &self.path)?;
 
         Ok(())
     }
@@ -53,15 +94,17 @@ impl IoRequest for MaterializeTreeStructure {
 fn materialize<F, D>(
     entry: DirectoryEntry<&D, &ActionDirectoryMember>,
     dest: &AbsNormPath,
+    logical_context: Option<(&ProjectRoot, ProjectRelativePathBuf)>,
     materialize_dirs_and_syms: bool,
     mut file_src: F,
-    executable_bit_override: Option<bool>,
+    mode: CopiedFileMode,
 ) -> bsmr_error::Result<()>
 where
     F: FnMut(&AbsNormPath) -> Option<AbsNormPathBuf>,
     D: ActionDirectory,
 {
     let mut dest = dest.to_owned();
+    let mut logical_context = logical_context;
     if materialize_dirs_and_syms {
         // create the directory where we'll materialize the entry
         if let Some(parent) = dest.parent() {
@@ -71,34 +114,45 @@ where
     materialize_recursively(
         entry.map_dir(|d| Directory::as_ref(d)),
         &mut dest,
+        &mut logical_context,
         materialize_dirs_and_syms,
         &mut file_src,
-        executable_bit_override,
+        mode,
     )
 }
 
-/// Materializes the directories and symlinks of an entry at `dest`. Files
+/// Materializes the directories and symlinks of an entry at `logical_dest`. Files
 /// are not materialized.
-pub(crate) fn materialize_dirs_and_syms<P, D>(
+pub(crate) fn materialize_dirs_and_syms<D>(
     entry: DirectoryEntry<&D, &ActionDirectoryMember>,
-    dest: P,
+    project_fs: &ProjectRoot,
+    logical_dest: &ProjectRelativePathBuf,
 ) -> bsmr_error::Result<()>
 where
-    P: AsRef<AbsNormPath>,
     D: ActionDirectory,
 {
-    materialize(entry, dest.as_ref(), true, |_: &AbsNormPath| None, None)
+    let dest = project_fs.resolve(logical_dest);
+    materialize(
+        entry,
+        &dest,
+        Some((project_fs, logical_dest.clone())),
+        true,
+        |_: &AbsNormPath| None,
+        CopiedFileMode::Copy {
+            executable_bit_override: None,
+        },
+    )
 }
 
-/// Materializes the files of an the entry rooted at `dest`.
+/// Materializes the files of an entry rooted at `dest`.
 ///
-/// Files are copied from `src`. In other words, if a file would be
-/// materialized at `dest/p`, then it's copied from `src/p`.
+/// Files are copied or hard-linked from `src` according to `mode`. In other words, if a
+/// file would be materialized at `dest/p`, its source is `src/p`.
 pub(crate) fn materialize_files<P, D>(
     entry: DirectoryEntry<&D, &ActionDirectoryMember>,
     src: P,
     dest: P,
-    executable_bit_override: Option<bool>,
+    mode: CopiedFileMode,
 ) -> bsmr_error::Result<()>
 where
     P: AsRef<AbsNormPath>,
@@ -117,7 +171,7 @@ where
             Some(src.join(subpath))
         }
     };
-    materialize(entry, dest, false, file_src, executable_bit_override)
+    materialize(entry, dest, None, false, file_src, mode)
 }
 
 /// Materializes the files of an entry rooted at `dest`.
@@ -135,15 +189,25 @@ where
     D: ActionDirectory,
 {
     let file_src = |d: &AbsNormPath| srcs.remove(d);
-    materialize(entry, dest.as_ref(), false, file_src, None)
+    materialize(
+        entry,
+        dest.as_ref(),
+        None,
+        false,
+        file_src,
+        CopiedFileMode::Copy {
+            executable_bit_override: None,
+        },
+    )
 }
 
 fn materialize_recursively<'a, F, D>(
     entry: DirectoryEntry<D, &ActionDirectoryMember>,
     dest: &mut AbsNormPathBuf,
+    logical_context: &mut Option<(&ProjectRoot, ProjectRelativePathBuf)>,
     materialize_dirs_and_syms: bool,
     file_src: &mut F,
-    executable_bit_override: Option<bool>,
+    mode: CopiedFileMode,
 ) -> bsmr_error::Result<()>
 where
     F: FnMut(&AbsNormPath) -> Option<AbsNormPathBuf>,
@@ -156,23 +220,39 @@ where
             }
             for (name, entry) in d.entries() {
                 dest.push(name);
+                if let Some((_, logical_dest)) = logical_context.as_mut() {
+                    logical_dest.push(name);
+                }
                 materialize_recursively(
                     entry,
                     dest,
+                    logical_context,
                     materialize_dirs_and_syms,
                     file_src,
-                    executable_bit_override,
+                    mode,
                 )?;
                 dest.pop();
+                if let Some((_, logical_dest)) = logical_context.as_mut() {
+                    logical_dest.pop();
+                }
             }
             Ok(())
         }
         DirectoryEntry::Leaf(ActionDirectoryMember::File(_)) => {
             if let Some(src) = file_src(dest) {
-                fs_util::copy(src, &dest).categorize_internal()?;
-                if let Some(executable_bit_override) = executable_bit_override {
-                    fs_util::set_executable(&dest, executable_bit_override)
-                        .categorize_internal()?;
+                match mode {
+                    CopiedFileMode::Copy {
+                        executable_bit_override,
+                    } => {
+                        fs_util::copy(src, &dest).categorize_internal()?;
+                        if let Some(executable_bit_override) = executable_bit_override {
+                            fs_util::set_executable(&dest, executable_bit_override)
+                                .categorize_internal()?;
+                        }
+                    }
+                    CopiedFileMode::HardLinkReadOnly => {
+                        hard_link_read_only_file(&src, dest)?;
+                    }
                 }
             }
             Ok(())
@@ -183,7 +263,13 @@ where
                     .categorize_internal()
                     .is_err()
             {
-                fs_util::symlink(s.target().as_str(), dest).categorize_internal()?;
+                let target = match logical_context.as_ref() {
+                    Some((project_fs, logical_dest)) => {
+                        project_fs.resolve_symlink_target(logical_dest, s.target())
+                    }
+                    None => std::path::PathBuf::from(s.target().as_str()),
+                };
+                fs_util::symlink(target, dest).categorize_internal()?;
             }
             Ok(())
         }
@@ -198,4 +284,132 @@ where
             Ok(())
         }
     }
+}
+
+/// Hard-links a regular file onto the same filesystem after clearing its write permissions.
+fn hard_link_read_only_file(src: &AbsNormPath, dest: &AbsNormPath) -> bsmr_error::Result<()> {
+    let src_meta = fs_util::symlink_metadata(src).categorize_internal()?;
+    if !src_meta.file_type().is_file() {
+        return Err(HardLinkMaterializationError::NotRegularFile {
+            src: src.to_buf(),
+            dest: dest.to_buf(),
+        }
+        .into());
+    }
+
+    let dest_parent = dest
+        .parent()
+        .ok_or_else(|| HardLinkMaterializationError::MissingParent {
+            src: src.to_buf(),
+            dest: dest.to_buf(),
+        })?;
+    #[cfg(unix)]
+    {
+        let dest_parent_meta = fs_util::metadata(dest_parent).categorize_internal()?;
+        if src_meta.dev() != dest_parent_meta.dev() {
+            return Err(HardLinkMaterializationError::CrossDevice {
+                src: src.to_buf(),
+                dest: dest.to_buf(),
+            }
+            .into());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dest_parent;
+
+    // Strip write bits before linking so neither path can mutate the shared content-addressed inode.
+    #[cfg(unix)]
+    {
+        let mut perms = src_meta.permissions();
+        let mode = perms.mode();
+        let read_only = mode & !0o222;
+        if read_only != mode {
+            perms.set_mode(read_only);
+            fs_util::set_permissions(src, perms).categorize_internal()?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let mut perms = src_meta.permissions();
+        if !perms.readonly() {
+            perms.set_readonly(true);
+            fs_util::set_permissions(src, perms).categorize_internal()?;
+        }
+    }
+
+    fs_util::hard_link(src, dest).map_err(|err| classify_hard_link_error(err, src, dest))
+}
+
+/// Maps cross-device and unsupported hard-link I/O failures into typed errors.
+fn classify_hard_link_error(
+    err: IoError,
+    src: &AbsNormPath,
+    dest: &AbsNormPath,
+) -> bsmr_error::Error {
+    if let Some(io_err) = err.io_error() {
+        if is_cross_device_error(io_err) {
+            return HardLinkMaterializationError::CrossDevice {
+                src: src.to_buf(),
+                dest: dest.to_buf(),
+            }
+            .into();
+        }
+        if is_unsupported_hard_link_error(io_err) {
+            let IoErrorSource::Io(source) = err.inner_error() else {
+                unreachable!("io_error() returned Some only for IoErrorSource::Io");
+            };
+            return HardLinkMaterializationError::Unsupported {
+                src: src.to_buf(),
+                dest: dest.to_buf(),
+                source,
+            }
+            .into();
+        }
+    }
+    err.categorize_internal()
+}
+
+/// Returns whether an OS error indicates `src` and `dest` live on different filesystems.
+fn is_cross_device_error(err: &io::Error) -> bool {
+    if err.kind() == io::ErrorKind::CrossesDevices {
+        return true;
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if err.raw_os_error() == Some(nix::errno::Errno::EXDEV as i32) {
+        return true;
+    }
+    #[cfg(windows)]
+    if err.raw_os_error() == Some(17) {
+        // ERROR_NOT_SAME_DEVICE
+        return true;
+    }
+    false
+}
+
+/// Returns whether an OS error indicates the filesystem cannot create hard links here.
+fn is_unsupported_hard_link_error(err: &io::Error) -> bool {
+    if matches!(
+        err.kind(),
+        io::ErrorKind::Unsupported | io::ErrorKind::TooManyLinks
+    ) {
+        return true;
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Some(code) = err.raw_os_error() {
+        let errno = nix::errno::Errno::from_raw(code);
+        if errno == nix::errno::Errno::EOPNOTSUPP
+            || errno == nix::errno::Errno::ENOTSUP
+            || errno == nix::errno::Errno::ENOSYS
+            || errno == nix::errno::Errno::EPERM
+            || errno == nix::errno::Errno::EMLINK
+        {
+            return true;
+        }
+    }
+    #[cfg(windows)]
+    if matches!(err.raw_os_error(), Some(1 | 50 | 1142)) {
+        // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_TOO_MANY_LINKS
+        return true;
+    }
+    false
 }

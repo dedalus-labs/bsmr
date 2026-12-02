@@ -85,7 +85,7 @@ where
 
         router
             .serve_with_incoming_shutdown(incoming, async move {
-                let _ignored = recv.recv().await;
+                let _ = recv.recv().await;
             })
             .await
             .bsmr_error_context("Server exited with an error")?;

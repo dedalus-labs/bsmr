@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { timedExec } from "./exec.ts";
 
@@ -42,7 +42,9 @@ async function layer(phase: string) {
 	}
 	const result = JSON.parse(readFileSync(report, "utf8"));
 	assert.equal(result.success, true);
-	const metadata = JSON.parse(readFileSync(resolve(root, result.results["root//:layer"].outputs.DEFAULT[0]), "utf8"));
+	const outputPath: string = result.results["root//:layer"].outputs.DEFAULT[0];
+	assert.ok(isAbsolute(outputPath), `expected absolute build-report output path, got ${outputPath}`);
+	const metadata = JSON.parse(readFileSync(outputPath, "utf8"));
 	assert.match(metadata.digest, /^sha256:[a-f0-9]{64}$/);
 	assert.match(metadata.diff_id, /^sha256:[a-f0-9]{64}$/);
 	const log = await run(executable, ["log", "what-ran", "--trace-id", result.trace_id, "--format", "json"], options);
@@ -56,12 +58,12 @@ async function layer(phase: string) {
 }
 
 try {
-	assert.equal((await run(executable, ["--version"], { env })).stdout.trim(), `bsmr ${values["engine-version"]}`);
+	assert.match((await run(executable, ["--version"], { env })).stdout.trim(), new RegExp(`^bsmr ${values["engine-version"].replaceAll(".", "\\.")}(-dev\\+[0-9a-f]+(\\.dirty)?)?$`));
 	await run(executable, ["init"], options);
 	initialized = true;
 	if (!values["bundled-prelude"]) {
 		cpSync(resolve(prelude), join(root, "prelude"), { recursive: true });
-		writeFileSync(join(root, ".bsmr.local"), "[external_cells]\nprelude = disabled\n");
+		writeFileSync(join(root, ".bsmr"), readFileSync(join(root, ".bsmr"), "utf8") + "\n[external_cells]\nprelude = disabled\n");
 	}
 	cpSync(resolve(img), join(root, "img"));
 	cpSync(process.execPath, join(root, "node"));

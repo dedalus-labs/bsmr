@@ -40,7 +40,8 @@ with tempfile.TemporaryDirectory(prefix="bsmr-snapshot-") as temporary:
             artifacts = next(iter(configurations.values()))
             assert len(artifacts) == 1
             for path, artifact in artifacts.items():
-                output = root / path
+                output = Path(path)
+                assert output.is_absolute(), path
                 digest, size = artifact["digest"].split(":")
                 assert output.stat().st_size == int(size)
                 assert hashlib.sha256(output.read_bytes()).hexdigest() == digest
@@ -55,8 +56,8 @@ with tempfile.TemporaryDirectory(prefix="bsmr-snapshot-") as temporary:
         return data, digests
 
     try:
-        (root / "go.mod").write_text("module example.com/snapshot\n\ngo 1.26.0\n")
-        (root / "bsmr.component.toml").write_text("schema=1\nname='example'\n")
+        (root / "go.mod").write_text("module example.com/snapshot\n\ngo 1.26.0\ntoolchain go1.26.1\n")
+        (root / "bsmr.toml").write_text('version = "0.1.0"\n')
         for name, message in (("api", "api-v1"), ("worker", "worker")):
             (root / name).mkdir()
             (root / name / "main.go").write_text(f'package main\nimport "fmt"\nfunc main() {{ fmt.Println("{message}") }}\n')

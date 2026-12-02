@@ -44,10 +44,10 @@ use bsmr_cli_proto::HasClientContext;
 use bsmr_cli_proto::TestRequest;
 use bsmr_cli_proto::TestResponse;
 use bsmr_cli_proto::representative_config_flag;
+use bsmr_common::config::dice::HasConfigs;
+use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::dice::cells::HasCellResolver;
 use bsmr_common::events::HasEvents;
-use bsmr_common::legacy_configs::dice::HasLegacyConfigs;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
 use bsmr_common::liveliness_observer::LivelinessGuard;
 use bsmr_common::liveliness_observer::LivelinessObserver;
 use bsmr_common::liveliness_observer::LivelinessObserverExt;
@@ -99,7 +99,6 @@ use bsmr_server_ctx::partial_result_dispatcher::PartialResultDispatcher;
 use bsmr_server_ctx::template::ServerCommandTemplate;
 use bsmr_server_ctx::template::run_server_command;
 use bsmr_server_ctx::test_command::TEST_COMMAND;
-use bsmr_server_ctx::tpx_experiment_util::get_tpx_experiments;
 use bsmr_test_api::data::TestResult;
 use bsmr_test_api::data::TestStatus;
 use bsmr_test_api::protocol::TestExecutor;
@@ -357,7 +356,7 @@ async fn test(
     // Get the test runner from the config. Note that we use a different key from v1 since the API
     // is completely different, so there is not expectation that the same binary works for both.
     let test_executor_config = ctx
-        .get_legacy_config_property(
+        .get_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "test",
@@ -447,17 +446,7 @@ async fn test(
         .transpose()
         .bsmr_error_context("Invalid `duration`")?;
 
-    let project_root = server_ctx.project_root();
-    let tpx_experiments = get_tpx_experiments(ctx.dupe(), project_root).await?;
-
-    // Forward AI agent identity to TPX as run tags (e.g. ai_agent_id=claude_code).
-    #[allow(unused_mut)]
-    let mut extra_tpx_args: Vec<String> = Vec::new();
-    #[cfg(fbcode_build)]
-    extra_tpx_args.extend(ai_agent_tpx_args(&client_ctx.agent_context));
-
-    let mut test_executor_args = request.test_executor_args.clone();
-    test_executor_args.extend(extra_tpx_args);
+    let test_executor_args = request.test_executor_args.clone();
 
     let test_outcome = test_targets(
         ctx.dupe(),
@@ -480,7 +469,6 @@ async fn test(
         request.ignore_tests_attribute,
         request.build_default_info,
         request.build_run_info,
-        tpx_experiments,
     )
     .await?;
 
@@ -628,7 +616,6 @@ async fn test_targets(
     ignore_tests_attribute: bool,
     build_default_info: bool,
     build_run_info: bool,
-    tpx_experiments: StdBsmrHashSet<String>,
 ) -> bsmr_error::Result<TestOutcome> {
     let session = Arc::new(session);
 
@@ -647,16 +634,6 @@ async fn test_targets(
             "ignored".to_owned(),
         ];
         args.extend(external_runner_args);
-
-        if cfg!(fbcode_build) {
-            // Our OSS test runner does not support `--experiment` flags, so only pass these flags internally.
-            args.extend(
-                tpx_experiments
-                    .iter()
-                    .flat_map(|experiment| ["--experiment".to_owned(), experiment.to_owned()]),
-            );
-        }
-
         args
     };
 
@@ -685,7 +662,7 @@ async fn test_targets(
     let (test_status_sender, test_status_receiver) = mpsc::unbounded();
 
     let internal_test_timeout = ctx
-        .get_legacy_config_property(
+        .get_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "test",
@@ -698,7 +675,7 @@ async fn test_targets(
         .unwrap_or(Duration::from_secs(600));
 
     let internal_runner_config = InternalRunnerConfig::parse(
-        ctx.get_legacy_config_property(
+        ctx.get_config_property(
             cell_resolver.root_cell(),
             BsmrconfigKeyRef {
                 section: "test",
@@ -852,10 +829,12 @@ async fn test_targets(
     // - The executor had not reported end-of-tests. Assuming we didn't crash on our end (in which
     // case we're about to get this Err out of test_statuses), then this will ensure we don't wait
     // forever on the executor to notify us!
-    let _ignored = test_status_sender.unbounded_send(Err(bsmr_error::bsmr_error!(
-        ErrorTag::TestExecutor,
-        "Executor exited without reporting end-of-tests",
-    )));
+    drop(
+        test_status_sender.unbounded_send(Err(bsmr_error::bsmr_error!(
+            ErrorTag::TestExecutor,
+            "Executor exited without reporting end-of-tests",
+        ))),
+    );
 
     // TODO(bobyf, torozco) we can use cancellation handle here instead of liveliness observer
     let (build_target_result, executor_report) = test_server
@@ -1279,8 +1258,8 @@ impl<'a, 'e> TestDriver<'a, 'e> {
                             providers_label: test.unconfigured(),
                             modifiers: modifiers.dupe(),
                         },
-                        // Historically `skippable: false` is what we enforced here, perhaps that
-                        // should change.
+                        // Targets pulled in via a target's `tests` attribute fail on
+                        // incompatibility rather than being silently skipped.
                         skippable: false,
                         test_config_unification_rollout,
                         // Tenting is resolved per top-level target, not for targets
@@ -1421,7 +1400,6 @@ async fn build_target_result(
 ) -> bsmr_error::Result<(BuildTargetResult, FrozenProviderCollectionValue)> {
     // NOTE: We fail if we hit an incompatible target here. This can happen if we reach an
     // incompatible target via `tests = [...]`. This should perhaps change, but that's how it works
-    // in v1: https://fb.workplace.com/groups/bsmreng/posts/8520953297953210
     let providers = ctx
         .get()
         .get_providers(&label)
@@ -1854,51 +1832,13 @@ fn post_process_test_executor(s: &str) -> bsmr_error::Result<PathBuf> {
     }
 }
 
-/// Generates `--tags` TPX args from agent context entries.
-/// Tags exceeding 80 chars are silently dropped to avoid TPX failures
-/// (testinfra MAXIMUM_TAG_LENGTH = 80).
-#[cfg(any(fbcode_build, test))]
-fn ai_agent_tpx_args(agent_context: &[bsmr_data::AgentContextEntry]) -> Vec<String> {
-    use bsmr_data::AgentContextEntry;
-
-    const MAX_TAG_LEN: usize = 80;
-
-    let find = |key: &str| agent_context.iter().find(|e| e.key == key);
-
-    let Some(id_entry) = find(AgentContextEntry::KEY_ID) else {
-        return Vec::new();
-    };
-
-    let mut args = Vec::new();
-    let mut push_tag = |tag: String| {
-        if tag.len() <= MAX_TAG_LEN {
-            args.extend(["--tags".to_owned(), tag]);
-        }
-    };
-
-    push_tag("ai-agent".to_owned());
-    push_tag(format!("ai_agent_id={}", &id_entry.value));
-
-    if let Some(inv) = find(AgentContextEntry::KEY_INVOCATION_ID) {
-        let inv_id = inv
-            .value
-            .rsplit_once("_invocation_")
-            .map_or(inv.value.as_str(), |(_, uuid)| uuid);
-        push_tag(format!("ai_inv_id={}", inv_id));
-    }
-
-    args
-}
-
 #[cfg(test)]
 mod tests {
     use bsmr_cli_proto::RepresentativeConfigFlag;
     use bsmr_cli_proto::representative_config_flag;
-    use bsmr_data::AgentContextEntry;
 
     use crate::command::InternalRunnerConfig;
     use crate::command::TestLabelFiltering;
-    use crate::command::ai_agent_tpx_args;
     use crate::command::generate_config_entry_args;
 
     #[test]
@@ -2123,83 +2063,6 @@ mod tests {
         generate_config_entry_args(&mut args, &config_flags);
 
         assert_eq!(args, vec!["--config-entry", "config=key=value"]);
-    }
-
-    fn agent_entry(key: &str, value: &str) -> AgentContextEntry {
-        AgentContextEntry {
-            key: key.to_owned(),
-            value: value.to_owned(),
-        }
-    }
-
-    #[test]
-    fn test_ai_agent_tpx_args_claude_code() {
-        let ctx = vec![
-            agent_entry("id", "claude_code"),
-            agent_entry(
-                "invocation_id",
-                "claude_code_invocation_c9e892fa-148a-4494-8466-c1f44f1647d3",
-            ),
-        ];
-        assert_eq!(
-            ai_agent_tpx_args(&ctx),
-            vec![
-                "--tags",
-                "ai-agent",
-                "--tags",
-                "ai_agent_id=claude_code",
-                "--tags",
-                "ai_inv_id=c9e892fa-148a-4494-8466-c1f44f1647d3",
-            ]
-        );
-    }
-
-    #[test]
-    fn test_ai_agent_tpx_args_devmate() {
-        let ctx = vec![
-            agent_entry("id", "devmate_vscode"),
-            agent_entry(
-                "invocation_id",
-                "agent--38920caa-4558-45dd-bc90-b6abff501f8a",
-            ),
-        ];
-        let args = ai_agent_tpx_args(&ctx);
-        assert_eq!(
-            args,
-            vec![
-                "--tags",
-                "ai-agent",
-                "--tags",
-                "ai_agent_id=devmate_vscode",
-                "--tags",
-                "ai_inv_id=agent--38920caa-4558-45dd-bc90-b6abff501f8a",
-            ]
-        );
-    }
-
-    #[test]
-    fn test_ai_agent_tpx_args_no_invocation_id() {
-        let ctx = vec![agent_entry("id", "some_agent")];
-        assert_eq!(
-            ai_agent_tpx_args(&ctx),
-            vec!["--tags", "ai-agent", "--tags", "ai_agent_id=some_agent"]
-        );
-    }
-
-    #[test]
-    fn test_ai_agent_tpx_args_no_agent() {
-        let ctx = vec![agent_entry("intent", "build")];
-        let args = ai_agent_tpx_args(&ctx);
-        assert!(args.is_empty());
-    }
-
-    #[test]
-    fn test_ai_agent_tpx_args_tag_too_long() {
-        let long_name = "a".repeat(80); // ai_agent_id= is 14 chars + 80 = 94 > 80
-        let ctx = vec![agent_entry("id", &long_name)];
-        let args = ai_agent_tpx_args(&ctx);
-        // ai-agent (8 chars) is kept, ai_agent_id=aaa... (94 chars) is dropped
-        assert_eq!(args, vec!["--tags", "ai-agent"]);
     }
 
     #[test]

@@ -18,8 +18,6 @@ def _platforms(ctx):
         values = {},
     )
 
-    # This could be any Docker image.
-    # This one is Ubuntu 22.04 (i.e. its current LTS release): https://hub.docker.com/_/ubuntu
     image = "docker://ubuntu@sha256:b2175cd4cfdd5cdb1740b0e6ec6bbb4ea4892801c0ad5101a81f694152b6c559"
     platform = ExecutionPlatformInfo(
         label = ctx.label.raw_target(),
@@ -27,13 +25,14 @@ def _platforms(ctx):
         executor_config = CommandExecutorConfig(
             local_enabled = True,
             remote_enabled = True,
+            remote_cache_enabled = True,
             use_limited_hybrid = True,
             remote_execution_properties = {
+                "OSFamily": "linux",
                 "container-image": image,
             },
             remote_execution_use_case = "bsmr-default",
-            # TODO: Use output_paths
-            remote_output_paths = "strict",
+            remote_output_paths = "output_paths",
         ),
     )
 

@@ -43,7 +43,7 @@ files["app/src/main.rs"] += 'const _: &str = include_str!("../fixture/Cargo.toml
 
 /** Run the selected binary and count compiler invocations in its exact trace. */
 async function build(asset = "asset", ...args: string[]): Promise<string[]> {
-	const { stdout, stderr } = await run(binary, ["build", "app", "--show-full-json-output", "--console", "simple", ...args], options);
+	const { stdout, stderr } = await run(binary, ["build", "app", "--show-output=json", "--console", "simple", ...args], options);
 	const executable = Object.values(JSON.parse(stdout) as Record<string, string>)[0]!;
 	assert.equal((await run(executable, [], options)).stdout.trim(), `7:Example $(location :never):${asset}`);
 	const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];
@@ -62,19 +62,19 @@ try {
 	const lock = readFileSync(join(root, "Cargo.lock"));
 	await run(binary, ["init"], options);
 	cpSync(resolve(import.meta.dirname, "../../prelude"), join(root, "prelude"), { recursive: true });
-	writeFileSync(join(root, ".bsmr.local"), "[external_cells]\nprelude = disabled\n[bsmr]\ndefault_allow_cache_upload = true\n");
+	writeFileSync(join(root, ".bsmr"), readFileSync(join(root, ".bsmr"), "utf8") + "\n[external_cells]\nprelude = disabled\n[bsmr]\ndefault_allow_cache_upload = true\n");
 	const cold = await build();
 	assert.equal(cold.length, 2, "build must compile only app and its ordinary dependency");
 	assert.deepEqual(await build(), [], "unchanged build must execute no compiler actions");
 	writeFileSync(join(root, "unrelated/src/lib.rs"), 'compile_error!("still unrelated");\n');
 	assert.deepEqual(await build(), [], "unrelated edits must not replan or compile app");
-	const local = readFileSync(join(root, ".bsmr.local"), "utf8");
+	const bsmrConfig = readFileSync(join(root, ".bsmr"), "utf8");
 	const sharedInput = join(root, "unrelated/shared.txt");
 	writeFileSync(sharedInput, "shared");
 	writeFileSync(join(root, "app/src/main.rs"), files["app/src/main.rs"]!.replace("../data.txt", "../../unrelated/shared.txt"));
 	await assert.rejects(build("shared"), /couldn't read|No such file/);
 	await build("shared", "-c", 'rust.sources={"app":["unrelated/shared.txt"]}');
-	writeFileSync(join(root, ".bsmr.local"), local + '\n[rust]\nsources = {"app":["unrelated/shared.txt"]}\n');
+	writeFileSync(join(root, ".bsmr"), bsmrConfig + '\n[rust]\nsources = {"app":["unrelated/shared.txt"]}\n');
 	await build("shared");
 	await run(binary, ["test", "app", "--console", "simple"], options);
 	assert.deepEqual(await build("shared"), [], "declared extra sources must support warm reuse");
@@ -94,11 +94,11 @@ try {
 		"the source map must validate every package's path list",
 	);
 	for (const input of ["unrelated/missing.txt", "../outside.txt"]) {
-		writeFileSync(join(root, ".bsmr.local"), local + `\n[rust]\nsources = ${JSON.stringify({ app: [input] })}\n`);
+		writeFileSync(join(root, ".bsmr"), bsmrConfig + `\n[rust]\nsources = ${JSON.stringify({ app: [input] })}\n`);
 		await assert.rejects(build(), /extra source .* is not a declared workspace file/);
 	}
 	writeFileSync(join(root, "app/src/main.rs"), files["app/src/main.rs"]!);
-	writeFileSync(join(root, ".bsmr.local"), local);
+	writeFileSync(join(root, ".bsmr"), bsmrConfig);
 	await run(cargo, ["test", "--locked", "--offline", "-p", "app", "--bin", "app", "--target-dir", "target/reference", "--config", 'build.build-dir="target/reference"'], { ...options, env: { ...env, RUSTC: resolve(cargo, "../rustc") } });
 	await run(binary, ["test", "app", "--console", "simple"], options);
 	writeFileSync(join(root, "shared/src/lib.rs"), files["shared/src/lib.rs"]! + 'fn unused() {}\n');
@@ -119,7 +119,7 @@ try {
 	writeFileSync(join(literal, "src/main.rs"), 'fn main() { assert_eq!(file!(), "src/main.rs"); }');
 	writeFileSync(join(root, "Cargo.toml"), files["Cargo.toml"]!.replace("members=[", 'members=["literal$(path)/crate",'));
 	await run(cargo, ["generate-lockfile", "--offline"], { ...options, env: { ...env, RUSTC: resolve(cargo, "../rustc") } });
-	const literalBuild = await run(binary, ["build", "literal$(path)/crate:literal", "--show-full-json-output"], options);
+	const literalBuild = await run(binary, ["build", "literal$(path)/crate:literal", "--show-output=json"], options);
 	await run(Object.values(JSON.parse(literalBuild.stdout) as Record<string, string>)[0]!, [], options);
 	mkdirSync(join(root, "recipe"));
 	writeFileSync(join(root, "recipe/main.rs"), 'fn main() { assert_eq!(file!(), "display/src/main.rs"); print!("{}", include_str!("../data/value.txt")); }');
@@ -130,7 +130,7 @@ try {
 	].join("\n"));
 	for (const value of ["alpha", "beta", "alpha"]) {
 		writeFileSync(join(root, "recipe/value.txt"), value);
-		const result = await run(binary, ["build", "recipe:read", "--show-full-json-output"], options);
+		const result = await run(binary, ["build", "recipe:read", "--show-output=json"], options);
 		const executable = Object.values(JSON.parse(result.stdout) as Record<string, string>)[0]!;
 		assert.equal((await run(executable, [], options)).stdout, value);
 	}

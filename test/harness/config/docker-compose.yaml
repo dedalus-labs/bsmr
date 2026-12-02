@@ -1,0 +1,113 @@
+# ===----------------------------------------------------------------------===
+# Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
+# Defines the fault-injection harness topology: NativeLink, a Git server, a registry, three Bessemer clients, and one driver.
+
+services:
+  nativelink:
+    container_name: nativelink
+    hostname: nativelink
+    platform: linux/amd64
+    image: bsmr-harness-nativelink:latest
+    volumes:
+      - ./nativelink.json:/config/nativelink.json:ro
+      - nativelink_data:/var/lib/nativelink
+
+  gitserver:
+    container_name: gitserver
+    hostname: gitserver
+    platform: linux/amd64
+    image: bsmr-harness-gitserver:latest
+
+  registry:
+    container_name: registry
+    hostname: registry
+    platform: linux/amd64
+    image: bsmr-harness-registry:latest
+
+  client1:
+    container_name: client1
+    hostname: client1
+    platform: linux/amd64
+    image: bsmr-harness-client:latest
+    # Native Cargo build scripts and links run in Bubblewrap namespaces, which need these.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    environment:
+      CLIENT_NAME: client1
+      HOME: /var/lib/bsmr-client
+      BSMR_LOCAL_CACHE_DIR: /var/lib/bsmr-client/local-cache
+    volumes:
+      - clients:/clients
+
+  client2:
+    container_name: client2
+    hostname: client2
+    platform: linux/amd64
+    image: bsmr-harness-client:latest
+    # Native Cargo build scripts and links run in Bubblewrap namespaces, which need these.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    environment:
+      CLIENT_NAME: client2
+      HOME: /var/lib/bsmr-client
+      BSMR_LOCAL_CACHE_DIR: /var/lib/bsmr-client/local-cache
+    volumes:
+      - clients:/clients
+
+  client3:
+    container_name: client3
+    hostname: client3
+    platform: linux/amd64
+    image: bsmr-harness-client:latest
+    # Native Cargo build scripts and links run in Bubblewrap namespaces, which need these.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    environment:
+      CLIENT_NAME: client3
+      HOME: /var/lib/bsmr-client
+      BSMR_LOCAL_CACHE_DIR: /var/lib/bsmr-client/local-cache
+    volumes:
+      - clients:/clients
+
+  driver:
+    container_name: driver
+    hostname: driver
+    platform: linux/amd64
+    image: bsmr-harness-driver:latest
+    # Native Cargo build scripts and links run in Bubblewrap namespaces, which need these.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    environment:
+      CLIENTS: client1,client2,client3
+      NATIVELINK_HEALTH_URL: http://nativelink:50061/status
+      HOME: /var/lib/bsmr-driver
+      BSMR_LOCAL_CACHE_DIR: /var/lib/bsmr-driver/local-cache
+      EVENTUALLY_AFTER_SECS: ${EVENTUALLY_AFTER_SECS:-}
+      HARNESS_LOG_PATH: ${HARNESS_LOG_PATH:-}
+      HARNESS_START_TRIGGER: ${HARNESS_START_TRIGGER:-}
+      HARNESS_STOP_FAULTS: ${HARNESS_STOP_FAULTS:-}
+    volumes:
+      - clients:/clients
+
+volumes:
+  clients:
+  nativelink_data:

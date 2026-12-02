@@ -29,6 +29,7 @@ async function fixture(t: TestContext, program = 'mkdirSync("assets"); writeFile
 	const manifest = JSON.stringify({ scripts: { build: "pnpm run emit", emit: "node build.mjs" } });
 	await writeFile(join(source, "package.json"), manifest);
 	await writeFile(join(install, "package.json"), manifest);
+	await writeFile(join(install, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
 	await writeFile(join(source, "build.mjs"), `import { mkdirSync, writeFileSync, symlinkSync } from "node:fs";\n${program}`);
 	/** Invoke the runner with one explicit output contract. */
 	function run(outputs: Record<string, string> = { "cli.mjs": "file", assets: "directory" }, script = "build") {

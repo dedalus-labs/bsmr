@@ -94,7 +94,7 @@ const setup = (runner: Runner, iteration: number): RunnerConfig => {
 		root,
 		runner,
 	};
-	generateFixture(root, runner, repository, remoteCache, config.instance, `${runId}-cold-${iteration}`, mode);
+	generateFixture(root, runner, repository, remoteCache, config.instance, `${runId}-cold-${iteration}`, mode, hostGoVersion);
 	if (runner === "bsmr") {
 		execute(bsmr, ["go", "toolchain", "--version", hostGoVersion], root);
 		execute(bsmr, ["go", "sync", ...(mode === "cgo" ? ["--cgo"] : [])], root);
@@ -114,7 +114,7 @@ const setupRemoteHit = (runner: Runner, iteration: number, source: RunnerConfig,
 		root,
 		runner,
 	};
-	generateFixture(root, runner, repository, remoteCache, config.instance, `${runId}-cold-${runs}`, mode);
+	generateFixture(root, runner, repository, remoteCache, config.instance, `${runId}-cold-${runs}`, mode, hostGoVersion);
 	setExportedAbi(root, mode, abi, seed);
 	setDocumentation(root, `${runId}-${runs}`);
 	if (runner === "bsmr") {
@@ -225,7 +225,7 @@ const measure = (config: RunnerConfig, regime: string, iteration: number): Obser
 	const executionLog = join(logs, `${regime}-${iteration}-bazel-execution.json`);
 	rmSync(executionLog, { force: true });
 	const args = config.runner === "bsmr"
-		? ["--isolation-dir", "go-bench", "build", "-M", "all", ...applicationTargets, "--show-full-json-output", "--console=simple"]
+		? ["--isolation-dir", "go-bench", "build", "-M", "all", ...applicationTargets, "--show-output=json", "--console=simple"]
 		: [...bazelStartup(config), "build", ...applicationTargets, ...bazelCache(config), `--execution_log_json_file=${executionLog}`, "--color=no", "--curses=no", "--noshow_progress", "--show_result=0"];
 	const executable = config.runner === "bsmr" ? bsmr : bazel;
 	const start = performance.now();

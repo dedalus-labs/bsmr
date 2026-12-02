@@ -366,7 +366,7 @@ impl ExitResultVariant {
                         // No logging for those.
                     }
                     _ => {
-                        let _ignored = writeln!(io::stderr().lock(), "Command failed: {e:?}");
+                        drop(writeln!(io::stderr().lock(), "Command failed: {e:?}"));
                     }
                 }
 
@@ -377,7 +377,6 @@ impl ExitResultVariant {
         // Global destructors in C++ dependencies destroy global state,
         // while running background threads rely on this state.
         // So the result is non-reproducible crash of the bsmr client.
-        // https://fburl.com/7u7kizm7
         // So let's disable global destructors.
         // Global destructors are hard (if even possible) to do safely anyway.
 

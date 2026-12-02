@@ -132,7 +132,7 @@ impl DetailedAggregatedMetricsHandle {
             return;
         }
         if self.analysis_nodes_not_recorded.load(Ordering::Relaxed) {
-            let _ignored = bsmr_core::soft_error!(
+            drop(bsmr_core::soft_error!(
                 "detailed_aggregated_metrics_enabled_after_analysis",
                 bsmr_error!(
                     ErrorTag::Tier0,
@@ -140,7 +140,7 @@ impl DetailedAggregatedMetricsHandle {
                      already ran on this daemon; collected metrics may be incomplete for analyses \
                      reused from earlier commands. Enable the config on the daemon's first command."
                 )
-            );
+            ));
         }
         let _ = self
             .tracker

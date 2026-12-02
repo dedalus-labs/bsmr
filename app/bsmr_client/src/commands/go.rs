@@ -24,14 +24,25 @@ use bsmr_client_ctx::client_ctx::ClientCommandContext;
 use bsmr_client_ctx::common::BsmrArgMatches;
 use bsmr_common::argv::Argv;
 use bsmr_common::argv::SanitizedArgv;
-use bsmr_common::legacy_configs::cells::BsmrConfigBasedCells;
-use bsmr_common::legacy_configs::key::BsmrconfigKeyRef;
+use bsmr_common::config::cells::BsmrConfigBasedCells;
+use bsmr_common::config::key::BsmrconfigKeyRef;
+use bsmr_common::go_manifests::go_manifests_directory;
+use bsmr_common::go_manifests::module_index_path;
+use bsmr_common::go_manifests::resolve_pattern_dir;
+use bsmr_common::go_modules::inputs_fingerprint;
+use bsmr_common::native_toolchains::go_sdk_metadata_directory;
 use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
+use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 
+use crate::commands::go_graph::ExternalModuleContext;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_manifest::SyncMode;
+use crate::commands::go_manifest::SyncReport;
+use crate::commands::go_manifest::index_matches_inputs;
+use crate::commands::go_manifest::refuse_in_tree_manifests;
 use crate::commands::go_manifest::sync_manifests;
+use crate::commands::go_mod_cache;
 use crate::commands::go_toolchain;
 
 /// Native Go ecosystem commands.
@@ -54,11 +65,14 @@ enum GoSubcommand {
 /// Options controlling exact official Go SDK selection.
 #[derive(Debug, clap::Parser)]
 struct GoToolchainCommand {
-    /// Exact stable release to select and acquire.
+    /// Go module or workspace directory (defaults to the current directory).
+    module: Option<PathBuf>,
+
+    /// Require this version to match the exact Go pin in go.mod or go.work.
     #[clap(long)]
     version: Option<String>,
 
-    /// Update an existing lock to the latest stable release from go.dev.
+    /// Rejected: edit the Go pin in go.mod or go.work instead.
     #[clap(long, conflicts_with_all = ["check", "version"])]
     update: bool,
 
@@ -67,9 +81,68 @@ struct GoToolchainCommand {
     check: bool,
 }
 
+/// A supported Go source-selection target, independent of the SDK execution host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub(crate) enum GoTarget {
+    #[clap(name = "darwin/amd64")]
+    DarwinAmd64,
+    #[clap(name = "darwin/arm64")]
+    DarwinArm64,
+    #[clap(name = "linux/amd64")]
+    LinuxAmd64,
+    #[clap(name = "linux/arm64")]
+    LinuxArm64,
+}
+
+impl GoTarget {
+    /// Selects the Go target matching the current execution host.
+    fn host() -> Result<Self, GoCommandError> {
+        match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", "x86_64") => Ok(Self::DarwinAmd64),
+            ("macos", "aarch64") => Ok(Self::DarwinArm64),
+            ("linux", "x86_64") => Ok(Self::LinuxAmd64),
+            ("linux", "aarch64") => Ok(Self::LinuxArm64),
+            (os, arch) => Err(GoCommandError::UnsupportedTarget(format!("{os}/{arch}"))),
+        }
+    }
+
+    /// Returns the target names understood by the official Go SDK.
+    pub(crate) fn platform(self) -> (&'static str, &'static str) {
+        match self {
+            Self::DarwinAmd64 => ("darwin", "amd64"),
+            Self::DarwinArm64 => ("darwin", "arm64"),
+            Self::LinuxAmd64 => ("linux", "amd64"),
+            Self::LinuxArm64 => ("linux", "arm64"),
+        }
+    }
+
+    /// Constrains generated rules to the platform that selected their source files.
+    pub(crate) fn constraints(self) -> [String; 2] {
+        let os = match self {
+            Self::DarwinAmd64 | Self::DarwinArm64 => "macos",
+            Self::LinuxAmd64 | Self::LinuxArm64 => "linux",
+        };
+        let cpu = match self {
+            Self::DarwinAmd64 | Self::LinuxAmd64 => "x86_64",
+            Self::DarwinArm64 | Self::LinuxArm64 => "arm64",
+        };
+        [
+            format!("config//os/constraints:{os}"),
+            format!("config//cpu/constraints:{cpu}"),
+        ]
+    }
+}
+
 /// Options controlling deterministic Go package-graph synchronization.
 #[derive(Debug, clap::Parser)]
 struct GoSyncCommand {
+    /// Go module or workspace directory (defaults to the current directory).
+    module: Option<PathBuf>,
+
+    /// Target GOOS/GOARCH for package selection. Defaults to the SDK execution host.
+    #[clap(long, value_enum)]
+    target: Option<GoTarget>,
+
     /// Verify generated manifests and their ownership index without changing files.
     #[clap(long)]
     check: bool,
@@ -97,7 +170,7 @@ impl GoCommand {
         ctx.with_runtime(|ctx| async move {
             match self.command {
                 GoSubcommand::Toolchain(command) => configure_toolchain(command, &ctx).await,
-                GoSubcommand::Sync(command) => sync(command, &ctx),
+                GoSubcommand::Sync(command) => sync(command, &ctx).await,
             }
         })
     }
@@ -108,34 +181,45 @@ impl GoCommand {
     }
 }
 
-/// Pins or verifies the SDK lock and the acquisition beside the `toolchains//` package.
+/// Resolves the Go module or workspace directory from an optional path argument.
+fn resolve_module_dir(module: Option<&Path>, working_dir: &Path) -> PathBuf {
+    match module {
+        Some(path) if path.is_absolute() => path.to_owned(),
+        Some(path) => working_dir.join(path),
+        None => working_dir.to_owned(),
+    }
+}
+
+/// Records or verifies the pinned SDK's metadata; recording also materializes the archive.
+///
+/// Every flag check runs before the checkout changes, so a rejected request leaves
+/// earlier generated files in place.
 async fn configure_toolchain(
     command: GoToolchainCommand,
     ctx: &ClientCommandContext<'_>,
 ) -> bsmr_error::Result<()> {
-    let project_root = ctx.paths()?.project_root();
-    let root = project_root.root().as_path();
-    let toolchains = toolchains_directory(project_root).await?;
-    if command.check {
-        go_toolchain::reject_leftovers(root, &toolchains)?;
-    } else {
-        go_toolchain::remove_leftovers(root, &toolchains)?;
+    let module_dir =
+        resolve_module_dir(command.module.as_deref(), ctx.working_dir.path().as_path());
+    if command.update {
+        return Err(
+            go_toolchain::GoToolchainError::ImplicitUpdate(go_toolchain::pin_file_name(
+                &module_dir,
+            ))
+            .into(),
+        );
     }
-    let lock = go_toolchain::configure(
-        root,
-        command.version.as_deref(),
-        command.update,
-        command.check,
-    )
-    .await?;
-    if command.check {
-        go_toolchain::acquired_go(&toolchains, &lock)?;
-    } else {
-        go_toolchain::validate_acquisition_owners(&toolchains)?;
-        go_toolchain::create_toolchains_package(&toolchains)?;
-        let sdk = materialize_sdk_archive(root)?;
-        go_toolchain::install_sdk(&toolchains, &sdk, &lock)?;
+    let pinned = go_toolchain::module_pin(&module_dir)?;
+    if let Some(requested) = command.version.as_deref() {
+        go_toolchain::require_pin(&pinned, requested)?;
     }
+    let lock = if command.check {
+        go_toolchain::require_metadata(&go_sdk_metadata_directory()?, pinned.version())?
+    } else {
+        let lock =
+            go_toolchain::select_metadata(&go_sdk_metadata_directory()?, pinned.version()).await?;
+        go_toolchain::sdk_go(&materialize_sdk_archive(&module_dir)?, &lock)?;
+        lock
+    };
     bsmr_client_ctx::println!(
         "Go SDK {}: {}",
         if command.check { "verified" } else { "pinned" },
@@ -144,69 +228,279 @@ async fn configure_toolchain(
     Ok(())
 }
 
-/// Synchronizes the SDK graph into frontend-owned build manifests.
-fn sync(mut command: GoSyncCommand, ctx: &ClientCommandContext<'_>) -> bsmr_error::Result<()> {
-    command.tags.sort();
-    command.tags.dedup();
-    let buildfile = resolve_buildfile(command.buildfile.as_deref(), &command.tags, ctx)?;
-    let working_dir = ctx.working_dir.path().as_path();
-    let root = std::fs::canonicalize(working_dir).map_err(|error| GoCommandError::Io {
+/// Synchronizes one Go module's SDK graph into the checkout's state root.
+async fn sync_module(
+    module_dir: &Path,
+    tags: &[String],
+    cgo: bool,
+    target: GoTarget,
+    mode: SyncMode,
+    buildfile_override: Option<&str>,
+    ctx: &ClientCommandContext<'_>,
+) -> bsmr_error::Result<(usize, SyncReport)> {
+    let buildfile = resolve_buildfile(buildfile_override, tags, ctx)?;
+    let root = std::fs::canonicalize(module_dir).map_err(|error| GoCommandError::Io {
         operation: "canonicalize synchronization root",
-        path: working_dir.to_owned(),
+        path: module_dir.to_owned(),
         message: error.to_string(),
     })?;
     if !root.join("go.mod").is_file() && !root.join("go.work").is_file() {
         return Err(GoCommandError::NoModule(root).into());
     }
     let project_root = ctx.paths()?.project_root();
-    let toolchains = futures::executor::block_on(toolchains_directory(project_root))?;
-    go_toolchain::reject_leftovers(project_root.root().as_path(), &toolchains)?;
-    let lock = go_toolchain::read_lock(project_root.root().as_path())?;
-    let go = go_toolchain::acquired_go(&toolchains, &lock)?;
+    let pinned = go_toolchain::module_pin(&root)?;
+    // A check never writes, so it verifies the recorded pin. A write records the pin's official
+    // metadata on first use, the step `bsmr go toolchain` takes, so a fresh checkout builds.
+    let directory = go_sdk_metadata_directory()?;
+    let lock = match mode {
+        SyncMode::Check => go_toolchain::require_metadata(&directory, pinned.version())?,
+        SyncMode::Write => go_toolchain::select_metadata(&directory, pinned.version()).await?,
+    };
+    let host_target = GoTarget::host()?;
+    if cgo && target != host_target {
+        return Err(GoCommandError::CrossCgoTarget.into());
+    }
+    let sdk = materialize_sdk_archive(&root)?;
+    let go = go_toolchain::sdk_go(&sdk, &lock)?;
     let mut patterns = discover_patterns(&root)?;
     // Tool directives are part of the module's graph, so their packages are roots even
-    // when they live only in the vendor tree that directory discovery skips.
+    // when they live only in the vendor tree or external modules that directory discovery skips.
     if lock.supports_tool_directives()? {
         patterns.push("tool".to_owned());
     }
+    let vendored = root.join("vendor/modules.txt").is_file();
+    let scratch = tempfile::Builder::new()
+        .prefix("bsmr-go-list-")
+        .tempdir()
+        .map_err(|error| GoCommandError::Io {
+            operation: "create isolated Go metadata state",
+            path: std::env::temp_dir(),
+            message: error.to_string(),
+        })?;
+    let gomodcache = scratch.path().join("modules");
+    let verified = if vendored {
+        None
+    } else {
+        Some(go_mod_cache::prepare_verified_gomodcache(&root, &go, &gomodcache).await?)
+    };
     // An empty graph is a valid SDK answer: synchronization then retires every manifest it
     // owns. `go list` without patterns would list `.`, which fails in a root without Go files.
     let output = if patterns.is_empty() {
         Vec::new()
     } else {
-        run_go_list(&command, &root, &go, &patterns)?
+        run_go_list(
+            tags,
+            cgo,
+            target,
+            &root,
+            &go,
+            &patterns,
+            vendored,
+            scratch.path(),
+            &gomodcache,
+        )?
     };
-    let graph = GoGraph::from_go_list(&output, &root, &root_package(ctx)?)?;
+    let (cell_name, cell_root, module_rel) = module_cell_context(&root, project_root)?;
+    let scope = root
+        .strip_prefix(&cell_root)
+        .map_err(|_| GoCommandError::Io {
+            operation: "resolve module path within cell root",
+            path: root.clone(),
+            message: format!("not inside {}", cell_root.display()),
+        })?
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    let ext_ctx = verified.as_ref().map(|c| ExternalModuleContext {
+        module_scope: &scope,
+        go_sum: &c.go_sum,
+        zip_urls: &c.zip_urls,
+    });
+    let graph = GoGraph::from_go_list_with_modules(&output, &cell_root, "", ext_ctx.as_ref())?;
+    refuse_in_tree_manifests(&cell_root, &buildfile, &graph)?;
+    let state_dir = go_manifests_directory(project_root.root())?;
+    let fingerprint = inputs_fingerprint(&root)?;
+    let report = sync_manifests(
+        state_dir.as_path(),
+        &cell_name,
+        &module_rel,
+        &graph,
+        tags,
+        cgo,
+        target,
+        Some(&fingerprint),
+        mode,
+    )?;
+    Ok((graph.total_packages(), report))
+}
+
+/// Synchronizes the SDK graph into frontend-owned build manifests in the state root.
+async fn sync(
+    mut command: GoSyncCommand,
+    ctx: &ClientCommandContext<'_>,
+) -> bsmr_error::Result<()> {
+    command.tags.sort();
+    command.tags.dedup();
+    let module_dir =
+        resolve_module_dir(command.module.as_deref(), ctx.working_dir.path().as_path());
+    let target = command.target.unwrap_or(GoTarget::host()?);
     let mode = if command.check {
         SyncMode::Check
     } else {
         SyncMode::Write
     };
-    let report = sync_manifests(&root, &graph, &buildfile, &command.tags, command.cgo, mode)?;
+    let (packages, report) = sync_module(
+        &module_dir,
+        &command.tags,
+        command.cgo,
+        target,
+        mode,
+        command.buildfile.as_deref(),
+        ctx,
+    )
+    .await?;
     bsmr_client_ctx::println!(
         "Go graph: {} packages, {} manifests written, {} removed",
-        graph.packages().len(),
+        packages,
         report.written(),
         report.removed()
     )?;
     Ok(())
 }
 
-/// Resolves the directory of the package `toolchains//` names in the project configuration.
+/// Automatically synchronizes any unindexed Go module referenced by CLI target patterns.
 ///
-/// The locked Go toolchain targets join that package when it is evaluated and read the SDK and
-/// bootstrap wrapper from these package-relative directories. `bsmr init` aliases `toolchains`
-/// to the root cell, so this is the project root unless a project declares its own cell.
-pub(super) async fn toolchains_directory(
+/// Modules already indexed in `~/.bsmr/go-manifests/<key>/` return immediately after a single
+/// `stat`, keeping warm builds fast and preserving explicit `bsmr go sync --target` choices.
+pub(crate) async fn ensure_synced_for_patterns(
+    patterns: &[String],
+    ctx: &ClientCommandContext<'_>,
+) -> bsmr_error::Result<()> {
+    if patterns.is_empty()
+        || patterns
+            .iter()
+            .all(|p| p.starts_with("toolchains//") || p.starts_with("prelude//"))
+    {
+        return Ok(());
+    }
+    // Commands invoked outside a Bessemer project root have no checkout state to sync.
+    let Ok(paths) = ctx.paths() else {
+        return Ok(());
+    };
+    let project_root = paths.project_root();
+    let cells = futures::executor::block_on(BsmrConfigBasedCells::parse_with_config_args(
+        project_root,
+        &[],
+    ))?;
+    let state_dir = go_manifests_directory(project_root.root())?;
+    let mut modules: BTreeMap<PathBuf, bool> = BTreeMap::new();
+    for pattern in patterns {
+        let Some((proj_rel, is_recursive)) =
+            resolve_pattern_dir(pattern, &paths.roots.cwd, &cells.cell_resolver)?
+        else {
+            continue;
+        };
+        let candidate = project_root.resolve(&proj_rel);
+        if !candidate.as_path().is_dir() {
+            continue;
+        }
+        let required = is_recursive || !candidate.as_path().join("BUILD.bsmr").is_file();
+        if let Some(module_root) = bsmr_common::native_toolchains::enclosing_go_module(
+            candidate.as_path(),
+            project_root.root().as_path(),
+        ) {
+            modules
+                .entry(module_root)
+                .and_modify(|existing| *existing |= required)
+                .or_insert(required);
+        }
+    }
+    if modules.is_empty() {
+        return Ok(());
+    }
+    let host_target = GoTarget::host()?;
+    for (module_root, required) in modules {
+        let rel = module_root
+            .strip_prefix(project_root.root().as_path())
+            .map_err(|_| GoCommandError::Io {
+                operation: "resolve module path within project root",
+                path: module_root.clone(),
+                message: format!("not inside {}", project_root.root().display()),
+            })?;
+        let module_rel = rel
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        let index_path = module_index_path(state_dir.as_path(), &module_rel);
+        let fingerprint = inputs_fingerprint(&module_root)?;
+        if index_matches_inputs(&index_path, &fingerprint)? {
+            continue;
+        }
+        let pinned = match go_toolchain::module_pin(&module_root) {
+            Ok(pinned) => pinned,
+            Err(go_toolchain::GoToolchainError::ModulePin(_)) => continue,
+            Err(_) if !required => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if !required
+            && go_toolchain::require_metadata(&go_sdk_metadata_directory()?, pinned.version())
+                .is_err()
+        {
+            continue;
+        }
+        sync_module(
+            &module_root,
+            &[],
+            false,
+            host_target,
+            SyncMode::Write,
+            None,
+            ctx,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Resolves the cell name, canonical cell root, and project-relative module path for `module_root`.
+fn module_cell_context(
+    module_root: &Path,
     project_root: &ProjectRoot,
-) -> bsmr_error::Result<PathBuf> {
-    let cells = BsmrConfigBasedCells::parse_with_config_args(project_root, &[]).await?;
-    let resolver = &cells.cell_resolver;
-    let cell = resolver
-        .root_cell_cell_alias_resolver()
-        .resolve("toolchains")?;
-    let path = resolver.get(cell)?.path().as_project_relative_path();
-    Ok(project_root.resolve(path).into_path_buf())
+) -> bsmr_error::Result<(String, PathBuf, String)> {
+    let canonical_project =
+        fs::canonicalize(project_root.root().as_path()).map_err(|error| GoCommandError::Io {
+            operation: "canonicalize project root",
+            path: project_root.root().as_path().to_owned(),
+            message: error.to_string(),
+        })?;
+    let rel = module_root
+        .strip_prefix(&canonical_project)
+        .map_err(|_| GoCommandError::Io {
+            operation: "resolve module path within project root",
+            path: module_root.to_owned(),
+            message: format!("not inside {}", canonical_project.display()),
+        })?;
+    let module_rel = rel
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    let cells = futures::executor::block_on(BsmrConfigBasedCells::parse_with_config_args(
+        project_root,
+        &[],
+    ))?;
+    let proj_rel = ProjectRelativePathBuf::try_from(module_rel.clone())?;
+    let cell = cells.cell_resolver.find(&proj_rel);
+    let cell_path = cells
+        .cell_resolver
+        .get(cell)?
+        .path()
+        .as_project_relative_path();
+    let cell_root =
+        fs::canonicalize(project_root.resolve(cell_path).as_path()).map_err(|error| {
+            GoCommandError::Io {
+                operation: "canonicalize cell root",
+                path: project_root.resolve(cell_path).into_path_buf(),
+                message: error.to_string(),
+            }
+        })?;
+    Ok((cell.as_str().to_owned(), cell_root, module_rel))
 }
 
 /// Resolves the generator destination from the active cell configuration.
@@ -243,17 +537,6 @@ fn resolve_buildfile(
             property: "name",
         })?,
     )?)
-}
-
-/// Returns the working directory's package path within its cell, where generated labels start.
-fn root_package(ctx: &ClientCommandContext<'_>) -> bsmr_error::Result<String> {
-    let paths = ctx.paths()?;
-    let cells = futures::executor::block_on(BsmrConfigBasedCells::parse_with_config_args(
-        paths.project_root(),
-        &[],
-    ))?;
-    let package = cells.cell_resolver.get_cell_path(&paths.roots.cwd);
-    Ok(package.path().as_str().to_owned())
 }
 
 /// Requires every graph-selection tag to exist in Bessemer's configuration space.
@@ -294,59 +577,69 @@ pub(super) fn select_buildfile(
 
 /// Runs the exact Go SDK in offline, non-auto-upgrading mode.
 fn run_go_list(
-    command: &GoSyncCommand,
+    tags: &[String],
+    cgo: bool,
+    target: GoTarget,
     root: &Path,
     go: &Path,
     patterns: &[String],
+    vendored: bool,
+    scratch: &Path,
+    gomodcache: &Path,
 ) -> Result<Vec<u8>, GoCommandError> {
-    let scratch = tempfile::Builder::new()
-        .prefix("bsmr-go-list-")
-        .tempdir()
-        .map_err(|error| GoCommandError::Io {
-            operation: "create isolated Go metadata state",
-            path: std::env::temp_dir(),
-            message: error.to_string(),
-        })?;
     let mut process = Command::new(go);
     process.args(["list", "-deps", "-json", "-test"]);
-    process.arg(if root.join("vendor/modules.txt").is_file() {
+    process.arg(if vendored {
         "-mod=vendor"
     } else {
         "-mod=readonly"
     });
-    if !command.tags.is_empty() {
-        process.args(["-tags", &command.tags.join(",")]);
+    if !tags.is_empty() {
+        process.args(["-tags", &tags.join(",")]);
     }
     process.args(patterns);
+    let (os, arch) = target.platform();
     process
         .current_dir(root)
         .env_clear()
-        .env("CGO_ENABLED", if command.cgo { "1" } else { "0" })
-        .env("GOCACHE", scratch.path().join("cache"))
+        .env("CGO_ENABLED", if cgo { "1" } else { "0" })
+        .env("GOOS", os)
+        .env("GOARCH", arch)
+        .env("GOCACHE", scratch.join("cache"))
         .env("GOENV", "off")
         .env("GOFLAGS", "")
-        .env("GOMODCACHE", scratch.path().join("modules"))
-        .env("GOPATH", scratch.path().join("gopath"))
+        .env("GOMODCACHE", gomodcache)
+        .env("GOPATH", scratch.join("gopath"))
         .env("GOPROXY", "off")
         .env("GOSUMDB", "off")
         .env("GOTOOLCHAIN", "local")
         .env("GOWORK", go_work(root))
-        .env("TMPDIR", scratch.path());
+        .env("TMPDIR", scratch);
     let output = process.output().map_err(|error| GoCommandError::Spawn {
         executable: go.to_owned(),
         message: error.to_string(),
     })?;
     if !output.status.success() {
+        let mut stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        if !vendored
+            && (stderr.contains("missing go.sum entry")
+                || stderr.contains("module lookup disabled by GOPROXY=off"))
+        {
+            stderr.push_str(&format!(
+                "\nhint: a required Go module is missing from go.sum; run `go mod tidy` in `{}`",
+                root.display()
+            ));
+        }
         return Err(GoCommandError::GoList {
             executable: go.to_owned(),
             status: output.status.code(),
-            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            stderr,
         });
     }
     Ok(output.stdout)
 }
 
-/// Materializes the selected official archive during the explicit acquisition command.
+/// Materializes the locked official archive, which the build verifies against the lock.
 fn materialize_sdk_archive(root: &Path) -> Result<PathBuf, GoCommandError> {
     let executable =
         std::env::current_exe().map_err(|error| GoCommandError::CurrentExecutable {
@@ -356,7 +649,7 @@ fn materialize_sdk_archive(root: &Path) -> Result<PathBuf, GoCommandError> {
         .args([
             "build",
             "toolchains//:go_sdk_archive",
-            "--show-full-json-output",
+            "--show-output=json",
             "--console=none",
         ])
         .current_dir(root)
@@ -366,9 +659,13 @@ fn materialize_sdk_archive(root: &Path) -> Result<PathBuf, GoCommandError> {
             message: error.to_string(),
         })?;
     if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        if stderr.contains("Unknown target `go_sdk_archive`") {
+            return Err(GoCommandError::MissingToolchainTarget);
+        }
         return Err(GoCommandError::SdkBuild {
             status: output.status,
-            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            stderr,
         });
     }
     parse_sdk_output(&output.stdout)
@@ -493,6 +790,10 @@ fn validate_buildfile(buildfile: &str) -> Result<(), GoCommandError> {
 #[derive(Debug, bsmr_error::Error)]
 #[bsmr(tag = Input)]
 pub(super) enum GoCommandError {
+    #[error("unsupported Go synchronization target: {0}")]
+    UnsupportedTarget(String),
+    #[error("Go synchronization with --cgo requires the SDK execution host target")]
+    CrossCgoTarget,
     #[error("Go synchronization root `{0:?}` has neither go.mod nor go.work")]
     NoModule(PathBuf),
     #[error("Go synchronization root contains a non-UTF-8 entry `{0:?}`")]
@@ -518,6 +819,10 @@ pub(super) enum GoCommandError {
     },
     #[error("failed to resolve the Bessemer executable: {message}")]
     CurrentExecutable { message: String },
+    #[error(
+        "Go toolchain target `toolchains//:go_sdk_archive` is not defined in the active project root; run `bsmr init` in this Go module directory or configure the Go toolchain in the root `.bsmr` project"
+    )]
+    MissingToolchainTarget,
     #[error("failed to materialize the locked Go SDK ({status}): {stderr}")]
     SdkBuild { status: ExitStatus, stderr: String },
     #[error("Bessemer emitted no unique output for `toolchains//:go_sdk_archive`")]

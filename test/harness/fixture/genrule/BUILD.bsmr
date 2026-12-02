@@ -1,0 +1,33 @@
+# ===----------------------------------------------------------------------===
+# Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
+# Declares a three-stage genrule chain mixing remote execution, local cache upload, and binary execution.
+
+genrule(
+    name = "stage1",
+    srcs = ["seed.txt"],
+    out = "stage1.txt",
+    cmd = 'awk \'{ for (i = 0; i < 64; i++) print i ":" $0 }\' "$SRCDIR/seed.txt" > "$OUT"',
+    visibility = ["PUBLIC"],
+)
+
+# Runs locally with cache uploads enabled and produces a >64 KiB payload to exercise ByteStream upload/download.
+genrule(
+    name = "stage2",
+    srcs = [":stage1"],
+    out = "stage2.blob",
+    labels = ["bsmr_test_local_exec"],
+    cmd = 'python3 -c \'import hashlib, pathlib, sys; data = pathlib.Path(sys.argv[1]).read_bytes(); h = hashlib.sha256(data).hexdigest(); line = (h + "\\n").encode(); pathlib.Path(sys.argv[2]).write_bytes(line * 2048)\' "$SRCDIR/stage1.txt" "$OUT"',
+    visibility = ["PUBLIC"],
+)
+
+# Consumes the compiled Rust and Go binaries plus stage2 to produce one deterministic manifest.
+genrule(
+    name = "stage3",
+    srcs = [":stage2"],
+    out = "report.txt",
+    cmd = '{ $(exe //rust:app); $(exe //go:app); sha256sum "$SRCDIR/stage2.blob" | awk \'{print "blob:" $1}\'; } > "$OUT"',
+    visibility = ["PUBLIC"],
+)

@@ -84,7 +84,7 @@ impl ForkserverCommand {
 
         #[cfg(not(unix))]
         {
-            let _ignored = log_reload_handle;
+            drop(log_reload_handle);
             ExitResult::bail("The forkserver is only available on UNIX")
         }
     }

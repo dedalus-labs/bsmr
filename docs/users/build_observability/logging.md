@@ -8,9 +8,6 @@ title: Logging
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly } from 'docusaurus-plugin-internaldocs-fb/internal';
-
 Bessemer produces detailed event logs for each invocation, which follow a schema
 outlined in `app/bsmr_data/data.proto` in the bsmr parent directory. The event
 logs that Bessemer produces automatically are always in protobuf zstd-compressed
@@ -151,13 +148,6 @@ bsmr log show --trace-id <UUID>
 ```sh
 bsmr log show --recent <NUMBER>
 ```
-
-<FbInternalOnly>
-
-You can also download the logs locally from Bessemer UI. The logs will be
-downloaded from Manifold in protobuf zstd-compressed format, and you can view
-them in JSONL format by passing the path into `bsmr log show`.
-</FbInternalOnly>
 
 The JSON schema is derived from the protobuf types, and the log itself could be
 quite large. [jq](https://jqlang.github.io/jq/) can be useful to find specific

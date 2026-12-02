@@ -7,8 +7,6 @@
 load("@root//tests/prelude:py_assertion.bzl", "py_assertion")
 load("@bsmr_build//rules:selects.bzl", "selects")
 
-oncall("build_infra")
-
 prelude = native
 
 # Test to verify that relative paths in args actually work

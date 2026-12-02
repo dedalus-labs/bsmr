@@ -43,15 +43,15 @@ def main():
     original_cwd = args.cwd.resolve()
     interim_cwd = Path.cwd().resolve()
     if original_cwd.is_relative_to(interim_cwd):
-        interim_cwd = interim_cwd.relative_to(original_cwd, walk_up=True)
+        interim_cwd = Path(os.path.relpath(interim_cwd, original_cwd))
 
     placeholder = "\\${..}\\" if os.name == "nt" else "${..}/"
     cc = [arg.replace(placeholder, f"{interim_cwd}{os.sep}") for arg in args.cc]
 
     # TODO: figure out where this comes from and why it doesn't work
     #   Action failed: bsmr_build//third-party/rust/vendor/aws-lc-sys:0.37-build-script-main-run (buildscript)
-    #   COMPILER: bsmr-out/default/art/fbsource/220d36cb84017ab6/third-party/rust/vendor/aws-lc-sys/__0.37-build-script-main-run__/__cc_shim.sh
-    #   ARGS: ["-Wall", "-Wextra", "-gdwarf-5", "-fembed-bitcode=off", "bsmr-out/default/art/fbsource/220d36cb84017ab6/third-party/rust/vendor/aws-lc-sys/__0.37-build-script-main-run__/cwd/aws-lc/tests/compiler_features_tests/memcmp_invalid_stripped_check.c", "-Wno-unused-parameter", "-o", "bsmr-out/default/art/fbsource/220d36cb84017ab6/third-party/rust/vendor/aws-lc-sys/__0.37-build-script-main-run__/OUT_DIR/memcmp_invalid_stripped_check"]
+    #   COMPILER: bsmr-out/default/art/root/220d36cb84017ab6/third-party/rust/vendor/aws-lc-sys/__0.37-build-script-main-run__/__cc_shim.sh
+    #   ARGS: ["-Wall", "-Wextra", "-gdwarf-5", "-fembed-bitcode=off", "bsmr-out/default/art/root/220d36cb84017ab6/third-party/rust/vendor/aws-lc-sys/__0.37-build-script-main-run__/cwd/aws-lc/tests/compiler_features_tests/memcmp_invalid_stripped_check.c", "-Wno-unused-parameter", "-o", "bsmr-out/default/art/root/220d36cb84017ab6/third-party/rust/vendor/aws-lc-sys/__0.37-build-script-main-run__/OUT_DIR/memcmp_invalid_stripped_check"]
     #   ERROR: ld.lld: error: unable to find library -lomp
     #   OUTPUT: Failed to compile memcmp_invalid_stripped_check
     cc = list(filter(lambda arg: arg != "-Wl,-lomp", cc))
@@ -59,7 +59,7 @@ def main():
     # TODO: figure out why this flag passes `is_flag_supported` and is then rejected by the assembler.
     #
     #   Action failed: bsmr_build//third-party/rust/vendor/aws-lc-sys:0.42-build (buildscript)
-    #   clang: error: unsupported argument '--debug-prefix-map=/re_cwd/bsmr-out/default/art/fbsource/third-party/rust/vendor/aws-lc-sys/__0.42-build__/output_artifacts/cwd=' to option '-Wa,'
+    #   clang: error: unsupported argument '--debug-prefix-map=/re_cwd/bsmr-out/default/art/root/third-party/rust/vendor/aws-lc-sys/__0.42-build__/output_artifacts/cwd=' to option '-Wa,'
     #
     # The relevant code in third-party/rust/vendor/aws-lc-sys-0.42.0/builder/cc_builder.rs is:
     #

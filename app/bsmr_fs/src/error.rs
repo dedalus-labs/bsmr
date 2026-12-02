@@ -78,17 +78,6 @@ impl IoError {
         self
     }
 
-    /// Set the is_eden flag if provided path is on an eden fs
-    #[cfg(fbcode_build)]
-    pub fn check_eden(mut self, path: &AbsPath) -> Self {
-        self.is_eden |= path
-            .parent()
-            .and_then(|p| detect_eden::is_eden(p.to_path_buf()).ok())
-            .unwrap_or(false);
-        self
-    }
-
-    #[cfg(not(fbcode_build))]
     pub fn check_eden(self, _path: &AbsPath) -> Self {
         self
     }
@@ -100,6 +89,14 @@ impl IoError {
     pub fn io_error_kind(&self) -> Option<io::ErrorKind> {
         match &self.source {
             IoErrorSource::Io(e) => Some(e.kind()),
+            IoErrorSource::Internal(_) => None,
+        }
+    }
+
+    /// Returns the underlying `std::io::Error`, if this error originated from OS I/O.
+    pub fn io_error(&self) -> Option<&io::Error> {
+        match &self.source {
+            IoErrorSource::Io(e) => Some(e),
             IoErrorSource::Internal(_) => None,
         }
     }

@@ -7,8 +7,6 @@
 
 load("@bsmr_build//rules:rust.bzl", "rust_library")
 
-oncall("build_infra")
-
 rust_library(
     name = "bsmr_execute_impl",
     srcs = glob(
@@ -89,8 +87,6 @@ rust_library(
             "bsmr_build//third-party/rust:nix",
             "root//app/bsmr_forkserver:bsmr_forkserver",
             "root//app/bsmr_forkserver_proto:bsmr_forkserver_proto",
-            # @oss-disable[end= ]: "//common/rust/shed/hostcaps:hostcaps",
-            # @oss-disable[end= ]: "//justknobs/rust:justknobs",
         ],
         "ovr_config//os:macos": [
             "bsmr_build//third-party/rust:nix",

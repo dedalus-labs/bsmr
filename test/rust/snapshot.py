@@ -37,7 +37,7 @@ def qualify(binary: str, root: Path, *, preserve: bool) -> None:
     initialized = run(root, binary, "init")
     assert initialized.returncode == 0, initialized.stderr
     try:
-        built = run(root, binary, "build", "//:tree", "--show-full-json-output")
+        built = run(root, binary, "build", "//:tree", "--show-output=json")
         assert built.returncode == 0, built.stderr
         outputs = json.loads(built.stdout)
         tree = root / next(iter(outputs.values())) / "pkg"

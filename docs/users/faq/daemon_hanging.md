@@ -8,10 +8,6 @@ title: Why is Bessemer hanging?
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- ===----------------------------------------------------------------------=== -->
 
-
-import { FbInternalOnly, OssOnly } from
-'docusaurus-plugin-internaldocs-fb/internal';
-
 Let's look at how to troubleshoot when bsmr hangs, i.e. it just sits there
 saying "Jobs: In progress: 0, ..." but it’s not finishing...
 
@@ -42,14 +38,13 @@ same thing.
 Note that a stack trace tells you what the process is doing at a point in time,
 so don’t just look at the very last frame and call it the culprit. Instead, look
 at the stack as a whole. If you need more perspective, use a sampling profiler
-<FbInternalOnly>(strobeclient run --pid $PID)</FbInternalOnly>. You can also
+. You can also
 just grab stack traces at a few points in time and see if they look similar:
 this is exactly what a sampling profiler does, albeit at a higher frequency.
 
 ### Interpreting the stack trace
 
-Let's consider an example user report <FbInternalOnly>( see
-[here](https://fb.workplace.com/groups/bsmrusers/permalink/3232782826978076/))</FbInternalOnly>
+Let's consider an example user report
 with the following stack trace:
 
 ```
@@ -75,12 +70,10 @@ feedback, the console says nothing is happening.
 which resolved the issue. But, of course, that’s not always possible. If the
 easy fix hadn't been available, we’d be at a dead end, so what do we do next?
 
-**A harder fix**: If it is not clear what the root-cause is, <OssOnly>you can
-bisect</OssOnly><FbInternalOnly>[you can bisect](users/faq/how_to_bisect.fb.md)</FbInternalOnly>:
+**A harder fix**: If it is not clear what the root-cause is, you can
+bisect:
 i.e. do a binary search across commits for the commit that introduced a given
-breakage/perf degradation. <FbInternalOnly> Thanks to the fact that we enforce a
-linear history, bisecting is pretty straightforward in
-`fbsource`.</FbInternalOnly> Then, once you identify their commit that caused
+breakage/perf degradation. Then, once you identify their commit that caused
 breakage, investigate what caused the issue.
 
 ## How to debug a “doing nothing” hang

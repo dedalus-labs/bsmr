@@ -178,7 +178,7 @@ def main() -> None:
                 "//:" + target,
                 "--console",
                 "simple",
-                "--show-full-json-output",
+                "--show-output=json",
                 *(["--sandbox"] if sandbox else []),
                 cwd=cwd,
             )
@@ -216,9 +216,8 @@ def main() -> None:
 
         initialized = run("init")
         assert initialized.returncode == 0, initialized.stderr
-        (root / ".bsmr.local").write_text(
-            f"[sandbox]\nbackend = namespace\nruntime = {manifest}\n"
-        )
+        with (root / ".bsmr").open("a") as config:
+            config.write(f"\n[sandbox]\nbackend = namespace\nruntime = {manifest}\n")
         (root / "input").mkdir()
         (root / "input/value").write_text("7")
         (root / "input/link").symlink_to("value")
@@ -281,7 +280,7 @@ def main() -> None:
                     assert (output(build("runtime")) / "result").read_text() == value
                 print("  ok  runtime-content invalidation", flush=True)
 
-                shared = run("build", "//:declared", "//:shared", "--sandbox", "-j", "2", "--show-full-json-output", "--console", "simple")
+                shared = run("build", "//:declared", "//:shared", "--sandbox", "-j", "2", "--show-output=json", "--console", "simple")
                 assert shared.returncode == 0, shared.stderr
                 outputs = json.loads(shared.stdout)
                 assert len(outputs) == 2
@@ -339,12 +338,20 @@ def main() -> None:
                         stderr=subprocess.PIPE,
                         text=True,
                     ) as process:
+                        output_root = Path(
+                            subprocess.check_output(
+                                [str(binary), "--isolation-dir", isolation, "root", "--kind", "output"],
+                                cwd=root,
+                                env=env,
+                                text=True,
+                            ).strip()
+                        )
                         deadline = time.monotonic() + 10
                         heartbeats: list[Path] = []
                         while time.monotonic() < deadline and process.poll() is None:
                             heartbeats = list(
-                                root.glob(
-                                    "bsmr-out/**/.bsmr-namespace-*/outputs/**/heartbeat"
+                                output_root.glob(
+                                    "**/.bsmr-namespace-*/outputs/**/heartbeat"
                                 )
                             )
                             if heartbeats:

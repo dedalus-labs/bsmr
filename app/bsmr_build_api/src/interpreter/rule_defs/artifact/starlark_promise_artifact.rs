@@ -263,7 +263,7 @@ impl<'v> StarlarkInputArtifactLike<'v> for StarlarkPromiseArtifact {
         &'v self,
         artifacts: UnpackList<ValueAsInputArtifactLike<'v>>,
     ) -> bsmr_error::Result<EitherStarlarkInputArtifact<'v>> {
-        let _unused = artifacts;
+        drop(artifacts);
         Err(PromiseArtifactError::CannotAddAssociatedArtifacts.into())
     }
 }

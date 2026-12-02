@@ -51,29 +51,38 @@ pub(crate) fn analysis_actions_methods_download(methods: &mut MethodsBuilder) {
     /// Downloads a URL to an output (filename as string or output artifact). The file at the URL
     /// must have the given sha1 or the command will fail. The optional parameter is_executable
     /// indicates whether the resulting file should be marked with executable permissions.
-    /// (Meta-internal) The optional parameter vpnless_url indicates a url from which this resource
-    /// can be downloaded off VPN; this has the same restrictions as `url` above.
     fn download_file<'v>(
         this: &AnalysisActions<'v>,
         #[starlark(require = pos)] output: OutputArtifactArg<'v>,
         #[starlark(require = pos)] url: &str,
-        #[starlark(require = named, default = NoneOr::None)] vpnless_url: NoneOr<&str>,
         #[starlark(require = named, default = NoneOr::None)] sha1: NoneOr<&str>,
         #[starlark(require = named, default = NoneOr::None)] sha256: NoneOr<&str>,
+        #[starlark(require = named, default = NoneOr::None)] go_h1: NoneOr<&str>,
+        #[starlark(require = named, default = NoneOr::None)] extract_zip_prefix: NoneOr<&str>,
         #[starlark(require = named, default = NoneOr::None)] size_bytes: NoneOr<u64>,
         #[starlark(require = named, default = false)] is_executable: bool,
         #[starlark(require = named, default = NoneOr::None)] has_content_based_path: NoneOr<bool>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> starlark::Result<ValueTyped<'v, StarlarkDeclaredArtifact<'v>>> {
         let mut this = this.state()?;
+        let extract_zip_prefix = extract_zip_prefix.into_option().map(Arc::<str>::from);
+        let output_type = if extract_zip_prefix.is_some() {
+            OutputType::Directory
+        } else {
+            OutputType::File
+        };
         let (declaration, output_artifact) = this.get_or_declare_output(
             eval,
             output,
-            OutputType::File,
+            output_type,
             has_content_based_path.into_option(),
         )?;
 
-        let checksum = Checksum::new(sha1.into_option(), sha256.into_option())?;
+        let checksum = Checksum::from_options(
+            sha1.into_option(),
+            sha256.into_option(),
+            go_h1.into_option(),
+        )?;
 
         this.register_action(
             bsmr_indexset![output_artifact],
@@ -81,8 +90,8 @@ pub(crate) fn analysis_actions_methods_download(methods: &mut MethodsBuilder) {
                 checksum,
                 size_bytes.into_option(),
                 Arc::from(url),
-                vpnless_url.into_option().map(Arc::from),
                 is_executable,
+                extract_zip_prefix,
             ),
             None,
             None,
@@ -101,9 +110,9 @@ pub(crate) fn analysis_actions_methods_download(methods: &mut MethodsBuilder) {
     /// * `is_executable`: indicates the resulting file should be marked with executable
     ///   permissions
     /// * `is_tree`: digest must point to a blob of type
-    ///   [RE.Tree](https://fburl.com/code/95rqgju0)
+    ///   RE.Tree
     /// * `is_directory`: digest must point to a blob of type
-    ///   [RE.Directory](https://fburl.com/code/4eg40nnp)
+    ///   RE.Directory
     fn cas_artifact<'v>(
         this: &AnalysisActions<'v>,
         #[starlark(require = pos)] output: OutputArtifactArg<'v>,

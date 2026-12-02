@@ -23,12 +23,10 @@ use bsmr_client_ctx::common::CommonEventLogOptions;
 use bsmr_client_ctx::common::CommonStarlarkOptions;
 use bsmr_client_ctx::common::ui::CommonConsoleOptions;
 use bsmr_client_ctx::daemon::client::BsmrdClientConnector;
-use bsmr_client_ctx::daemon::client::connect::BsmrdProcessInfo;
 use bsmr_client_ctx::events_ctx::EventsCtx;
 use bsmr_client_ctx::exit_result::ExitResult;
 use bsmr_client_ctx::path_arg::PathArg;
 use bsmr_client_ctx::streaming::StreamingCommand;
-use bsmr_core::is_open_source;
 
 /// Write jemalloc heap profile to a file.
 ///
@@ -79,19 +77,7 @@ impl StreamingCommand for HeapDumpCommand {
             )
             .await?;
 
-        let daemon_dir = ctx.paths()?.daemon_dir()?;
-        let process_info = BsmrdProcessInfo::load(&daemon_dir)?;
-        if !is_open_source() {
-            bsmr_client_ctx::eprint!(
-                "\
-                Consider using this command to upload heap profile to Scuba:\n\
-                stackstoscuba --heap {} --heap_pid {}\n",
-                path.to_str()?,
-                process_info.pid()?,
-            )?;
-        } else {
-            bsmr_client_ctx::eprintln!("Heap dump written to `{}`", path.to_str()?)?;
-        }
+        bsmr_client_ctx::eprintln!("Heap dump written to `{}`", path.to_str()?)?;
 
         ExitResult::success()
     }

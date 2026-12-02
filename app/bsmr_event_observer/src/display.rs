@@ -50,8 +50,9 @@ use termwiz::escape::ControlCode;
 use crate::action_sub_error_display::ActionSubErrorDisplay;
 use crate::fmt_duration;
 use crate::verbosity::Verbosity;
-use crate::what_ran::command_to_string;
-use crate::what_ran::worker_command_as_fallback_to_string;
+use crate::what_ran::ReproPaths;
+use crate::what_ran::command_to_string_with_paths;
+use crate::what_ran::worker_command_as_fallback_to_string_with_paths;
 
 #[derive(Copy, Clone, Dupe)]
 pub struct TargetDisplayOptions {
@@ -93,10 +94,11 @@ pub fn display_configured_target_label(
         execution_configuration: _,
     } = ctl
     {
+        let label = bsmr_core::deferred::base_deferred_key::format_user_target_label(package, name);
         Ok(if opts.with_configuration {
-            format!("{}:{} ({})", package, name, configuration.full_name)
+            format!("{label} ({})", configuration.full_name)
         } else {
-            format!("{package}:{name}")
+            label
         })
     } else {
         Err(ParseEventError::InvalidConfiguredTargetLabel.into())
@@ -690,6 +692,7 @@ impl ActionErrorDisplay<'_> {
         let s = self.simple_format_inner(
             None::<&'static mut dyn for<'x> FnMut(&'x str) -> String>,
             ActionErrorOutputFormat::IncludeOutputStreams,
+            None,
         );
         sanitize_output_colors(s.as_bytes())
     }
@@ -701,14 +704,16 @@ impl ActionErrorDisplay<'_> {
         &self,
         with_timestamps: impl FnMut(&str) -> String,
         output_format: ActionErrorOutputFormat,
+        repro_paths: Option<&ReproPaths>,
     ) -> String {
-        self.simple_format_inner(Some(with_timestamps), output_format)
+        self.simple_format_inner(Some(with_timestamps), output_format, repro_paths)
     }
 
     fn simple_format_inner(
         &self,
         mut with_timestamps: Option<impl FnMut(&str) -> String>,
         output_format: ActionErrorOutputFormat,
+        repro_paths: Option<&ReproPaths>,
     ) -> String {
         let mut s = String::new();
         macro_rules! append {
@@ -729,34 +734,28 @@ impl ActionErrorDisplay<'_> {
             use bsmr_data::command_execution_kind::Command;
             match command_kind.command.as_ref() {
                 Some(Command::LocalCommand(local_command)) => {
-                    append!("Local command: {}", command_to_string(local_command));
+                    append!(
+                        "Local command: {}",
+                        command_to_string_with_paths(local_command, repro_paths)
+                    );
                 }
                 Some(Command::WorkerCommand(worker_command)) => {
                     append!(
                         "Local worker command: {}",
-                        worker_command_as_fallback_to_string(worker_command)
+                        worker_command_as_fallback_to_string_with_paths(
+                            worker_command,
+                            repro_paths,
+                        )
                     );
                 }
                 Some(Command::WorkerInitCommand(worker_init_command)) => {
                     append!(
                         "Local worker initialization command: {}",
-                        command_to_string(worker_init_command)
+                        command_to_string_with_paths(worker_init_command, repro_paths)
                     );
                 }
                 Some(Command::RemoteCommand(remote_command)) => {
-                    if bsmr_core::is_open_source() {
-                        append!("Remote action digest: '{}'", remote_command.action_digest);
-                    } else {
-                        append!(
-                            "Remote action{}, reproduce with: `frecli cas download-action {}`",
-                            if remote_command.cache_hit {
-                                " cache hit"
-                            } else {
-                                ""
-                            },
-                            remote_command.action_digest
-                        );
-                    }
+                    append!("Remote action digest: '{}'", remote_command.action_digest);
                 }
                 Some(Command::OmittedLocalCommand(..)) | None => {
                     // Nothing to show in this case.

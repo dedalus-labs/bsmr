@@ -24,11 +24,11 @@ def _platforms(ctx):
         executor_config = CommandExecutorConfig(
             local_enabled = True,
             remote_enabled = True,
+            remote_cache_enabled = True,
             use_limited_hybrid = True,
-            # Set those up based on what workers you've registered with NativeLink.
+            # Match the platform properties published by your NativeLink worker.
             remote_execution_properties = {
                 "OSFamily": "linux",
-                "container-image": "docker://nativelink-toolchain-bsmr:latest",
             },
             remote_execution_use_case = "bsmr-default",
             remote_output_paths = "output_paths",
