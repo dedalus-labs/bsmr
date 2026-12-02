@@ -980,7 +980,18 @@ async fn build_targets_for_spec(
 
     let PackageLabelWithModifiers { package, modifiers } = package_with_modifiers;
 
-    let res = match ctx.get().get_interpreter_results(package.dupe()).await {
+    let load_res = async {
+        let res = ctx.get().get_interpreter_results(package.dupe()).await?;
+        if res.needs_rust_toolchain(&spec) {
+            ctx.get()
+                .get_interpreter_results_with_rust(package.dupe())
+                .await
+        } else {
+            Ok(res)
+        }
+    }
+    .await;
+    let res = match load_res {
         Ok(res) => res,
         Err(e) => {
             let e: bsmr_error::Error = e;
@@ -1012,13 +1023,11 @@ async fn build_targets_for_spec(
     if let Some(missing) = missing {
         match missing_target_behavior {
             MissingTargetBehavior::Fail => {
-                for err in missing.into_all_errors() {
+                for (label, err) in missing.into_all_errors() {
                     event_consumer.consume(BuildEvent::OtherError {
-                        label: Some(ProvidersLabel::new(
-                            TargetLabel::new(err.package.dupe(), err.target.as_ref()),
-                            ProvidersName::Default,
-                        )),
-                        err: err.into(),
+                        label: label
+                            .map(|label| ProvidersLabel::new(label, ProvidersName::Default)),
+                        err,
                     });
                 }
             }

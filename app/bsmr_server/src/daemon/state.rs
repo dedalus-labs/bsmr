@@ -56,6 +56,7 @@ use bsmr_execute::digest_config::DigestConfig;
 use bsmr_execute::execute::blocking::BlockingExecutor;
 use bsmr_execute::execute::blocking::BsmrBlockingExecutor;
 use bsmr_execute::execute::blocking::DirectIoExecutor;
+use bsmr_execute::execute::local_cache::LocalActionCache;
 use bsmr_execute::materialize::materializer::MaterializationMethod;
 use bsmr_execute::materialize::materializer::Materializer;
 use bsmr_execute::re::manager::ReConnectionManager;
@@ -219,6 +220,16 @@ pub struct DaemonStateData {
     #[allocative(skip)]
     pub named_semaphores_for_run_actions: Arc<NamedSemaphores>,
 
+    /// Machine-wide local action cache shared across commands in this daemon.
+    pub local_action_cache: Arc<LocalActionCache>,
+
+    /// Configured byte budget for the machine-wide local action cache.
+    pub local_action_cache_max_bytes: u64,
+
+    /// Active digest configuration used when collecting local cache closures.
+    #[allocative(skip)]
+    pub digest_config: DigestConfig,
+
     pub bsmrconfig_metadata: StdBsmrHashMap<String, String>,
 }
 
@@ -374,6 +385,9 @@ impl DaemonState {
                     Arc::new(BsmrBlockingExecutor::default_concurrency(fs.dupe())?)
                 };
 
+            let local_action_cache = Arc::new(LocalActionCache::open()?);
+            let local_action_cache_max_bytes = local_action_cache.policy()?.max_bytes;
+
             let cache_dir_path = paths.cache_dir_path();
             let valid_cache_dirs = paths.valid_cache_dirs();
             let tmp_dir_path = paths.tmp_dir();
@@ -490,6 +504,18 @@ impl DaemonState {
                                 removed_http_blobs = report.removed_http_blobs,
                                 reclaimed_bytes = report.reclaimed_bytes,
                                 "maintained user state root"
+                            );
+                            let cache_collection = local_action_cache.collect(
+                                local_action_cache_max_bytes,
+                                false,
+                                digest_config,
+                            )?;
+                            tracing::info!(
+                                removed_action_results = cache_collection.removed_action_results,
+                                removed_blobs = cache_collection.removed_blobs,
+                                removed_bytes = cache_collection.removed_bytes,
+                                remaining_bytes = cache_collection.remaining_bytes,
+                                "collected local action cache"
                             );
                             Ok(())
                         },
@@ -693,6 +719,9 @@ impl DaemonState {
                 daemon_id: daemon_id.dupe(),
                 daemon_originating_cgroup: init_ctx.daemon_originating_cgroup,
                 named_semaphores_for_run_actions: Arc::new(NamedSemaphores::new()),
+                local_action_cache,
+                local_action_cache_max_bytes,
+                digest_config,
                 bsmrconfig_metadata: parse_bsmrconfig_metadata(root_config),
             }))
         };

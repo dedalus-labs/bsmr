@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -51,6 +51,90 @@ async function monorepo() {
 	// The Rust frontend's host tools stay the `toolchains//` defaults; Go adds none of its own.
 	const bootstrap = await run(executable, ["query", "toolchains//:python_bootstrap", "--output-attribute", "bsmr.type"], context);
 	assert.match(bootstrap.stdout, /"system_python_bootstrap_toolchain"/);
+}
+
+/** Build and test Go beside a root Cargo workspace whose pinned Rust toolchain is not installed. */
+async function monorepoMissingRustToolchain() {
+	const directory = join(root, "monorepo-missing-rust");
+	const emptyRustup = join(root, "empty-rustup");
+	mkdirSync(join(directory, "src"), { recursive: true });
+	mkdirSync(join(directory, "crates/app/src"), { recursive: true });
+	mkdirSync(join(directory, "svc"), { recursive: true });
+	mkdirSync(emptyRustup, { recursive: true });
+	workspaces.push(directory);
+	writeFileSync(
+		join(directory, "Cargo.toml"),
+		'[workspace]\nmembers = [".", "crates/app"]\nresolver = "2"\n\n[package]\nname = "monorepo"\nversion = "0.1.0"\nedition = "2024"\n',
+	);
+	writeFileSync(
+		join(directory, "Cargo.lock"),
+		'version = 4\n\n[[package]]\nname = "app"\nversion = "0.1.0"\n\n[[package]]\nname = "monorepo"\nversion = "0.1.0"\n',
+	);
+	writeFileSync(join(directory, "src/main.rs"), 'fn main() { println!("rust"); }\n');
+	writeFileSync(
+		join(directory, "crates/app/Cargo.toml"),
+		'[package]\nname = "app"\nversion = "0.1.0"\nedition = "2024"\n',
+	);
+	writeFileSync(join(directory, "crates/app/src/main.rs"), 'fn main() { println!("app"); }\n');
+	writeFileSync(join(directory, "rust-toolchain.toml"), '[toolchain]\nchannel = "1.97.1"\n');
+	writeFileSync(join(directory, "svc/go.mod"), `module example.com/svc\n\ngo 1.26.0\ntoolchain go${version}\n`);
+	writeFileSync(join(directory, "svc/main.go"), 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Print("go without rust\\n") }\n');
+	writeFileSync(join(directory, "svc/main_test.go"), 'package main\n\nimport "testing"\n\nfunc TestSmoke(t *testing.T) {}\n');
+	const pathWithoutRustup = (env["PATH"] ?? "")
+		.split(delimiter)
+		.filter((dir) => dir !== "" && !existsSync(join(dir, "rustup")))
+		.join(delimiter);
+	const noRustupEnv = { ...env, PATH: pathWithoutRustup, RUSTUP_HOME: emptyRustup };
+	const noRustupRoot = { ...options, cwd: directory, env: noRustupEnv };
+	const noRustupSvc = { ...options, cwd: join(directory, "svc"), env: noRustupEnv };
+	await run(executable, ["init"], noRustupRoot);
+	assert.equal(existsSync(join(emptyRustup, "toolchains")), false, "test requires the pinned Rust toolchain to remain uninstalled");
+	// Alias toolchains to root so Go targets load the root package that holds the Cargo workspace.
+	writeFileSync(join(directory, ".bsmr"), "[cell_aliases]\ntoolchains = root\n");
+	await run(executable, ["go", "toolchain", "--version", version], noRustupSvc);
+	await run(executable, ["go", "sync"], noRustupSvc);
+	assert.equal((await run(executable, ["run", "//svc:bin", "--console", "none"], noRustupRoot)).stdout, "go without rust\n");
+	await run(executable, ["build", "//svc/..."], noRustupRoot);
+	await run(executable, ["test", "//svc:test", "--console", "simple"], noRustupRoot);
+	const expected = "Rust 1.97.1 is pinned in `rust-toolchain.toml` but not installed; run `rustup toolchain install 1.97.1 --profile minimal`";
+	for (const args of [
+		["build", "//:monorepo"],
+		["build", "//crates/app:app"],
+		["build", "//crates/app:"],
+		["build", "//crates/app/..."],
+		["build", "crates/app"],
+		["targets", "//:monorepo"],
+		["targets", "//crates/app:"],
+		["targets", "--streaming", "//crates/app:"],
+		["targets", "--show-output", "//crates/app:"],
+		["query", "//crates/app:"],
+	]) {
+		await assert.rejects(
+			run(executable, args, noRustupRoot),
+			(error: Error & { stderr?: string }) => {
+				const stderr = error.stderr ?? "";
+				assert.ok(stderr.includes(expected), `${args.join(" ")} stderr missing toolchain message:\n${stderr}`);
+				assert.ok(!stderr.includes("Unknown target"), `${args.join(" ")} stderr reported Unknown target:\n${stderr}`);
+				return true;
+			},
+		);
+	}
+	const keepGoing = await run(executable, ["targets", "--streaming", "--keep-going", "//crates/app:", "//svc:"], noRustupRoot);
+	assert.ok(keepGoing.stderr.includes(expected), `targets --streaming --keep-going stderr missing toolchain message:\n${keepGoing.stderr}`);
+	assert.ok(keepGoing.stdout.includes("root//svc:bin"), `targets --streaming --keep-going stdout missing Go target:\n${keepGoing.stdout}`);
+	await run(executable, ["kill"], noRustupRoot);
+	// With rustup on PATH, Go builds still skip Rust; wildcard and explicit Rust lookups acquire 1.97.1.
+	const withRustupRoot = { ...options, cwd: directory, env: { ...env, RUSTUP_HOME: emptyRustup } };
+	assert.equal((await run(executable, ["run", "//svc:bin", "--console", "none"], withRustupRoot)).stdout, "go without rust\n");
+	assert.equal(existsSync(join(emptyRustup, "toolchains")), false, "Go builds must not install Rust toolchains");
+	await run(executable, ["build", "//crates/app/..."], withRustupRoot);
+	assert.equal(existsSync(join(emptyRustup, "toolchains")), true, "first wildcard Rust build must acquire the pinned toolchain via rustup");
+	assert.equal((await run(executable, ["run", "//:monorepo", "--console", "none"], withRustupRoot)).stdout, "rust\n");
+	assert.equal((await run(executable, ["run", "crates/app", "--console", "none"], withRustupRoot)).stdout, "app\n");
+	const query = await run(executable, ["query", "//crates/app:app"], withRustupRoot);
+	assert.match(query.stdout, /root\/\/crates\/app:app/);
+	const showOutput = await run(executable, ["targets", "//crates/app:app", "--show-output"], withRustupRoot);
+	assert.match(showOutput.stdout, /root\/\/crates\/app:app/);
 }
 
 type Action = { identity: string; reproducer: { executor: string } };
@@ -180,6 +264,15 @@ try {
 	const fresh = await build(second, "fresh-root");
 	assert.equal(fresh.local.length, 0, "source-root paths must not enter action identity");
 	assert.equal(fresh.digest, cold.digest);
+	// A first build in a new root syncs a nested module through a child invocation in that module,
+	// which must join the daemon this build started with a daemon-wide setting, not replace it.
+	const third = join(root, "third");
+	cpSync(cwd, join(third, "svc"), { recursive: true, filter: (path) => basename(path) !== "bsmr-out" });
+	for (const entry of [".bsmr", "prelude"].filter((entry) => existsSync(join(third, "svc", entry)))) {
+		renameSync(join(third, "svc", entry), join(third, entry));
+	}
+	workspaces.push(third);
+	await run(executable, ["build", "//svc/cmd/probe:bin", "-c", "bsmr.daemon_buster=go-sync", "--console", "none"], { ...options, cwd: third });
 	writeFileSync(join(second, "furl-policy.yaml"), "readiness: healthy\n");
 	await clean(second);
 	assert.equal((await build(second, "policy-only")).local.length, 0);
@@ -261,7 +354,8 @@ build\t${arch === "arm64" ? "GOARM64=v8.0" : "GOAMD64=v1"}
 	await run(executable, ["go", "sync", "--check"], { ...options, cwd: tools });
 	assert.ok(!existsSync(join(tools, "vendor/example.com/greeter/cmd/greet/BUILD.bsmr")));
 	await monorepo();
-	process.stdout.write(`ok: Go ${version} embeds, target selection, stripping, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots\n`);
+	await monorepoMissingRustToolchain();
+	process.stdout.write(`ok: Go ${version} embeds, target selection, stripping, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots, Go beside uninstalled Rust toolchain\n`);
 } finally {
 	await Promise.all(workspaces.map((directory) => run(executable, ["kill"], { ...options, cwd: directory })));
 	rmSync(root, { recursive: true });

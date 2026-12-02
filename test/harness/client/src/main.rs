@@ -5,6 +5,11 @@
 
 // Stateful JSON-RPC 2.0 client agent that drives Bessemer and its local daemon inside each client container.
 
+mod cargo;
+mod deps;
+mod fresh_go;
+mod restart;
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -47,12 +52,19 @@ struct AgentState {
     local_cache_dir: PathBuf,
     home_dir: PathBuf,
     workspace_lock: Mutex<()>,
+    cargo_lock: Mutex<()>,
+    deps_lock: Mutex<()>,
     golden_lock: Mutex<()>,
     proxy_child: Mutex<Option<Child>>,
+    registry_proxy: Mutex<Option<Child>>,
     build_in_flight: AtomicBool,
     daemon_killed_during_build: AtomicBool,
+    cargo_build_in_flight: AtomicBool,
+    cargo_daemon_killed: AtomicBool,
     report_seq: AtomicU64,
     golden_seq: AtomicU64,
+    deps_seq: AtomicU64,
+    fresh_go_seq: AtomicU64,
 }
 
 #[derive(Deserialize)]
@@ -305,10 +317,10 @@ fn checkout_commit(commit: &str) -> Result<(), RunError> {
     Ok(())
 }
 
-/// Returns any dirty or ignored paths left in `/workspace/project`.
-fn git_dirty_paths() -> Result<Vec<String>, RunError> {
+/// Returns any dirty or ignored paths left in the Git checkout at `dir`.
+fn git_dirty_paths(dir: &str) -> Result<Vec<String>, RunError> {
     let mut cmd = Command::new("git");
-    cmd.current_dir(WORKSPACE_DIR)
+    cmd.current_dir(dir)
         .args(["status", "--porcelain", "--ignored"]);
     let (code, _, stdout, stderr) = run_with_timeout(cmd, Duration::from_secs(15))?;
     if code != Some(0) {
@@ -651,7 +663,7 @@ fn handle_build(state: &AgentState, params: Value) -> Result<Value, (i32, String
     let remote_cache_hits = executors.get("Cache").copied().unwrap_or(0);
     let remote_executions = executors.get("Re").copied().unwrap_or(0);
     let local_executions = executors.get("Local").copied().unwrap_or(0);
-    let git_dirty = match git_dirty_paths() {
+    let git_dirty = match git_dirty_paths(WORKSPACE_DIR) {
         Ok(paths) => paths,
         Err(RunError::ReaderPanicked(msg)) => return Err((-32000, msg)),
         Err(err) => return Ok(json!({ "outcome": "unknown", "error": err.into_message() })),
@@ -726,6 +738,7 @@ fn handle_clean(state: &AgentState, params: Value) -> Result<Value, (i32, String
 /// Handles a `sigkill_daemon` JSON-RPC request without acquiring the workspace build lock.
 fn handle_sigkill_daemon(state: &AgentState) -> Value {
     let during_build = state.build_in_flight.load(Ordering::SeqCst);
+    let during_cargo_build = state.cargo_build_in_flight.load(Ordering::SeqCst);
     let pids = find_bsmrd_pids();
     let mut killed = Vec::new();
     for pid in pids {
@@ -738,6 +751,9 @@ fn handle_sigkill_daemon(state: &AgentState) -> Value {
         state
             .daemon_killed_during_build
             .store(true, Ordering::SeqCst);
+    }
+    if during_cargo_build && !killed.is_empty() {
+        state.cargo_daemon_killed.store(true, Ordering::SeqCst);
     }
     json!({
         "outcome": "ok",
@@ -1099,6 +1115,36 @@ fn dispatch_request(state: &AgentState, req: RpcRequest, writer: &Mutex<UnixStre
                 json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
             }
         },
+        "build_cargo" => match cargo::handle_build_cargo(state, req.params) {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": req.id, "result": result }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
+            }
+        },
+        "deps_cycle" => match deps::handle_deps_cycle(state) {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": req.id, "result": result }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
+            }
+        },
+        "deps_check" => match deps::handle_deps_check(state) {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": req.id, "result": result }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
+            }
+        },
+        "restart_rebuild" => match restart::handle_restart_rebuild(state) {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": req.id, "result": result }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
+            }
+        },
+        "fresh_go" => match fresh_go::handle_fresh_go(state) {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": req.id, "result": result }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": req.id, "error": { "code": code, "message": message } })
+            }
+        },
         "sigkill_daemon" => json!({
             "jsonrpc": "2.0",
             "id": req.id,
@@ -1205,12 +1251,19 @@ fn main() {
         local_cache_dir,
         home_dir,
         workspace_lock: Mutex::new(()),
+        cargo_lock: Mutex::new(()),
+        deps_lock: Mutex::new(()),
         golden_lock: Mutex::new(()),
         proxy_child: Mutex::new(None),
+        registry_proxy: Mutex::new(None),
         build_in_flight: AtomicBool::new(false),
         daemon_killed_during_build: AtomicBool::new(false),
+        cargo_build_in_flight: AtomicBool::new(false),
+        cargo_daemon_killed: AtomicBool::new(false),
         report_seq: AtomicU64::new(0),
         golden_seq: AtomicU64::new(0),
+        deps_seq: AtomicU64::new(0),
+        fresh_go_seq: AtomicU64::new(0),
     });
 
     if let Err(err) = ensure_offline_proxy(&state) {
@@ -1234,9 +1287,11 @@ fn main() {
         }
     }
 
-    if let Some(mut child) = state.proxy_child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        let _ = child.kill();
-        let _ = child.wait();
+    for slot in [&state.proxy_child, &state.registry_proxy] {
+        if let Some(mut child) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
     let _ = fs::remove_file(&sock_path);
 }

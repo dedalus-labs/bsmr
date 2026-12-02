@@ -510,6 +510,11 @@ export const ci = workflow({
 					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/output/test_root.py"] }),
 				},
 				{
+					name: "Verify build report output paths",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/output/test_build_report.py"] }),
+				},
+				{
 					name: "Verify external Rust dependencies",
 					run: command({ file: "node", args: ["test/rust/dependencies.ts", "target/debug/bsmr", "1.98.0"] }),
 				},

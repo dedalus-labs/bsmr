@@ -327,7 +327,14 @@ impl StreamingCommand for TargetsCommand {
 
         let output_format = self.output_format()?;
 
-        crate::commands::go::ensure_synced_for_patterns(&self.patterns, ctx).await?;
+        crate::commands::go::ensure_synced_for_patterns(
+            &self.patterns,
+            &self
+                .build_config_opts()
+                .config_args(matches, &ctx.working_dir)?,
+            ctx,
+        )
+        .await?;
         let context = Some(ctx.client_context(matches, &self)?);
 
         let target_hash_modified_paths = self

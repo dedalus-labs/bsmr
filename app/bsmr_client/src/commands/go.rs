@@ -217,7 +217,7 @@ async fn configure_toolchain(
     } else {
         let lock =
             go_toolchain::select_metadata(&go_sdk_metadata_directory()?, pinned.version()).await?;
-        go_toolchain::sdk_go(&materialize_sdk_archive(&module_dir)?, &lock)?;
+        go_toolchain::sdk_go(&materialize_sdk_archive(&module_dir, &[])?, &lock)?;
         lock
     };
     bsmr_client_ctx::println!(
@@ -236,6 +236,7 @@ async fn sync_module(
     target: GoTarget,
     mode: SyncMode,
     buildfile_override: Option<&str>,
+    config_args: &[String],
     ctx: &ClientCommandContext<'_>,
 ) -> bsmr_error::Result<(usize, SyncReport)> {
     let buildfile = resolve_buildfile(buildfile_override, tags, ctx)?;
@@ -260,7 +261,7 @@ async fn sync_module(
     if cgo && target != host_target {
         return Err(GoCommandError::CrossCgoTarget.into());
     }
-    let sdk = materialize_sdk_archive(&root)?;
+    let sdk = materialize_sdk_archive(&root, config_args)?;
     let go = go_toolchain::sdk_go(&sdk, &lock)?;
     let mut patterns = discover_patterns(&root)?;
     // Tool directives are part of the module's graph, so their packages are roots even
@@ -355,6 +356,7 @@ async fn sync(
         target,
         mode,
         command.buildfile.as_deref(),
+        &[],
         ctx,
     )
     .await?;
@@ -373,6 +375,7 @@ async fn sync(
 /// `stat`, keeping warm builds fast and preserving explicit `bsmr go sync --target` choices.
 pub(crate) async fn ensure_synced_for_patterns(
     patterns: &[String],
+    config_args: &[String],
     ctx: &ClientCommandContext<'_>,
 ) -> bsmr_error::Result<()> {
     if patterns.is_empty()
@@ -453,6 +456,7 @@ pub(crate) async fn ensure_synced_for_patterns(
             host_target,
             SyncMode::Write,
             None,
+            config_args,
             ctx,
         )
         .await?;
@@ -640,7 +644,11 @@ fn run_go_list(
 }
 
 /// Materializes the locked official archive, which the build verifies against the lock.
-fn materialize_sdk_archive(root: &Path) -> Result<PathBuf, GoCommandError> {
+///
+/// The child build runs in the module, whose `go.mod` pin selects the SDK, with the parent
+/// command's `config_args`, so it resolves the same daemon startup config and reuses the daemon
+/// the parent is connected to.
+fn materialize_sdk_archive(root: &Path, config_args: &[String]) -> Result<PathBuf, GoCommandError> {
     let executable =
         std::env::current_exe().map_err(|error| GoCommandError::CurrentExecutable {
             message: error.to_string(),
@@ -652,6 +660,7 @@ fn materialize_sdk_archive(root: &Path) -> Result<PathBuf, GoCommandError> {
             "--show-output=json",
             "--console=none",
         ])
+        .args(config_args)
         .current_dir(root)
         .output()
         .map_err(|error| GoCommandError::Spawn {

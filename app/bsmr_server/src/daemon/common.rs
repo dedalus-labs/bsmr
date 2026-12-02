@@ -105,6 +105,7 @@ pub struct CommandExecutorFactory {
     daemon_id: DaemonId,
     backend: LocalExecutionBackend,
     declared_inputs: Result<LocalExecutionBackend, String>,
+    local_action_cache: Arc<LocalActionCache>,
 }
 
 impl CommandExecutorFactory {
@@ -133,6 +134,7 @@ impl CommandExecutorFactory {
         daemon_id: DaemonId,
         backend: LocalExecutionBackend,
         declared_inputs: Result<LocalExecutionBackend, String>,
+        local_action_cache: Arc<LocalActionCache>,
     ) -> Self {
         let cache_upload_permission_checker = Arc::new(ActionCacheUploadPermissionChecker::new());
 
@@ -163,6 +165,7 @@ impl CommandExecutorFactory {
             daemon_id,
             backend,
             declared_inputs,
+            local_action_cache,
         }
     }
 
@@ -230,7 +233,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
             Arc<dyn PreparedCommandOptionalExecutor>,
             Arc<dyn bsmr_execute::execute::cache_uploader::UploadCache>,
         )> {
-            let cache = Arc::new(LocalActionCache::open()?);
+            let cache = self.local_action_cache.dupe();
             let checker: Arc<dyn PreparedCommandOptionalExecutor> = if self.skip_cache_read {
                 Arc::new(NoOpCommandOptionalExecutor {})
             } else {

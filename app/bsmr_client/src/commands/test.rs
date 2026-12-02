@@ -386,7 +386,14 @@ impl StreamingCommand for TestCommand {
             console.print_warning(&message)?;
         }
 
-        crate::commands::go::ensure_synced_for_patterns(&self.patterns, ctx).await?;
+        crate::commands::go::ensure_synced_for_patterns(
+            &self.patterns,
+            &self
+                .build_config_opts()
+                .config_args(matches, &ctx.working_dir)?,
+            ctx,
+        )
+        .await?;
         let context = ctx.client_context(matches, &self)?;
         let response = bsmrd
             .with_flushing()
