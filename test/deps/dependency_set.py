@@ -698,9 +698,9 @@ def verify_tampered_release_archive(
     tamper = CliRunner(binary=cli.binary, root=project, env=tamper_env)
     try:
         failed = tamper.run("deps", "verify", expect_ok=False)
-        assert "failed verification" in failed.stderr, failed.stderr
+        assert "Invalid sha256 digest" in failed.stderr, failed.stderr
         built = tamper.run("build", "//:ok", expect_ok=False)
-        assert "failed verification" in built.stderr, built.stderr
+        assert "Invalid sha256 digest" in built.stderr, built.stderr
         tool_hex = tool_sha256.removeprefix("sha256:")
         cached = tamper_home / ".bsmr" / "http-v1" / "sha256" / tool_hex[:2] / tool_hex
         assert not cached.exists(), cached
