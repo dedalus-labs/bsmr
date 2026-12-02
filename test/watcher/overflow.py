@@ -28,41 +28,44 @@ LIBC.ptrace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_
 LIBC.ptrace.restype = ctypes.c_long
 
 
-class NotifyThread:
-    """The daemon's inotify reader thread, which ptrace pauses while the rest keeps serving."""
+class NotifyThreads:
+    """The daemon's notify reader threads, which ptrace pauses while the rest keeps serving.
+
+    The file watcher and the executable watcher each own one. Pausing both overflows the file
+    watcher's queue, and the executable watcher has nothing to deliver while its binary is unchanged.
+    """
 
     def __init__(self, pid: int) -> None:
-        """Find the single notify reader thread of daemon `pid`."""
+        """Find every notify reader thread of daemon `pid`."""
         tasks = Path(f"/proc/{pid}/task")
-        tids = [
+        self.tids = [
             int(t.name)
             for t in tasks.iterdir()
             if (t / "comm").read_text().strip() == NOTIFY_THREAD
         ]
-        assert len(tids) == 1, f"expected one notify thread in daemon {pid}, found {tids}"
-        self.tid = tids[0]
-        self.paused = False
+        assert self.tids, f"expected notify threads in daemon {pid}"
+        self.paused: list[int] = []
 
-    def trace(self, request: int) -> None:
-        """Issue one ptrace request against the notify thread."""
-        if LIBC.ptrace(request, self.tid, None, None) == -1:
+    def trace(self, request: int, tid: int) -> None:
+        """Issue one ptrace request against one notify thread."""
+        if LIBC.ptrace(request, tid, None, None) == -1:
             err = ctypes.get_errno()
             raise OSError(err, os.strerror(err))
 
     def pause(self) -> None:
-        """Stop only this thread, so the kernel queues its events without delivering them."""
-        self.trace(PTRACE_SEIZE)
-        self.paused = True
-        self.trace(PTRACE_INTERRUPT)
-        tid, status = os.waitpid(self.tid, WALL)
-        assert tid == self.tid, f"waited for {tid} instead of notify thread {self.tid}"
-        assert os.WIFSTOPPED(status), f"notify thread did not stop: {status}"
+        """Stop only these threads, so the kernel queues their events without delivering them."""
+        for tid in self.tids:
+            self.trace(PTRACE_SEIZE, tid)
+            self.paused.append(tid)
+            self.trace(PTRACE_INTERRUPT, tid)
+            waited, status = os.waitpid(tid, WALL)
+            assert waited == tid, f"waited for {waited} instead of notify thread {tid}"
+            assert os.WIFSTOPPED(status), f"notify thread {tid} did not stop: {status}"
 
     def resume(self) -> None:
-        """Let the thread drain its queue again."""
-        if self.paused:
-            self.trace(PTRACE_DETACH)
-            self.paused = False
+        """Let the threads drain their queues again."""
+        while self.paused:
+            self.trace(PTRACE_DETACH, self.paused.pop())
 
 
 class Project:
@@ -140,7 +143,7 @@ def qualify(project: Project) -> None:
     """Require a build after an overflow to finish and read writes the overflow dropped."""
     source = project.root / "data.txt"
     project.run("build", "//:data")
-    notify = NotifyThread(project.daemon_pid())
+    notify = NotifyThreads(project.daemon_pid())
     event_log = project.root.parent / "overflow.json-lines"
     # Barrier markers live beside the checkout's outputs, outside the project tree.
     output = Path(project.run("root", "--kind", "output").stdout.strip())
