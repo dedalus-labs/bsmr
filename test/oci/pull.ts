@@ -58,7 +58,7 @@ const wanted = image(architecture, "pinned\n");
 const other = image(architecture === "arm64" ? "amd64" : "arm64", "other platform\n");
 const index = store(Buffer.from(JSON.stringify({ schemaVersion: 2, mediaType: types.index, manifests: [other, wanted] })), types.index, "manifest");
 const token = "pull-token";
-const requests: { path: string; authorization?: string }[] = [];
+const requests: { path: string; authorization: string | undefined }[] = [];
 let corrupt = false;
 
 /** A distribution API that requires a bearer token and serves blobs from a separate storage path. */

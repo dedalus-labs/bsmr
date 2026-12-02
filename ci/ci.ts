@@ -533,6 +533,10 @@ export const ci = workflow({
 					name: "Verify native Go build",
 					run: command({ file: "node", args: ["test/native-go-build.ts", "target/debug/bsmr"] }),
 				},
+				{
+					name: "Verify locked image pulls",
+					run: command({ file: "node", args: ["test/oci/pull.ts", "target/debug/bsmr"] }),
+				},
 				...installImg.map((step) => ({ ...step, if: eq(expr<string>("matrix.architecture"), "x64") })),
 				uses(ociCache, {
 					if: eq(expr<string>("matrix.architecture"), "x64"),
