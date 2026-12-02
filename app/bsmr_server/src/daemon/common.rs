@@ -60,6 +60,8 @@ use bsmr_execute_impl::executors::hybrid::HybridExecutor;
 use bsmr_execute_impl::executors::local::ForkserverAccess;
 use bsmr_execute_impl::executors::local::LocalExecutionBackend;
 use bsmr_execute_impl::executors::local::LocalExecutor;
+use bsmr_execute_impl::executors::local_cache::LayeredActionCacheChecker;
+use bsmr_execute_impl::executors::local_cache::LayeredCacheUploader;
 use bsmr_execute_impl::executors::local_cache::LocalActionCacheChecker;
 use bsmr_execute_impl::executors::local_cache::LocalActionCacheUploader;
 use bsmr_execute_impl::executors::re::ReExecutor;
@@ -251,6 +253,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 } else {
                     Arc::new(LocalActionCacheUploader {
                         artifact_fs: artifact_fs.clone(),
+                        materializer: self.materializer.dupe(),
                         blocking_executor: self.blocking_executor.dupe(),
                         cache,
                     })
@@ -476,6 +479,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                         _ => None,
                     };
 
+                let (local_cache_checker, local_cache_uploader) = local_cache_new()?;
                 let (action_cache_checker, remote_dep_file_cache_checker) =
                     if self.paranoid.is_some() {
                         (
@@ -483,7 +487,14 @@ impl HasCommandExecutor for CommandExecutorFactory {
                             Arc::new(NoOpCommandOptionalExecutor {}) as _,
                         )
                     } else {
-                        cache_checker_new()
+                        let (remote, dep_file) = cache_checker_new();
+                        (
+                            Arc::new(LayeredActionCacheChecker {
+                                local: local_cache_checker,
+                                remote,
+                            }) as _,
+                            dep_file,
+                        )
                     };
 
                 let cache_uploader = if force_cache_upload()? {
@@ -514,6 +525,10 @@ impl HasCommandExecutor for CommandExecutorFactory {
                     Arc::new(NoOpCacheUploader {}) as _
                 };
 
+                let cache_uploader = Arc::new(LayeredCacheUploader {
+                    local: local_cache_uploader,
+                    remote: cache_uploader,
+                });
                 executor.map(|executor| CommandExecutorResponse {
                     executor,
                     platform: remote_options.re_properties.to_re_platform(),

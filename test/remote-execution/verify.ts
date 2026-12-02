@@ -233,6 +233,18 @@ instance_name = main
 			assert.equal(run2.get(stage), "Cache", `default-platform run 2 ${stage} must hit the remote action cache`);
 		}
 
+		// Run 2 published its remote hits into cache 2, so a restart builds with the remote unreachable.
+		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["kill"]);
+		writeFileSync(
+			join(projectDir, ".bsmr"),
+			`[bsmr_re_client]
+cas_address = grpc://127.0.0.1:1
+action_cache_address = grpc://127.0.0.1:1
+instance_name = main
+`,
+		);
+		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["build", "//tests:tests", "--console", "simple"]);
+
 		// A `tls` that contradicts the addresses' scheme is rejected before any connection.
 		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["kill"]);
 		writeFileSync(
@@ -253,7 +265,7 @@ instance_name = main
 		);
 
 		process.stdout.write(
-			"nativelink (default platform): PASS (run 1 local: 4, run 2 remote cache hits: 4, scheme sets plaintext, tls conflict rejected)\n",
+			"nativelink (default platform): PASS (run 1 local: 4, run 2 remote cache hits: 4, restart served locally with the remote unreachable, scheme sets plaintext, tls conflict rejected)\n",
 		);
 	} finally {
 		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["clean"]).catch(() => undefined);

@@ -44,6 +44,7 @@ use bsmr_execute::digest_config::HasDigestConfig;
 use bsmr_execute::execute::action_digest_and_blobs::ActionDigestAndBlobs;
 use bsmr_execute::execute::blocking::BlockingExecutor;
 use bsmr_execute::execute::blocking::HasBlockingExecutor;
+use bsmr_execute::execute::cache_uploader::CacheUploadDestinations;
 use bsmr_execute::execute::cache_uploader::CacheUploadInfo;
 use bsmr_execute::execute::cache_uploader::CacheUploadResults;
 use bsmr_execute::execute::cache_uploader::IntoRemoteDepFile;
@@ -652,6 +653,7 @@ impl ActionExecutionCtx for BsmrActionExecutionContext<'_> {
 
     async fn cache_upload(
         &mut self,
+        destinations: CacheUploadDestinations,
         action_digest_and_blobs: &ActionDigestAndBlobs,
         execution_result: &CommandExecutionResult,
         re_result: Option<TActionResult2>,
@@ -667,6 +669,7 @@ impl ActionExecutionCtx for BsmrActionExecutionContext<'_> {
                     digest_config: self.digest_config(),
                     mergebase: self.mergebase().0.as_ref(),
                     re_platform: self.re_platform(),
+                    destinations,
                 },
                 execution_result,
                 re_result,

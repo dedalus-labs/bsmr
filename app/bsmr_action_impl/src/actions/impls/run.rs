@@ -77,6 +77,7 @@ use bsmr_events::dispatch::span_async_simple;
 use bsmr_execute::artifact::fs::ExecutorFs;
 use bsmr_execute::execute::action_digest::ActionDigest;
 use bsmr_execute::execute::action_digest_and_blobs::ActionDigestAndBlobs;
+use bsmr_execute::execute::cache_uploader::CacheUploadDestinations;
 use bsmr_execute::execute::cache_uploader::IntoRemoteDepFile;
 use bsmr_execute::execute::cache_uploader::force_cache_upload;
 use bsmr_execute::execute::command_executor::ActionExecutionTimingData;
@@ -1626,7 +1627,7 @@ impl Action for RunAction {
                 .allow_local_cache_upload
                 .unwrap_or(allow_cache_upload);
         let local_cache_upload = allow_local_cache_upload
-            && result.was_locally_executed()
+            && (result.was_locally_executed() || result.has_remote_outputs())
             && ctx.uses_local_action_cache();
         let supports_remote_dep_files = !self.inner.always_run
             && self.inner.allow_dep_file_cache_upload
@@ -1651,8 +1652,13 @@ impl Action for RunAction {
                 || force_cache_upload()?)
         {
             let re_result = result.action_result.take();
+            let destinations = CacheUploadDestinations {
+                local: local_cache_upload,
+                remote: allow_cache_upload || force_cache_upload()?,
+            };
             let upload_result = ctx
                 .cache_upload(
+                    destinations,
                     &action_and_blobs,
                     &result,
                     re_result,

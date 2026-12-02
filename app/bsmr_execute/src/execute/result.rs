@@ -297,6 +297,17 @@ impl CommandExecutionResult {
         )
     }
 
+    /// Whether the outputs came from a remote executor or the remote action cache.
+    pub fn has_remote_outputs(&self) -> bool {
+        matches!(
+            self.report.status,
+            CommandExecutionStatus::Success {
+                execution_kind: CommandExecutionKind::Remote { .. }
+                    | CommandExecutionKind::ActionCache { .. },
+            }
+        )
+    }
+
     pub fn was_locally_executed(&self) -> bool {
         matches!(
             self.report.status,

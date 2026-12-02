@@ -53,6 +53,7 @@ use bsmr_execute::artifact::fs::ExecutorFs;
 use bsmr_execute::digest_config::DigestConfig;
 use bsmr_execute::execute::action_digest_and_blobs::ActionDigestAndBlobs;
 use bsmr_execute::execute::blocking::BlockingExecutor;
+use bsmr_execute::execute::cache_uploader::CacheUploadDestinations;
 use bsmr_execute::execute::cache_uploader::CacheUploadResults;
 use bsmr_execute::execute::cache_uploader::IntoRemoteDepFile;
 use bsmr_execute::execute::manager::CommandExecutionManager;
@@ -298,6 +299,7 @@ pub trait ActionExecutionCtx: Send + Sync {
 
     async fn cache_upload(
         &mut self,
+        destinations: CacheUploadDestinations,
         action: &ActionDigestAndBlobs,
         execution_result: &CommandExecutionResult,
         re_result: Option<TActionResult2>,

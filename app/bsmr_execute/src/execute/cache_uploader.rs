@@ -36,6 +36,14 @@ pub struct CacheUploadInfo<'a> {
     pub digest_config: DigestConfig,
     pub mergebase: &'a Option<String>,
     pub re_platform: &'a remote_execution::Platform,
+    pub destinations: CacheUploadDestinations,
+}
+
+/// The caches an action's policy lets one result reach.
+#[derive(Clone, Copy, Debug)]
+pub struct CacheUploadDestinations {
+    pub local: bool,
+    pub remote: bool,
 }
 
 #[async_trait]

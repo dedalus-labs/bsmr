@@ -95,6 +95,7 @@ use bsmr_execute::artifact_value::ArtifactValue;
 use bsmr_execute::digest_config::DigestConfig;
 use bsmr_execute::digest_config::HasDigestConfig;
 use bsmr_execute::execute::blocking::HasBlockingExecutor;
+use bsmr_execute::execute::cache_uploader::CacheUploadDestinations;
 use bsmr_execute::execute::cache_uploader::CacheUploadInfo;
 use bsmr_execute::execute::cache_uploader::NoOpCacheUploader;
 use bsmr_execute::execute::claim::MutexClaimManager;
@@ -1270,6 +1271,10 @@ impl BsmrTestOrchestrator<'_> {
                         digest_config,
                         mergebase: &None,
                         re_platform: executor.re_platform(),
+                        destinations: CacheUploadDestinations {
+                            local: true,
+                            remote: true,
+                        },
                     };
                     let _result = match executor
                         .cache_upload(
@@ -1328,6 +1333,11 @@ impl BsmrTestOrchestrator<'_> {
                                     digest_config,
                                     mergebase: &None,
                                     re_platform: executor.re_platform(),
+                                    // Test runs were never written to the remote action cache.
+                                    destinations: CacheUploadDestinations {
+                                        local: true,
+                                        remote: false,
+                                    },
                                 };
                                 executor
                                     .cache_upload(

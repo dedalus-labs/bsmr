@@ -166,9 +166,65 @@ impl PreparedCommandOptionalExecutor for LocalActionCacheChecker {
     }
 }
 
-/// Publishes successful local command results to the user-level disk cache.
+/// Serves an action from the local disk cache before asking the remote action cache.
+pub struct LayeredActionCacheChecker {
+    pub local: Arc<dyn PreparedCommandOptionalExecutor>,
+    pub remote: Arc<dyn PreparedCommandOptionalExecutor>,
+}
+
+#[async_trait]
+impl PreparedCommandOptionalExecutor for LayeredActionCacheChecker {
+    async fn maybe_execute(
+        &self,
+        command: &PreparedCommand<'_, '_>,
+        manager: CommandExecutionManager,
+        cancellations: &CancellationContext,
+    ) -> ControlFlow<CommandExecutionResult, CommandExecutionManager> {
+        let manager = self
+            .local
+            .maybe_execute(command, manager, cancellations)
+            .await?;
+        self.remote
+            .maybe_execute(command, manager, cancellations)
+            .await
+    }
+}
+
+/// Publishes every result to the local disk cache and, when allowed, to the remote cache.
+pub struct LayeredCacheUploader {
+    pub local: Arc<dyn UploadCache>,
+    pub remote: Arc<dyn UploadCache>,
+}
+
+#[async_trait]
+impl UploadCache for LayeredCacheUploader {
+    fn is_local_action_cache(&self) -> bool {
+        self.local.is_local_action_cache()
+    }
+
+    async fn upload(
+        &self,
+        info: &CacheUploadInfo<'_>,
+        result: &CommandExecutionResult,
+        re_result: Option<TActionResult2>,
+        dep_file_bundle: Option<&mut dyn IntoRemoteDepFile>,
+        action: &bsmr_execute::execute::action_digest_and_blobs::ActionDigestAndBlobs,
+    ) -> bsmr_error::Result<CacheUploadResults> {
+        let local = self.local.upload(info, result, None, None, action).await?;
+        // A dep file bundle is offered only when the action allows remote dep file uploads.
+        if !info.destinations.remote && dep_file_bundle.is_none() {
+            return Ok(local);
+        }
+        self.remote
+            .upload(info, result, re_result, dep_file_bundle, action)
+            .await
+    }
+}
+
+/// Publishes successful command results to the user-level disk cache.
 pub struct LocalActionCacheUploader {
     pub artifact_fs: ArtifactFs,
+    pub materializer: Arc<dyn Materializer>,
     pub blocking_executor: Arc<dyn BlockingExecutor>,
     pub cache: Arc<LocalActionCache>,
 }
@@ -187,7 +243,14 @@ impl UploadCache for LocalActionCacheUploader {
         _dep_file_bundle: Option<&mut dyn IntoRemoteDepFile>,
         action: &bsmr_execute::execute::action_digest_and_blobs::ActionDigestAndBlobs,
     ) -> bsmr_error::Result<CacheUploadResults> {
-        if !result.was_locally_executed() {
+        if !info.destinations.local {
+            return Ok(CacheUploadResults {
+                cache_upload_outcome: CacheUploadOutcome::ExecutorUploadDisabled,
+                dep_file_cache_upload_outcome: DepFileCacheUploadOutcome::NoDepFileBundle,
+                dep_file_cache_upload_key: None,
+            });
+        }
+        if !result.was_locally_executed() && !result.has_remote_outputs() {
             return Ok(CacheUploadResults {
                 cache_upload_outcome: CacheUploadOutcome::NonLocalExecution,
                 dep_file_cache_upload_outcome: DepFileCacheUploadOutcome::NoDepFileBundle,
@@ -218,6 +281,24 @@ impl UploadCache for LocalActionCacheUploader {
                 dep_file_cache_upload_outcome: DepFileCacheUploadOutcome::NoDepFileBundle,
                 dep_file_cache_upload_key: None,
             });
+        }
+        if result.has_remote_outputs() {
+            // Publication copies output bytes from disk, and remote outputs are declared lazily.
+            let paths = result
+                .outputs
+                .iter()
+                .map(|(requested, value)| {
+                    let content_hash = requested
+                        .has_content_based_path()
+                        .then(|| value.content_based_path_hash());
+                    Ok(requested
+                        .as_ref()
+                        .resolve(&self.artifact_fs, content_hash.as_ref())?
+                        .path()
+                        .to_owned())
+                })
+                .collect::<bsmr_error::Result<Vec<_>>>()?;
+            self.materializer.ensure_materialized(paths).await?;
         }
         let streams = result.report.std_streams.clone().into_bytes().await?;
         self.blocking_executor
