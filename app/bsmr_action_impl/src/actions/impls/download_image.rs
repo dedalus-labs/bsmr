@@ -24,7 +24,6 @@ use bsmr_common::dependency_set::download_image;
 use bsmr_common::file_ops::metadata::FileDigestConfig;
 use bsmr_core::category::CategoryRef;
 use bsmr_error::BsmrErrorContext;
-use bsmr_error::conversion::from_any_with_tag;
 use bsmr_execute::artifact_value::ArtifactValue;
 use bsmr_execute::directory::INTERNER;
 use bsmr_execute::entry::build_entry_from_disk;
@@ -128,7 +127,7 @@ impl Action for DownloadImageAction {
             layout.as_path(),
         )
         .await
-        .map_err(|err| from_any_with_tag(err, bsmr_error::ErrorTag::Http))
+        .map_err(bsmr_error::Error::from)
         .with_bsmr_error_context(|| format!("Downloading `{}`", self.inner.reference))?;
         let (entry, _hashing_time) = build_entry_from_disk(
             layout,
@@ -139,7 +138,9 @@ impl Action for DownloadImageAction {
         .await?;
         let entry = entry
             .ok_or_else(|| {
-                DownloadImageActionError::MissingLayout(self.inner.reference.to_string())
+                bsmr_error::Error::from(DownloadImageActionError::MissingLayout(
+                    self.inner.reference.to_string(),
+                ))
             })?
             .map_dir(|dir| {
                 dir.fingerprint(ctx.digest_config().as_directory_serializer())
