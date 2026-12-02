@@ -31,6 +31,7 @@ use sha2::Sha256;
 pub use self::lock::DependencyLock;
 pub use self::lock::LockedDependency;
 pub use self::manifest::Dependency;
+pub use self::oci::download_image;
 pub use self::manifest::ProjectManifest;
 pub use self::manifest::Source;
 pub use self::receipt::ActionEvidence;

@@ -23,6 +23,7 @@ use allocative::Allocative;
 use bsmr_cli_proto::ConfigOverride;
 use bsmr_core::cells::cell_root_path::CellRootPath;
 use bsmr_core::fs::project_rel_path::ProjectRelativePath;
+use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use bsmr_hash::StdBsmrHashMap;
 use dupe::Dupe;
 use pagable::Pagable;
@@ -35,6 +36,8 @@ use crate::config::file_ops::ConfigParserFileOps;
 use crate::config::file_ops::ConfigPath;
 use crate::config::key::BsmrconfigKeyRef;
 use crate::config::parser::ConfigParser;
+use crate::dependency_set::DEPENDENCY_LOCK_FILE;
+use crate::dependency_set::DependencyLock;
 
 #[derive(Clone, Dupe, Debug, Allocative, Pagable)]
 pub struct BsmrConfig(pub(crate) Arc<ConfigData>);
@@ -306,6 +309,12 @@ impl BsmrConfig {
         }
         if apply_root_defaults {
             parser.apply_root_defaults();
+            let lock = ConfigPath::Project(ProjectRelativePathBuf::unchecked_new(
+                DEPENDENCY_LOCK_FILE.to_owned(),
+            ));
+            if let Some(lines) = file_ops.read_file_lines_if_exists(&lock).await? {
+                parser.apply_locked_references(&DependencyLock::parse(&lines.join("\n"))?);
+            }
         }
 
         for config_arg in config_args {

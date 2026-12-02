@@ -228,8 +228,13 @@ impl DependencyLock {
             path: path.display().to_string(),
             message: err.to_string(),
         })?;
-        let lock: Self = toml::from_str(&text)
-            .map_err(|err| DependencySetError::InvalidLock(err.to_string()))?;
+        Self::parse(&text)
+    }
+
+    /// Parses, validates, and canonicalizes lock `text`.
+    pub fn parse(text: &str) -> Result<Self, DependencySetError> {
+        let lock: Self =
+            toml::from_str(text).map_err(|err| DependencySetError::InvalidLock(err.to_string()))?;
         if lock.schema != SCHEMA_VERSION {
             return Err(DependencySetError::InvalidLock(format!(
                 "unsupported schema version {}; expected {SCHEMA_VERSION}",

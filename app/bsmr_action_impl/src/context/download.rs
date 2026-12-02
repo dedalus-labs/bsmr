@@ -38,6 +38,7 @@ use crate::actions::impls::cas_artifact::ArtifactKind;
 use crate::actions::impls::cas_artifact::DirectoryKind;
 use crate::actions::impls::cas_artifact::UnregisteredCasArtifactAction;
 use crate::actions::impls::download_file::UnregisteredDownloadFileAction;
+use crate::actions::impls::download_image::UnregisteredDownloadImageAction;
 
 #[derive(bsmr_error::Error, Debug)]
 #[bsmr(tag = Tier0)]
@@ -97,6 +98,30 @@ pub(crate) fn analysis_actions_methods_download(methods: &mut MethodsBuilder) {
             None,
         )?;
 
+        Ok(declaration.into_declared_artifact(AssociatedArtifacts::new()))
+    }
+
+    /// Downloads one platform of an OCI image as an image layout directory.
+    ///
+    /// `reference` is `<registry>/<path>@sha256:<digest>`, as `bsmr.lock` records it, and
+    /// `platform` is `<os>/<architecture>`. Every byte is checked against the digest that names
+    /// it, and the layout's `index.json` names the platform's manifest.
+    fn download_image<'v>(
+        this: &AnalysisActions<'v>,
+        #[starlark(require = pos)] output: OutputArtifactArg<'v>,
+        #[starlark(require = named)] reference: &str,
+        #[starlark(require = named)] platform: &str,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> starlark::Result<ValueTyped<'v, StarlarkDeclaredArtifact<'v>>> {
+        let mut this = this.state()?;
+        let (declaration, output_artifact) =
+            this.get_or_declare_output(eval, output, OutputType::Directory, None)?;
+        this.register_action(
+            bsmr_indexset![output_artifact],
+            UnregisteredDownloadImageAction::new(Arc::from(reference), Arc::from(platform)),
+            None,
+            None,
+        )?;
         Ok(declaration.into_declared_artifact(AssociatedArtifacts::new()))
     }
 

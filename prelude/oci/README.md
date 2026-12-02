@@ -39,7 +39,7 @@ native compiler outputs -> oci_layer -> layer metadata -> oci_image
 
 | Rule | Result |
 | --- | --- |
-| oci_pull | A public image acquired anonymously from a direct manifest lock |
+| oci_pull | One platform of an image pinned in `bsmr.lock`, as an OCI layout |
 | oci_layer | Files, directories, Linux executables, and literal links in a compact layer |
 | oci_layer_from_tar | An unchanged tar or gzip archive with verified layer metadata |
 | oci_image | Configuration, manifest, and descriptor assembled from layer metadata |
@@ -191,32 +191,32 @@ sources and test their unpacked contents and runtime behavior. Digest validation
 checks byte integrity, while the base image still determines what files and
 programs enter the container.
 
-## Acquire a locked public base
+## Pull a pinned base image
 
-```python
-load("@prelude//oci:defs.bzl", "oci_pull")
+Declare the image in `bsmr.toml` and lock it with `bsmr deps update`:
 
-oci_pull(
-    name = "base",
-    image = "docker.io/library/debian:bookworm-slim",
-    platform = "linux/arm64",
-    lock = "image.lock.json",
-    toolchain = "//tools:oci",
-)
+```toml
+[deps]
+debian = { image = "docker.io/library/debian", version = "~13" }
 ```
 
-The lock contains exactly `version` (1), `image`, `platform`, and
-`manifest_digest`. The digest must identify a direct OCI image manifest.
-Image spelling and platform must match the rule. Index locks are rejected;
-select and pin the platform's child manifest explicitly.
+`oci_pull` downloads the locked digest for one platform, and `oci_import`
+reads the layout like any other:
 
-`oci_pull` supports public anonymous registries, including ECR and GCR.
-The client receives an empty Docker configuration and cannot discover cloud
-credentials, metadata identity, or host credential helpers. Registry hosts must
-be DNS names. IP literals, `localhost`, and `.localhost` names are rejected
-because the pinned client can retry those addresses over plaintext HTTP.
-All config and layer bytes are verified before an image provider is returned.
-Tag refresh is not part of a cached build.
+```python
+load("@prelude//oci:defs.bzl", "oci_import", "oci_pull")
+
+oci_pull(name = "debian_layout", image = "debian", platform = "linux/arm64")
+
+oci_import(name = "debian", layout = ":debian_layout", platform = "linux/arm64")
+```
+
+Builds read the pin as `read_root_config("deps", "debian")`, which holds
+`<registry>/<path>@sha256:<digest>` from `bsmr.lock`. The download asks for
+anonymous pull access, checks the manifest, config and every layer against the
+digest that names it, and keeps only the requested platform's manifest from an
+index. Changing the pin changes the action, so the next build downloads the new
+image. The build never reads tags.
 
 ## Verification
 

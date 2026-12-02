@@ -3,9 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Lists an OCI repository's version tags and reads a tag's digest over the distribution API.
+// Lists an OCI repository's version tags, reads a tag's digest, and downloads an image by digest
+// over the distribution API.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use bsmr_http::HttpClient;
 use bsmr_http::HttpClientBuilder;
@@ -16,13 +18,24 @@ use http::Request;
 use http::StatusCode;
 use http::header;
 use serde::Deserialize;
+use serde::Serialize;
 
 use super::DependencySetError;
 use super::newest_matching_tag;
 use super::sha256_prefixed;
+use super::validate_sha256_digest;
 
 /// Tags requested per page of `tags/list`.
 const PAGE_SIZE: usize = 1000;
+
+/// Redirects followed per request. Registries send blob reads to storage hosts this way.
+const MAX_REDIRECTS: usize = 10;
+
+/// Index kinds, which list one manifest per platform.
+const INDEX_TYPES: [&str; 2] = [
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+];
 
 /// Manifest kinds a tag may name. An index covers every platform, so it is preferred.
 const MANIFEST_TYPES: &str = "application/vnd.oci.image.index.v1+json, \
@@ -55,7 +68,7 @@ pub(super) fn newest_image(
         .build()
         .map_err(|err| target.error(err.to_string()))?;
     runtime.block_on(async {
-        let mut registry = Registry::open(&target).await?;
+        let mut registry = Registry::open(&target, open_client(&target).await?);
         let tags = registry.tags().await?;
         let Some((tag, version)) =
             newest_matching_tag(tags.iter().map(String::as_str), requirement)
@@ -69,6 +82,152 @@ pub(super) fn newest_image(
             digest,
         }))
     })
+}
+
+/// Writes the image `reference` (`<registry>/<path>@sha256:...`) names for `platform`
+/// (`<os>/<architecture>`) as an OCI image layout in the empty directory `output`.
+///
+/// Every byte is checked against the digest that names it, starting from the locked digest, so
+/// the layout is the locked image whatever the registry serves. An index is narrowed to the
+/// manifest for `platform`, which the layout's `index.json` then names.
+pub async fn download_image(
+    reference: &str,
+    platform: &str,
+    output: &Path,
+) -> Result<(), DependencySetError> {
+    let invalid = |reason: &str| DependencySetError::InvalidImage {
+        name: reference.to_owned(),
+        image: reference.to_owned(),
+        reason: reason.to_owned(),
+    };
+    let (repository, digest) = reference
+        .split_once('@')
+        .ok_or_else(|| invalid("it must be `<registry>/<path>@sha256:<digest>`"))?;
+    validate_sha256_digest("digest", digest)?;
+    let (os, architecture) = platform
+        .split_once('/')
+        .ok_or_else(|| invalid("the platform must be `<os>/<architecture>`"))?;
+    let target = Target::parse(reference, repository)?;
+    let mut registry = Registry::open(&target, open_client(&target).await?);
+    let (media_type, bytes) = registry.manifest(digest).await?;
+    let (selected, manifest_bytes) = if INDEX_TYPES.contains(&media_type.as_str()) {
+        let index: Index = target.decode(&bytes)?;
+        let entry = index
+            .manifests
+            .into_iter()
+            .find(|entry| {
+                entry.platform.as_ref().is_some_and(|candidate| {
+                    candidate.os == os && candidate.architecture == architecture
+                })
+            })
+            .ok_or_else(|| target.error(format!("{digest} lists no manifest for {platform}")))?;
+        let (_, manifest_bytes) = registry.manifest(&entry.digest).await?;
+        (entry, manifest_bytes)
+    } else {
+        let descriptor = Descriptor {
+            media_type,
+            digest: digest.to_owned(),
+            size: bytes.len() as u64,
+            platform: Some(Platform {
+                os: os.to_owned(),
+                architecture: architecture.to_owned(),
+                variant: None,
+            }),
+        };
+        (descriptor, bytes)
+    };
+    let manifest: Manifest = target.decode(&manifest_bytes)?;
+    let blobs = output.join("blobs").join("sha256");
+    target
+        .write(&blobs.join(&selected.digest[7..]), &manifest_bytes)
+        .await?;
+    for blob in std::iter::once(&manifest.config).chain(&manifest.layers) {
+        let body = registry.blob(&blob.digest).await?;
+        if body.len() as u64 != blob.size {
+            return Err(target.error(format!(
+                "blob {} is {} bytes, but its manifest says {}",
+                blob.digest,
+                body.len(),
+                blob.size
+            )));
+        }
+        target.write(&blobs.join(&blob.digest[7..]), &body).await?;
+    }
+    target
+        .write(
+            &output.join("oci-layout"),
+            br#"{"imageLayoutVersion":"1.0.0"}"#,
+        )
+        .await?;
+    let index = serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": INDEX_TYPES[0],
+        "manifests": [selected],
+    });
+    target
+        .write(&output.join("index.json"), index.to_string().as_bytes())
+        .await
+}
+
+/// Opens an HTTP client that leaves redirects to [`Registry::get`], which drops the token
+/// before following one to another host.
+async fn open_client(target: &Target) -> Result<HttpClient, DependencySetError> {
+    let mut builder = HttpClientBuilder::oss()
+        .await
+        .map_err(|err| target.error(err.to_string()))?;
+    builder.with_max_redirects(0);
+    Ok(builder.build())
+}
+
+/// The fields of an image index this client reads.
+#[derive(Deserialize)]
+struct Index {
+    /// One manifest per platform.
+    manifests: Vec<Descriptor>,
+}
+
+/// The fields of an image manifest this client reads.
+#[derive(Deserialize)]
+struct Manifest {
+    /// The image config blob.
+    config: Descriptor,
+    /// Filesystem layer blobs, base first.
+    layers: Vec<Descriptor>,
+}
+
+/// A content descriptor, as the image spec writes it.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Descriptor {
+    /// Kind of the content.
+    media_type: String,
+    /// `sha256:` digest of the content.
+    digest: String,
+    /// Length of the content in bytes.
+    size: u64,
+    /// Platform an index entry runs on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    platform: Option<Platform>,
+}
+
+/// The platform an index entry runs on.
+#[derive(Deserialize, Serialize)]
+struct Platform {
+    /// Operating system, such as `linux`.
+    os: String,
+    /// CPU architecture, such as `arm64`.
+    architecture: String,
+    /// CPU variant, such as `v8`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    variant: Option<String>,
+}
+
+/// The one field every manifest and index carries that names its kind.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MediaType {
+    /// Kind of the document.
+    media_type: String,
 }
 
 /// Where a repository's distribution API lives.
@@ -124,6 +283,24 @@ impl Target {
             message,
         }
     }
+
+    /// Parses a registry document.
+    fn decode<'de, T: Deserialize<'de>>(&self, bytes: &'de [u8]) -> Result<T, DependencySetError> {
+        serde_json::from_slice(bytes).map_err(|err| self.error(err.to_string()))
+    }
+
+    /// Writes one file of an image layout, creating its directory.
+    async fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), DependencySetError> {
+        let io = |err: std::io::Error| DependencySetError::Io {
+            operation: "write",
+            path: path.display().to_string(),
+            message: err.to_string(),
+        };
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent).await.map_err(io)?;
+        }
+        tokio::fs::write(path, bytes).await.map_err(io)
+    }
 }
 
 /// One page of `tags/list`.
@@ -151,17 +328,43 @@ struct Registry<'a> {
 }
 
 impl<'a> Registry<'a> {
-    /// Opens a client for `target`.
-    async fn open(target: &'a Target) -> Result<Self, DependencySetError> {
-        let mut builder = HttpClientBuilder::oss()
-            .await
-            .map_err(|err| target.error(err.to_string()))?;
-        builder.with_max_redirects(10);
-        Ok(Self {
+    /// Opens a session for `target` over `client`.
+    fn open(target: &'a Target, client: HttpClient) -> Self {
+        Self {
             target,
-            client: builder.build(),
+            client,
             token: None,
-        })
+        }
+    }
+
+    /// Returns the kind and bytes of the manifest or index `digest` names, checked against it.
+    async fn manifest(&mut self, digest: &str) -> Result<(String, Bytes), DependencySetError> {
+        validate_sha256_digest("digest", digest)?;
+        let url = format!("{}/manifests/{digest}", self.target.api);
+        let (_, body) = self.get(&url, MANIFEST_TYPES).await?;
+        self.verify(digest, &body)?;
+        let kind: MediaType = self.target.decode(&body)?;
+        Ok((kind.media_type, body))
+    }
+
+    /// Returns the bytes of the blob `digest` names, checked against it.
+    async fn blob(&mut self, digest: &str) -> Result<Bytes, DependencySetError> {
+        validate_sha256_digest("digest", digest)?;
+        let url = format!("{}/blobs/{digest}", self.target.api);
+        let (_, body) = self.get(&url, "application/octet-stream").await?;
+        self.verify(digest, &body)?;
+        Ok(body)
+    }
+
+    /// Rejects content that does not hash to the digest it was requested by.
+    fn verify(&self, digest: &str, body: &[u8]) -> Result<(), DependencySetError> {
+        let actual = sha256_prefixed(body);
+        if actual != digest {
+            return Err(self.target.error(format!(
+                "requested {digest}, but the content hashes to {actual}"
+            )));
+        }
+        Ok(())
     }
 
     /// Lists every tag, page by page, until a page is empty or repeats the previous one.
@@ -216,36 +419,59 @@ impl<'a> Registry<'a> {
     }
 
     /// Sends a GET, answering one bearer challenge with an anonymous pull token.
+    ///
+    /// Redirects lead to storage hosts that sign their own URLs, so they are followed without
+    /// the token.
     async fn get(
         &mut self,
         url: &str,
         accept: &str,
     ) -> Result<(HeaderMap, Bytes), DependencySetError> {
-        let (status, headers, body) = self.send(url, accept).await?;
-        let (status, headers, body) = match (status, &self.token) {
+        let (status, headers, body) = self.send(url, accept, true).await?;
+        let (mut status, mut headers, mut body) = match (status, &self.token) {
             (StatusCode::UNAUTHORIZED, None) => {
                 self.token = Some(self.pull_token(&headers).await?);
-                self.send(url, accept).await?
+                self.send(url, accept, true).await?
             }
             _ => (status, headers, body),
         };
+        let mut location =
+            url::Url::parse(url).map_err(|err| self.target.error(err.to_string()))?;
+        for _ in 0..MAX_REDIRECTS {
+            if !status.is_redirection() {
+                break;
+            }
+            let next = headers
+                .get(header::LOCATION)
+                .ok_or_else(|| {
+                    self.target
+                        .error(format!("GET {url} redirected without a Location"))
+                })?
+                .to_str()
+                .map_err(|err| self.target.error(err.to_string()))?;
+            location = location
+                .join(next)
+                .map_err(|err| self.target.error(err.to_string()))?;
+            (status, headers, body) = self.send(location.as_str(), accept, false).await?;
+        }
         if !status.is_success() {
             return Err(self.target.error(format!("GET {url} answered {status}")));
         }
         Ok((headers, body))
     }
 
-    /// Sends one GET with the current token and reads the whole body.
+    /// Sends one GET, with the current token when `authorized`, and reads the whole body.
     async fn send(
         &self,
         url: &str,
         accept: &str,
+        authorized: bool,
     ) -> Result<(StatusCode, HeaderMap, Bytes), DependencySetError> {
         let mut request = Request::builder()
             .method(Method::GET)
             .uri(url)
             .header(header::ACCEPT, accept);
-        if let Some(token) = &self.token {
+        if let Some(token) = self.token.as_ref().filter(|_| authorized) {
             request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
         let request = request
@@ -300,7 +526,7 @@ impl<'a> Registry<'a> {
         }
         let scope = format!("repository:{}:pull", self.target.path);
         url.query_pairs_mut().append_pair("scope", &scope);
-        let (status, _, body) = self.send(url.as_str(), "application/json").await?;
+        let (status, _, body) = self.send(url.as_str(), "application/json", false).await?;
         if !status.is_success() {
             return Err(self
                 .target

@@ -45,6 +45,8 @@ use crate::config::file_ops::ConfigParserFileOps;
 use crate::config::file_ops::ConfigPath;
 use crate::config::key::BsmrconfigKeyRef;
 use crate::config::parser::resolver::ConfigResolver;
+use crate::dependency_set::DEPENDENCY_LOCK_FILE;
+use crate::dependency_set::DependencyLock;
 
 mod resolver;
 
@@ -250,6 +252,31 @@ impl ConfigParser {
                         (*value).to_owned(),
                     )
                 });
+        }
+    }
+
+    /// Sets `deps.<name>` to the reference each locked dependency is pulled by, so build files
+    /// read a locked image with `read_root_config("deps", "<name>")`.
+    pub(crate) fn apply_locked_references(&mut self, lock: &DependencyLock) {
+        let source = Arc::new(ConfigFileLocation {
+            path: DEPENDENCY_LOCK_FILE.to_owned(),
+            include_source: None,
+        });
+        let section = self.values.entry("deps".to_owned()).or_default();
+        for (index, dep) in lock.deps.iter().enumerate() {
+            let Some(reference) = dep.reference() else {
+                continue;
+            };
+            section.values.insert(
+                dep.name().to_owned(),
+                ConfigValue::new_raw(
+                    ConfigFileLocationWithLine {
+                        source_file: source.dupe(),
+                        line: index + 1,
+                    },
+                    reference,
+                ),
+            );
         }
     }
 
