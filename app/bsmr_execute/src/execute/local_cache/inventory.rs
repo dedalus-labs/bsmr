@@ -10,6 +10,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use prost::Message;
 
@@ -22,6 +23,10 @@ use super::read_regular_file;
 use super::validate_blob_path;
 use crate::digest_config::DigestConfig;
 
+mod collection;
+
+pub use collection::LocalCacheCollection;
+
 /// Counts the action roots and CAS blobs visible to a local cache scan.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LocalCacheInventory {
@@ -33,11 +38,14 @@ pub struct LocalCacheInventory {
     pub orphan_blobs: u64,
     pub action_bytes: u64,
     pub blob_bytes: u64,
+    pub temporary_files: u64,
+    pub temporary_bytes: u64,
 }
 
 struct CacheEntry {
     path: PathBuf,
     bytes: u64,
+    modified: SystemTime,
 }
 
 struct ResultClosure {
@@ -51,8 +59,21 @@ impl LocalActionCache {
         &self,
         digest_config: DigestConfig,
     ) -> bsmr_error::Result<LocalCacheInventory> {
+        let _lock = self.shared_lock()?;
+        self.inventory_unlocked(digest_config)
+    }
+
+    /// Scans the cache while the caller holds the shared or exclusive lock.
+    fn inventory_unlocked(
+        &self,
+        digest_config: DigestConfig,
+    ) -> bsmr_error::Result<LocalCacheInventory> {
         let actions = cache_entries(&self.root.join("ac"))?;
         let blobs = cache_entries(&self.root.join("cas"))?;
+        let temporary = temporary_entries(&self.root.join("ac"))?
+            .into_iter()
+            .chain(temporary_entries(&self.root.join("cas"))?)
+            .collect::<Vec<_>>();
         let blob_paths = blobs
             .iter()
             .map(|entry| entry.path.clone())
@@ -61,18 +82,7 @@ impl LocalActionCache {
         let mut complete_actions = 0;
 
         for action in &actions {
-            let bytes = read_regular_file(&action.path)?.ok_or_else(|| {
-                io_error(
-                    "read inventory action",
-                    &action.path,
-                    io::Error::from(io::ErrorKind::NotFound),
-                )
-            })?;
-            let result: LocalActionResult =
-                serde_json::from_slice(&bytes).map_err(|source| LocalCacheError::DecodeAction {
-                    path: action.path.clone(),
-                    source,
-                })?;
+            let result = read_action_result(&action.path)?;
             let closure = self.result_closure(&result, digest_config)?;
             reachable.extend(closure.paths);
             complete_actions += u64::from(closure.complete);
@@ -88,6 +98,8 @@ impl LocalActionCache {
             orphan_blobs: blobs.len() as u64 - reachable_blobs,
             action_bytes: actions.iter().map(|entry| entry.bytes).sum(),
             blob_bytes: blobs.iter().map(|entry| entry.bytes).sum(),
+            temporary_files: temporary.len() as u64,
+            temporary_bytes: temporary.iter().map(|entry| entry.bytes).sum(),
         })
     }
 
@@ -138,7 +150,7 @@ impl LocalActionCache {
         closure: &mut ResultClosure,
     ) -> bsmr_error::Result<()> {
         self.add_blob(digest, digest_config, closure)?;
-        let Some(tree_bytes) = self.read_blob(digest, digest_config)? else {
+        let Some(tree_bytes) = self.read_blob_unlocked(digest, digest_config)? else {
             return Ok(());
         };
         let tree = remote_execution::Tree::decode(tree_bytes.as_slice()).map_err(|source| {
@@ -176,6 +188,18 @@ impl LocalActionCache {
 
 /// Lists immutable cache entries while excluding interrupted temporary writes.
 fn cache_entries(root: &Path) -> bsmr_error::Result<Vec<CacheEntry>> {
+    matching_entries(root, is_cache_key)
+}
+
+/// Lists interrupted writes that cannot be active while collection holds its lock.
+fn temporary_entries(root: &Path) -> bsmr_error::Result<Vec<CacheEntry>> {
+    matching_entries(root, is_temporary_key)
+}
+
+fn matching_entries(
+    root: &Path,
+    matches: impl Fn(&Path) -> bool,
+) -> bsmr_error::Result<Vec<CacheEntry>> {
     let prefixes = match fs::read_dir(root) {
         Ok(prefixes) => prefixes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -197,7 +221,7 @@ fn cache_entries(root: &Path) -> bsmr_error::Result<Vec<CacheEntry>> {
             let child =
                 child.map_err(|error| io_error("list cache prefix", prefix.path(), error))?;
             let path = child.path();
-            if !is_cache_key(&path) {
+            if !matches(&path) {
                 continue;
             }
             let metadata = fs::symlink_metadata(&path)
@@ -208,6 +232,9 @@ fn cache_entries(root: &Path) -> bsmr_error::Result<Vec<CacheEntry>> {
             entries.push(CacheEntry {
                 path,
                 bytes: metadata.len(),
+                modified: metadata
+                    .modified()
+                    .map_err(|error| io_error("read cache entry timestamp", child.path(), error))?,
             });
         }
     }
@@ -215,9 +242,79 @@ fn cache_entries(root: &Path) -> bsmr_error::Result<Vec<CacheEntry>> {
     Ok(entries)
 }
 
+/// Recognizes temporary files created beside one immutable cache key.
+fn is_temporary_key(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.split_once(".tmp."))
+        .is_some_and(|(key, suffix)| {
+            let mut parts = suffix.split('.');
+            let pid = parts.next();
+            let counter = parts.next();
+            key.len() == 64
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                && pid.is_some_and(|value| {
+                    is_canonical_decimal(value, false) && value.parse::<u32>().is_ok()
+                })
+                && counter.is_some_and(|value| {
+                    is_canonical_decimal(value, true) && value.parse::<u64>().is_ok()
+                })
+                && parts.next().is_none()
+        })
+}
+
+/// Accepts the decimal spelling emitted by unsigned integer formatting.
+fn is_canonical_decimal(value: &str, allow_zero: bool) -> bool {
+    match value.as_bytes() {
+        b"0" => allow_zero,
+        [first, rest @ ..] => (b'1'..=b'9').contains(first) && rest.iter().all(u8::is_ascii_digit),
+        [] => false,
+    }
+}
+
+/// Decodes one durable action root without accepting a missing file as a miss.
+fn read_action_result(path: &Path) -> bsmr_error::Result<LocalActionResult> {
+    let bytes = read_regular_file(path)?.ok_or_else(|| {
+        io_error(
+            "read inventory action",
+            path,
+            io::Error::from(io::ErrorKind::NotFound),
+        )
+    })?;
+    serde_json::from_slice(&bytes).map_err(|source| {
+        LocalCacheError::DecodeAction {
+            path: path.to_owned(),
+            source,
+        }
+        .into()
+    })
+}
+
 /// Recognizes the SHA-256 filenames used for AC and CAS entry placement.
 fn is_cache_key(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::is_temporary_key;
+
+    #[test]
+    fn temporary_key_requires_canonical_writer_spelling() {
+        let key = "a".repeat(64);
+        assert!(is_temporary_key(Path::new(&format!("{key}.tmp.1.0"))));
+        for suffix in ["+1.+0", "01.0", "0.0", "1.00", "1.0.keep"] {
+            assert!(!is_temporary_key(Path::new(&format!("{key}.tmp.{suffix}"))));
+        }
+        assert!(!is_temporary_key(Path::new(&format!(
+            "{}.tmp.1.0",
+            key.to_ascii_uppercase()
+        ))));
+    }
 }

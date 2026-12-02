@@ -136,13 +136,21 @@ try {
 	await build("declaredInput", "alpha");
 	writeFileSync(asset, "beta");
 	await build("declaredInputChanged", "beta");
+	const hasIsolation = process.platform === "darwin" || await run("bwrap", ["--unshare-user", "--ro-bind", "/", "/", "/usr/bin/true"]).then(() => true, () => false);
 	const outside = join(root, "outside.txt");
 	writeFileSync(outside, "outside");
-	for (const source of [`include_str!(${JSON.stringify(outside)})`, 'env!("HOME")']) {
+	const undeclaredCases: Array<[string, RegExp]> = [
+		[
+			`include_str!(${JSON.stringify(outside)})`,
+			hasIsolation ? /Operation not permitted|No such file|Permission denied/ : /undeclared Rust source input/,
+		],
+		['env!("HOME")', /undeclared Rust environment input/],
+	];
+	for (const [source, expectedError] of undeclaredCases) {
 		writeFileSync(join(cwd, "app/src/main.rs"), `fn main() { print!("{}", ${source}); }`);
-		await assert.rejects(run(binary, ["build", "app"], options), /undeclared Rust (source|environment) input/);
+		await assert.rejects(run(binary, ["build", "app"], options), expectedError);
 		await run(binary, ["kill"], options);
-		await assert.rejects(run(binary, ["build", "app"], options), /undeclared Rust (source|environment) input/);
+		await assert.rejects(run(binary, ["build", "app"], options), expectedError);
 	}
 	writeFileSync(join(cwd, "app/src/main.rs"), main);
 	console.log("ok: declared input changes rebuild; undeclared source/environment reads cannot publish results");
@@ -151,7 +159,6 @@ try {
 	await assert.rejects(run(binary, ["build", "both:lib"], options), /binary target name `lib` is reserved/);
 	writeFileSync(join(cwd, "both/Cargo.toml"), bothManifest);
 	rmSync(join(cwd, "recipe"), { recursive: true });
-	const hasIsolation = process.platform === "darwin" || await run("bwrap", ["--unshare-user", "--ro-bind", "/", "/", "/usr/bin/true"]).then(() => true, () => false);
 	if (hasIsolation) {
 		writeFileSync(join(cwd, "app/build.rs"), 'fn main() { println!("cargo:rustc-env=FROM_BUILD_SCRIPT=isolated"); }\n');
 		writeFileSync(join(cwd, "app/src/main.rs"), 'fn main() { println!("{}:{}", renamed::value(), env!("FROM_BUILD_SCRIPT")); }\n');

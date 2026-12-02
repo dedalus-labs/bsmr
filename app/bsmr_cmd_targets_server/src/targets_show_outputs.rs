@@ -158,6 +158,12 @@ async fn retrieve_artifacts_for_targets(
                     let res = ctx
                         .get_interpreter_results(package_with_modifiers.package.dupe())
                         .await?;
+                    let res = if res.needs_rust_toolchain(&spec) {
+                        ctx.get_interpreter_results_with_rust(package_with_modifiers.package.dupe())
+                            .await?
+                    } else {
+                        res
+                    };
                     retrieve_artifacts_for_spec(
                         ctx,
                         package_with_modifiers.package.dupe(),
@@ -190,15 +196,23 @@ async fn retrieve_artifacts_for_spec(
     let available_targets = res.targets();
 
     let todo_targets: Vec<(ProvidersLabel, &GlobalCfgOptions)> = match spec {
-        PackageSpec::All() => available_targets
-            .keys()
-            .map(|t| {
-                (
-                    ProvidersLabel::default_for(TargetLabel::new(package.dupe(), t)),
-                    global_cfg_options,
+        PackageSpec::All() => {
+            if let Some(channel) = res.missing_rust_toolchain() {
+                return Err(bsmr_common::rust_graph::RustGraphError::MissingToolchain(
+                    channel.to_owned(),
                 )
-            })
-            .collect(),
+                .into());
+            }
+            available_targets
+                .keys()
+                .map(|t| {
+                    (
+                        ProvidersLabel::default_for(TargetLabel::new(package.dupe(), t)),
+                        global_cfg_options,
+                    )
+                })
+                .collect()
+        }
         PackageSpec::Targets(targets) => {
             for (target_name, _) in &targets {
                 res.resolve_target(target_name)?;

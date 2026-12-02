@@ -33,9 +33,9 @@ use super::unsupported;
 pub(super) enum CodeExecution {
     /// Compilation may not execute code supplied by a package.
     CompilerOnly,
-    /// Every action runs inside a verified declared-input sandbox.
+    /// Every action and test runs inside a verified declared-input sandbox.
     DeclaredInputs,
-    /// Per-action isolation is available for graphs that run package code or configured linkers.
+    /// Per-action isolation is available while test binaries execute on the host.
     PerActionDeclaredInputs,
 }
 
@@ -56,8 +56,12 @@ pub(super) fn render(
     if graph.workspace_root != root {
         return Err(unsupported("planner", "workspace root mismatch"));
     }
-    let isolate_actions = matches!(execution, CodeExecution::PerActionDeclaredInputs)
-        && graph.units.iter().any(Unit::needs_isolation);
+    // Isolate native actions whenever a declared-input sandbox is available so links
+    // and build scripts enter the local action cache even in graphs with no package code.
+    let isolate_actions = matches!(
+        execution,
+        CodeExecution::DeclaredInputs | CodeExecution::PerActionDeclaredInputs
+    );
     let checkout_root = toolchain
         .rsplit_once(':')
         .map_or(toolchain, |(package, _)| package);
@@ -182,7 +186,16 @@ impl Renderer<'_> {
             .iter()
             .any(|&root| self.graph.units[root].package_id == unit.package_id);
         let environment = unit.environment(primary);
-        let isolated = if self.isolate_actions {
+        // Compiling a test inside a remounted sandbox bakes the sandbox path into
+        // compile-time `env!("CARGO_MANIFEST_DIR")` and `env!("CARGO_BIN_EXE_*")`, which
+        // does not exist when `bsmr test` executes the binary on the host. Keep plain
+        // host-executed tests outside the per-action sandbox unless the graph needs
+        // isolation (including transitive proc-macros, build scripts, or custom linkers).
+        let isolate_unit = self.isolate_actions
+            && (rule != "rust_test"
+                || matches!(self.execution, CodeExecution::DeclaredInputs)
+                || self.graph.units.iter().any(Unit::needs_isolation));
+        let isolated = if isolate_unit {
             ", declared_inputs_only = True"
         } else {
             ""

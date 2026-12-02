@@ -14,8 +14,10 @@ use std::io::Read;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+use std::time::SystemTime;
 
 use allocative::Allocative;
 use bsmr_common::file_ops::metadata::FileDigest;
@@ -36,10 +38,14 @@ use crate::execute::action_digest::ActionDigest;
 
 mod flight;
 mod inventory;
+mod lock;
 
 pub use flight::LocalActionLease;
+pub use flight::LocalActionPin;
 pub use flight::LocalActionReservation;
+pub use inventory::LocalCacheCollection;
 pub use inventory::LocalCacheInventory;
+use lock::CacheLock;
 
 static TEMPORARY_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -89,10 +95,14 @@ enum LocalCacheError {
     },
     #[error("Local cache entry '{}' is not a regular file", _0.display())]
     NotFile(PathBuf),
+    #[error("Local cache action root '{}' appeared without a pin", _0.display())]
+    MissingActionPin(PathBuf),
     #[error("BSMR_LOCAL_CACHE_DIR must be absolute, got '{}'", _0.display())]
     RelativeCacheDirectory(PathBuf),
     #[error("BSMR_LOCAL_CACHE_MATERIALIZATION must be `copy` or `reflink`, got '{value:?}'")]
     UnsupportedMaterialization { value: OsString },
+    #[error("BSMR_LOCAL_CACHE_MAX_BYTES must be a non-negative integer byte count, got '{0:?}'")]
+    InvalidMaxBytes(OsString),
     #[error("Local cache digest has a negative size: {0}")]
     NegativeSize(i64),
     #[error("Local cache digest declares {declared}, but its hash parses as {parsed}")]
@@ -185,6 +195,16 @@ pub struct LocalActionResult {
 pub struct LocalActionCache {
     root: PathBuf,
     materialization: LocalCacheMaterialization,
+    #[allocative(skip)]
+    estimated_bytes: AtomicU64,
+    #[allocative(skip)]
+    dirty: AtomicBool,
+}
+
+/// Holds the shared cache lock across one complete CAS and action-root publication.
+pub struct LocalCachePublication<'a> {
+    cache: &'a LocalActionCache,
+    _lock: CacheLock,
 }
 
 /// Selects how cached objects become writable output files.
@@ -206,6 +226,19 @@ impl LocalCacheMaterialization {
             _ => Err(LocalCacheError::UnsupportedMaterialization { value }.into()),
         }
     }
+}
+
+/// Bounds the machine-wide action cache by aggregate logical bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LocalCachePolicy {
+    pub max_bytes: u64,
+}
+
+mod policy {
+    pub(super) const GIB: u64 = 1024 * 1024 * 1024;
+    pub(super) const MAX_BYTES: u64 = 100 * GIB;
+    pub(super) const MIN_BYTES: u64 = 10 * GIB;
+    pub(super) const ROUND_BYTES: u64 = 5 * GIB;
 }
 
 impl LocalActionCache {
@@ -236,11 +269,65 @@ impl LocalActionCache {
         Ok(Self {
             root,
             materialization,
+            estimated_bytes: AtomicU64::new(0),
+            dirty: AtomicBool::new(false),
         })
+    }
+
+    /// Reports whether local publications have pushed estimated usage past `max_bytes`.
+    pub fn needs_collection(&self, max_bytes: u64) -> bool {
+        self.dirty.load(Ordering::Relaxed)
+            && self.estimated_bytes.load(Ordering::Relaxed) > max_bytes
+    }
+
+    /// Runs collection only after local publications push estimated usage past `max_bytes`.
+    pub fn collect_if_over_budget(
+        &self,
+        max_bytes: u64,
+        digest_config: DigestConfig,
+    ) -> bsmr_error::Result<Option<LocalCacheCollection>> {
+        if !self.needs_collection(max_bytes) {
+            return Ok(None);
+        }
+        Ok(Some(self.collect(max_bytes, false, digest_config)?))
+    }
+
+    /// Starts one publication that collection cannot interrupt.
+    pub fn begin_publication(&self) -> bsmr_error::Result<LocalCachePublication<'_>> {
+        Ok(LocalCachePublication {
+            cache: self,
+            _lock: CacheLock::shared(&self.root)?,
+        })
+    }
+
+    /// Resolves the exact machine cache budget or its disk-scaled default.
+    pub fn policy(&self) -> bsmr_error::Result<LocalCachePolicy> {
+        fs::create_dir_all(&self.root)
+            .map_err(|error| io_error("create cache root", &self.root, error))?;
+        let max_bytes = match std::env::var_os("BSMR_LOCAL_CACHE_MAX_BYTES") {
+            Some(value) => value
+                .to_str()
+                .and_then(|value| value.parse().ok())
+                .ok_or_else(|| LocalCacheError::InvalidMaxBytes(value.clone()))?,
+            None => {
+                let disk = bsmr_fs::fs_util::disk_space_stats(AbsPath::new(&self.root)?)?;
+                scaled_cache_budget(disk.total_space)
+            }
+        };
+        Ok(LocalCachePolicy { max_bytes })
     }
 
     /// Returns an action result only when every referenced CAS object exists.
     pub fn action_result(
+        &self,
+        action: &ActionDigest,
+    ) -> bsmr_error::Result<Option<LocalActionResult>> {
+        let _lock = self.shared_lock()?;
+        self.action_result_unlocked(action)
+    }
+
+    /// Returns an action result while the caller holds the shared cache lock.
+    pub(super) fn action_result_unlocked(
         &self,
         action: &ActionDigest,
     ) -> bsmr_error::Result<Option<LocalActionResult>> {
@@ -255,6 +342,7 @@ impl LocalActionCache {
                 source,
             })?;
         if self.has_complete_closure(&result)? {
+            touch(&path)?;
             Ok(Some(result))
         } else {
             Ok(None)
@@ -263,6 +351,15 @@ impl LocalActionCache {
 
     /// Atomically publishes an action result after its CAS closure.
     pub fn publish_action_result(
+        &self,
+        action: &ActionDigest,
+        result: &LocalActionResult,
+    ) -> bsmr_error::Result<()> {
+        self.begin_publication()?.finish(action, result)
+    }
+
+    /// Publishes an action root while the caller holds the shared cache lock.
+    fn publish_action_result_unlocked(
         &self,
         action: &ActionDigest,
         result: &LocalActionResult,
@@ -276,11 +373,24 @@ impl LocalActionCache {
             output
                 .write_all(&bytes)
                 .map_err(|source| io_error("write", &path, source))
-        })
+        })?;
+        self.record_published_bytes(bytes.len() as u64);
+        Ok(())
     }
 
     /// Atomically publishes verified bytes under their content digest.
     pub fn publish_bytes(
+        &self,
+        digest: &TrackedFileDigest,
+        bytes: &[u8],
+        digest_config: DigestConfig,
+    ) -> bsmr_error::Result<()> {
+        self.begin_publication()?
+            .publish_bytes(digest, bytes, digest_config)
+    }
+
+    /// Publishes verified bytes while the caller holds the shared cache lock.
+    fn publish_bytes_unlocked(
         &self,
         digest: &TrackedFileDigest,
         bytes: &[u8],
@@ -297,11 +407,14 @@ impl LocalActionCache {
         }
         let key = LocalDigest::from_file(digest);
         let path = self.blob_path(&key);
-        atomic_publish_immutable(&path, digest.to_re().size_in_bytes, |output| {
+        if atomic_publish_immutable(&path, digest.to_re().size_in_bytes, |output| {
             output
                 .write_all(bytes)
                 .map_err(|source| io_error("write", &path, source))
-        })
+        })? {
+            self.record_published_bytes(bytes.len() as u64);
+        }
+        Ok(())
     }
 
     /// Atomically publishes a verified file under its content digest.
@@ -311,14 +424,26 @@ impl LocalActionCache {
         source: &Path,
         digest_config: DigestConfig,
     ) -> bsmr_error::Result<()> {
+        self.begin_publication()?
+            .publish_file(digest, source, digest_config)
+    }
+
+    /// Publishes one verified file while the caller holds the shared cache lock.
+    fn publish_file_unlocked(
+        &self,
+        digest: &TrackedFileDigest,
+        source: &Path,
+        digest_config: DigestConfig,
+    ) -> bsmr_error::Result<()> {
         let key = LocalDigest::from_file(digest);
         let path = self.blob_path(&key);
-        if validate_blob_path(&path, digest.to_re().size_in_bytes)? {
+        let expected_size = digest.to_re().size_in_bytes;
+        if validate_blob_path(&path, expected_size)? {
             return Ok(());
         }
         let mut input = File::open(source).map_err(|error| io_error("open", source, error))?;
         let mut digester = FileDigest::digester(digest_config.cas_digest_config());
-        atomic_publish_immutable(&path, digest.to_re().size_in_bytes, |output| {
+        if atomic_publish_immutable(&path, expected_size, |output| {
             let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
             loop {
                 let length = input
@@ -342,11 +467,24 @@ impl LocalActionCache {
                 .into());
             }
             Ok(())
-        })
+        })? {
+            self.record_published_bytes(digest.data().size());
+        }
+        Ok(())
     }
 
     /// Reads and verifies one CAS object, returning `None` only for a clean miss.
     pub fn read_blob(
+        &self,
+        digest: &LocalDigest,
+        digest_config: DigestConfig,
+    ) -> bsmr_error::Result<Option<Vec<u8>>> {
+        let _lock = self.shared_lock()?;
+        self.read_blob_unlocked(digest, digest_config)
+    }
+
+    /// Reads and verifies one CAS object while the caller holds the cache lock.
+    fn read_blob_unlocked(
         &self,
         digest: &LocalDigest,
         digest_config: DigestConfig,
@@ -371,6 +509,17 @@ impl LocalActionCache {
 
     /// Restores one cached object and verifies its content digest.
     pub fn restore_blob(
+        &self,
+        digest: &TrackedFileDigest,
+        destination: &Path,
+        digest_config: DigestConfig,
+    ) -> bsmr_error::Result<()> {
+        let _lock = self.shared_lock()?;
+        self.restore_blob_unlocked(digest, destination, digest_config)
+    }
+
+    /// Restores one CAS object while the caller holds the cache lock.
+    fn restore_blob_unlocked(
         &self,
         digest: &TrackedFileDigest,
         destination: &Path,
@@ -427,8 +576,9 @@ impl LocalActionCache {
         files: &[(PathBuf, TrackedFileDigest, bool)],
         digest_config: DigestConfig,
     ) -> bsmr_error::Result<()> {
+        let _lock = self.shared_lock()?;
         parallel_cache_io(files, |(destination, digest, executable)| {
-            self.restore_blob(digest, destination, digest_config)?;
+            self.restore_blob_unlocked(digest, destination, digest_config)?;
             fs_util::set_executable(AbsPath::new(destination)?, *executable)
                 .categorize_internal()?;
             Ok(())
@@ -498,6 +648,68 @@ impl LocalActionCache {
             format!("{}:{}:{}", digest.algorithm, digest.hash, digest.size).as_bytes(),
         )
     }
+
+    /// Prevents collection while one cache operation reads or publishes data.
+    fn shared_lock(&self) -> bsmr_error::Result<CacheLock> {
+        CacheLock::shared(&self.root)
+    }
+
+    /// Excludes every cache operation while collection chooses and removes data.
+    fn exclusive_lock(&self) -> bsmr_error::Result<CacheLock> {
+        CacheLock::exclusive(&self.root)
+    }
+
+    /// Records bytes written by this process since the last collection pass.
+    fn record_published_bytes(&self, bytes: u64) {
+        self.estimated_bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.dirty.store(true, Ordering::Relaxed);
+    }
+
+    /// Resets estimated usage to the exact post-collection cache size.
+    pub(super) fn record_collected_bytes(&self, remaining_bytes: u64) {
+        self.estimated_bytes
+            .store(remaining_bytes, Ordering::Relaxed);
+        self.dirty.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Scales the default action-cache budget from ten percent of its backing disk.
+fn scaled_cache_budget(total_bytes: u64) -> u64 {
+    let bounded = (total_bytes / 10).clamp(policy::MIN_BYTES, policy::MAX_BYTES);
+    bounded / policy::ROUND_BYTES * policy::ROUND_BYTES
+}
+
+impl LocalCachePublication<'_> {
+    /// Finishes the transaction by publishing its action root last.
+    pub fn finish(
+        self,
+        action: &ActionDigest,
+        result: &LocalActionResult,
+    ) -> bsmr_error::Result<()> {
+        self.cache.publish_action_result_unlocked(action, result)
+    }
+
+    /// Publishes verified bytes inside this transaction.
+    pub fn publish_bytes(
+        &self,
+        digest: &TrackedFileDigest,
+        bytes: &[u8],
+        digest_config: DigestConfig,
+    ) -> bsmr_error::Result<()> {
+        self.cache
+            .publish_bytes_unlocked(digest, bytes, digest_config)
+    }
+
+    /// Publishes one verified file inside this transaction.
+    pub fn publish_file(
+        &self,
+        digest: &TrackedFileDigest,
+        source: &Path,
+        digest_config: DigestConfig,
+    ) -> bsmr_error::Result<()> {
+        self.cache
+            .publish_file_unlocked(digest, source, digest_config)
+    }
 }
 
 fn keyed_path(root: &Path, key: &[u8]) -> PathBuf {
@@ -517,6 +729,16 @@ fn read_regular_file(path: &Path) -> bsmr_error::Result<Option<Vec<u8>>> {
     fs::read(path)
         .map(Some)
         .map_err(|error| io_error("read", path, error))
+}
+
+/// Records one successful action hit for oldest-first collection.
+fn touch(path: &Path) -> bsmr_error::Result<()> {
+    let file = OpenOptions::new()
+        .write(true)
+        .open(path)
+        .map_err(|error| io_error("open cache action for touch", path, error))?;
+    file.set_times(fs::FileTimes::new().set_modified(SystemTime::now()))
+        .map_err(|error| io_error("touch cache action", path, error))
 }
 
 fn validate_blob_path(path: &Path, expected: i64) -> bsmr_error::Result<bool> {
@@ -577,11 +799,12 @@ fn atomic_publish_immutable(
     path: &Path,
     expected_size: i64,
     write: impl FnOnce(&mut File) -> bsmr_error::Result<()>,
-) -> bsmr_error::Result<()> {
+) -> bsmr_error::Result<bool> {
     if validate_blob_path(path, expected_size)? {
-        return Ok(());
+        return Ok(false);
     }
-    atomic_publish_inner(path, write, false)
+    atomic_publish_inner(path, write, false)?;
+    Ok(true)
 }
 
 fn atomic_publish(
@@ -682,13 +905,20 @@ fn io_error(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::fs;
+    use std::fs::File;
+    use std::fs::FileTimes;
+    use std::time::Duration;
+    use std::time::UNIX_EPOCH;
 
     use bsmr_common::cas_digest::DigestAlgorithm;
     use bsmr_common::file_ops::metadata::TrackedFileDigest;
     use prost::Message;
 
+    use super::CacheLock;
     use super::LocalActionCache;
+    use super::LocalActionReservation;
     use super::LocalActionResult;
     use super::LocalCacheInventory;
     #[cfg(target_os = "macos")]
@@ -696,6 +926,8 @@ mod tests {
     use super::LocalDigest;
     use super::LocalOutputDirectory;
     use super::LocalOutputFile;
+    use super::flight::action_lock_path;
+    use super::scaled_cache_budget;
     use crate::digest::CasDigestToReExt;
     use crate::digest_config::DigestConfig;
     use crate::execute::action_digest::ActionDigest;
@@ -726,12 +958,39 @@ mod tests {
     }
 
     #[test]
+    fn action_cache_budget_scales_within_fixed_bounds() {
+        assert_eq!(
+            scaled_cache_budget(20 * 1024 * 1024 * 1024),
+            10 * 1024 * 1024 * 1024
+        );
+        assert_eq!(
+            scaled_cache_budget(500 * 1024 * 1024 * 1024),
+            50 * 1024 * 1024 * 1024
+        );
+        assert_eq!(scaled_cache_budget(u64::MAX), 100 * 1024 * 1024 * 1024);
+    }
+
+    #[test]
     fn complete_action_round_trips() -> bsmr_error::Result<()> {
         let (_temporary, cache, digest_config, action, output, result) = fixture();
 
         cache.publish_bytes(&output, b"cached output", digest_config)?;
         cache.publish_action_result(&action, &result)?;
 
+        assert_eq!(cache.action_result(&action)?, Some(result));
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_publication_holds_collection_lock_until_action_root() -> bsmr_error::Result<()> {
+        let (_temporary, cache, digest_config, action, output, result) = fixture();
+        let publication = cache.begin_publication()?;
+        publication.publish_bytes(&output, b"cached output", digest_config)?;
+
+        assert!(CacheLock::try_exclusive(&cache.root)?.is_none());
+
+        publication.finish(&action, &result)?;
+        assert!(CacheLock::try_exclusive(&cache.root)?.is_some());
         assert_eq!(cache.action_result(&action)?, Some(result));
         Ok(())
     }
@@ -776,8 +1035,249 @@ mod tests {
                 orphan_blobs: 1,
                 action_bytes,
                 blob_bytes: 26,
+                temporary_files: 0,
+                temporary_bytes: 0,
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_collection_removes_only_unreachable_blobs() -> bsmr_error::Result<()> {
+        let (_temporary, cache, digest_config, action, output, result) = fixture();
+        let orphan =
+            TrackedFileDigest::from_content(b"orphan output", digest_config.cas_digest_config());
+        cache.publish_bytes(&output, b"cached output", digest_config)?;
+        cache.publish_bytes(&orphan, b"orphan output", digest_config)?;
+        cache.publish_action_result(&action, &result)?;
+
+        let collected = cache.collect(u64::MAX, false, digest_config)?;
+
+        assert_eq!(collected.removed_action_results, 0);
+        assert_eq!(collected.removed_blobs, 1);
+        assert_eq!(cache.action_result(&action)?, Some(result));
+        assert!(!cache.blob_path(&LocalDigest::from_file(&orphan)).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_declared_hit_survives_collection_until_materialized() -> bsmr_error::Result<()> {
+        let (temporary, cache, digest_config, action, output, result) = fixture();
+        cache.publish_bytes(&output, b"cached output", digest_config)?;
+        cache.publish_action_result(&action, &result)?;
+        let reservation = cache
+            .try_reserve_action(&action)?
+            .expect("action lock must be available");
+        let (hit, pin) = match reservation {
+            LocalActionReservation::Hit { result, pin } => (result, pin),
+            LocalActionReservation::Lease(_) => panic!("published action must hit"),
+        };
+        assert_eq!(hit, result);
+
+        let collected = cache.collect(0, false, digest_config)?;
+
+        assert_eq!(collected.removed_action_results, 0);
+        assert_eq!(collected.removed_blobs, 0);
+        let restored = temporary.path().join("restored");
+        cache.restore_blob(&output, &restored, digest_config)?;
+        assert_eq!(fs::read(restored)?, b"cached output");
+
+        drop(pin);
+        let collected = cache.collect(0, false, digest_config)?;
+        assert_eq!(collected.removed_action_results, 1);
+        assert_eq!(collected.removed_blobs, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_same_flight_shard_actions_are_collected_together() -> bsmr_error::Result<()> {
+        let (_temporary, cache, digest_config, _action, output, result) = fixture();
+        let mut shards = HashMap::new();
+        let (first_value, second_value) = (0_u64..10_000)
+            .find_map(|value| {
+                let action = ActionDigest::from_content(
+                    &value.to_le_bytes(),
+                    digest_config.cas_digest_config(),
+                );
+                let shard = action_lock_path(&cache.root, &cache.action_path(&action));
+                shards.insert(shard, value).map(|first| (first, value))
+            })
+            .expect("4096 shards must collide across 10000 actions");
+        let first = ActionDigest::from_content(
+            &first_value.to_le_bytes(),
+            digest_config.cas_digest_config(),
+        );
+        let second = ActionDigest::from_content(
+            &second_value.to_le_bytes(),
+            digest_config.cas_digest_config(),
+        );
+        cache.publish_bytes(&output, b"cached output", digest_config)?;
+        cache.publish_action_result(&first, &result)?;
+        cache.publish_action_result(&second, &result)?;
+
+        let collected = cache.collect(0, false, digest_config)?;
+
+        assert_eq!(collected.removed_action_results, 2);
+        assert_eq!(collected.removed_blobs, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_collection_removes_interrupted_writes() -> bsmr_error::Result<()> {
+        let (_temporary, cache, digest_config, action, _output, _result) = fixture();
+        let action_path = cache.action_path(&action);
+        fs::create_dir_all(action_path.parent().expect("action prefix"))?;
+        let interrupted = action_path.with_extension("tmp.1.0");
+        fs::write(&interrupted, b"partial")?;
+        let retained = [
+            action_path.with_extension("tmp.backup"),
+            action_path.with_extension("tmp.1"),
+            action_path.with_extension("tmp.1.0.keep"),
+            action_path.with_extension("tmp.x.0"),
+            action_path.with_extension("tmp.1.x"),
+            action_path.with_extension("tmp.+1.+0"),
+            action_path.with_extension("tmp.01.0"),
+            action_path.with_extension("tmp.0.0"),
+            action_path.with_extension("tmp.1.00"),
+            action_path.with_extension("backup"),
+        ];
+        for path in &retained {
+            fs::write(path, b"retain")?;
+        }
+        assert!(retained.iter().all(|path| path != &interrupted));
+        assert_eq!(fs::metadata(&interrupted)?.len(), 7);
+
+        let inventory = cache.inventory(digest_config)?;
+        let dry_run = cache.collect(u64::MAX, true, digest_config)?;
+
+        assert_eq!(inventory.temporary_files, 1);
+        assert_eq!(inventory.temporary_bytes, 7);
+        assert_eq!(dry_run.removed_temporary_files, 1);
+        assert!(interrupted.exists());
+
+        let collected = cache.collect(u64::MAX, false, digest_config)?;
+
+        assert_eq!(collected.removed_temporary_files, 1);
+        assert_eq!(collected.removed_bytes, 7);
+        assert!(!interrupted.exists());
+        assert!(retained.iter().all(|path| path.exists()));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inventory_rejects_interrupted_write_symlinks() -> bsmr_error::Result<()> {
+        let (temporary, cache, digest_config, action, _output, _result) = fixture();
+        let action_path = cache.action_path(&action);
+        fs::create_dir_all(action_path.parent().expect("action prefix"))?;
+        let target = temporary.path().join("target");
+        fs::write(&target, b"target")?;
+        std::os::unix::fs::symlink(target, action_path.with_extension("tmp.1.0"))?;
+
+        let error = cache
+            .inventory(digest_config)
+            .expect_err("temporary symlinks must fail closed");
+
+        assert!(error.to_string().contains("not a regular file"));
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_cache_hit_refreshes_action_age() -> bsmr_error::Result<()> {
+        let (_temporary, cache, digest_config, action, output, result) = fixture();
+        cache.publish_bytes(&output, b"cached output", digest_config)?;
+        cache.publish_action_result(&action, &result)?;
+        let action_path = cache.action_path(&action);
+        let old = UNIX_EPOCH + Duration::from_secs(1);
+        File::open(&action_path)?.set_times(FileTimes::new().set_modified(old))?;
+
+        assert_eq!(cache.action_result(&action)?, Some(result));
+
+        assert!(fs::metadata(action_path)?.modified()? > old);
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_budget_evicts_the_oldest_complete_action() -> bsmr_error::Result<()> {
+        let (temporary, cache, digest_config, first_action, first_output, first_result) = fixture();
+        let second_action =
+            ActionDigest::from_content(b"second action", digest_config.cas_digest_config());
+        let second_output =
+            TrackedFileDigest::from_content(b"second output", digest_config.cas_digest_config());
+        let second_result = LocalActionResult {
+            output_files: vec![LocalOutputFile {
+                path: "bsmr-out/second".to_owned(),
+                digest: LocalDigest::from_file(&second_output),
+                executable: false,
+            }],
+            ..Default::default()
+        };
+        cache.publish_bytes(&first_output, b"cached output", digest_config)?;
+        cache.publish_action_result(&first_action, &first_result)?;
+        cache.publish_bytes(&second_output, b"second output", digest_config)?;
+        cache.publish_action_result(&second_action, &second_result)?;
+        File::open(cache.action_path(&first_action))?
+            .set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1)))?;
+        let second_action_bytes = fs::metadata(cache.action_path(&second_action))?.len();
+        let max_bytes = second_action_bytes + second_output.data().size();
+
+        let collected = cache.collect(max_bytes, false, digest_config)?;
+
+        assert_eq!(collected.removed_action_results, 1);
+        assert_eq!(cache.action_result(&second_action)?, Some(second_result));
+        assert!(!cache.action_path(&first_action).exists());
+        assert!(temporary.path().exists());
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_eviction_preserves_blobs_reachable_from_retained_actions() -> bsmr_error::Result<()>
+    {
+        let (_temporary, cache, digest_config, first_action, output, result) = fixture();
+        let second_action =
+            ActionDigest::from_content(b"second action", digest_config.cas_digest_config());
+        cache.publish_bytes(&output, b"cached output", digest_config)?;
+        cache.publish_action_result(&first_action, &result)?;
+        cache.publish_action_result(&second_action, &result)?;
+        File::open(cache.action_path(&first_action))?
+            .set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1)))?;
+        let max_bytes =
+            fs::metadata(cache.action_path(&second_action))?.len() + output.data().size();
+
+        let collected = cache.collect(max_bytes, false, digest_config)?;
+
+        assert_eq!(collected.removed_action_results, 1);
+        assert_eq!(collected.removed_blobs, 0);
+        assert_eq!(cache.action_result(&second_action)?, Some(result));
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_collection_removes_incomplete_action_roots() -> bsmr_error::Result<()> {
+        let (_temporary, cache, digest_config, action, _output, result) = fixture();
+        cache.publish_action_result(&action, &result)?;
+
+        let collected = cache.collect(u64::MAX, false, digest_config)?;
+
+        assert_eq!(collected.removed_action_results, 1);
+        assert!(!cache.action_path(&action).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_collection_dry_run_does_not_change_cache_state() -> bsmr_error::Result<()> {
+        let (_temporary, cache, digest_config, action, output, result) = fixture();
+        let orphan =
+            TrackedFileDigest::from_content(b"orphan output", digest_config.cas_digest_config());
+        cache.publish_bytes(&output, b"cached output", digest_config)?;
+        cache.publish_bytes(&orphan, b"orphan output", digest_config)?;
+        cache.publish_action_result(&action, &result)?;
+
+        let collected = cache.collect(u64::MAX, true, digest_config)?;
+
+        assert_eq!(collected.removed_blobs, 1);
+        assert!(cache.blob_path(&LocalDigest::from_file(&orphan)).exists());
+        assert_eq!(cache.action_result(&action)?, Some(result));
         Ok(())
     }
 

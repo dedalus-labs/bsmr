@@ -43,3 +43,5 @@ mod units;
 
 pub use error::RustGraphError;
 use error::unsupported;
+pub use toolchain::InstalledRustToolchains;
+pub use toolchain::capture_installed_toolchains;

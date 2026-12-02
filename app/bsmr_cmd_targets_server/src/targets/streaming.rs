@@ -376,7 +376,7 @@ async fn load_targets(
     Vec<TargetNode>,
     Option<bsmr_error::Error>,
 )> {
-    let result = if cached {
+    let res = if cached {
         dice.get_interpreter_results(package.dupe()).await?
     } else {
         dice.get_interpreter_results_uncached(
@@ -385,6 +385,12 @@ async fn load_targets(
         )
         .await
         .1?
+    };
+    let result = if res.needs_rust_toolchain(&spec) {
+        dice.get_interpreter_results_with_rust(package.dupe())
+            .await?
+    } else {
+        res
     };
 
     match spec {
@@ -401,6 +407,13 @@ async fn load_targets(
                         });
                 let err = if miss.is_empty() {
                     None
+                } else if let Some(channel) = result.missing_rust_toolchain() {
+                    Some(
+                        bsmr_common::rust_graph::RustGraphError::MissingToolchain(
+                            channel.to_owned(),
+                        )
+                        .into(),
+                    )
                 } else {
                     Some(TargetsError::MissingTargets(package.dupe(), miss).into())
                 };
@@ -414,6 +427,15 @@ async fn load_targets(
         }
         PackageSpec::All() => {
             let targets = result.targets().values().map(|t| t.to_owned()).collect();
+            if let Some(channel) = result.missing_rust_toolchain() {
+                let err: bsmr_error::Error =
+                    bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel.to_owned())
+                        .into();
+                if keep_going {
+                    return Ok((result, targets, Some(err)));
+                }
+                return Err(err);
+            }
             Ok((result, targets, None))
         }
     }

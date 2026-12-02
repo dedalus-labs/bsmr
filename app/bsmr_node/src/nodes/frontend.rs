@@ -49,6 +49,14 @@ pub trait TargetGraphCalculationImpl: Send + Sync + 'static {
         ctx: &'a mut DiceComputations,
         package: PackageLabel,
     ) -> BoxFuture<'a, bsmr_error::Result<Arc<EvaluationResult>>>;
+
+    /// Returns interpreter results for a package, acquiring its pinned Rust toolchain when absent
+    /// and `rustup` is available on `PATH`.
+    fn get_interpreter_results_with_rust<'a>(
+        &self,
+        ctx: &'a mut DiceComputations,
+        package: PackageLabel,
+    ) -> BoxFuture<'a, bsmr_error::Result<Arc<EvaluationResult>>>;
 }
 
 pub static TARGET_GRAPH_CALCULATION_IMPL: LateBinding<&'static dyn TargetGraphCalculationImpl> =
@@ -66,6 +74,13 @@ pub trait TargetGraphCalculation {
     /// Returns the full interpreter evaluation result for a Package. This consists of the full set
     /// of `TargetNode`s of interpreting that build file.
     fn get_interpreter_results(
+        &mut self,
+        package: PackageLabel,
+    ) -> BoxFuture<'_, bsmr_error::Result<Arc<EvaluationResult>>>;
+
+    /// Returns interpreter results for a package, acquiring its pinned Rust toolchain when absent
+    /// and `rustup` is available on `PATH`.
+    fn get_interpreter_results_with_rust(
         &mut self,
         package: PackageLabel,
     ) -> BoxFuture<'_, bsmr_error::Result<Arc<EvaluationResult>>>;
@@ -111,6 +126,16 @@ impl TargetGraphCalculation for DiceComputations<'_> {
             .get_interpreter_results(self, package)
     }
 
+    fn get_interpreter_results_with_rust(
+        &mut self,
+        package: PackageLabel,
+    ) -> BoxFuture<'_, bsmr_error::Result<Arc<EvaluationResult>>> {
+        TARGET_GRAPH_CALCULATION_IMPL
+            .get()
+            .unwrap()
+            .get_interpreter_results_with_rust(self, package)
+    }
+
     fn get_target_node<'a>(
         &'a mut self,
         target: &'a TargetLabel,
@@ -124,24 +149,31 @@ impl TargetGraphCalculation for DiceComputations<'_> {
         &'a mut self,
         target: &'a TargetLabel,
     ) -> BoxFuture<'a, bsmr_error::Result<(TargetNode, SuperPackage)>> {
-        TARGET_GRAPH_CALCULATION_IMPL
-            .get()
-            .unwrap()
-            .get_interpreter_results(self, target.pkg())
-            .map(move |res| {
-                let res = res.with_bsmr_error_context(|| {
-                    let display_target =
-                        bsmr_core::deferred::base_deferred_key::format_user_target_label(
-                            &target.pkg().to_string(),
-                            target.name().as_str(),
-                        );
-                    format!("Error loading targets for `{display_target}`")
-                })?;
-                bsmr_error::Ok((
-                    res.resolve_target(target.name())?.to_owned(),
-                    res.super_package().dupe(),
-                ))
-            })
-            .boxed()
+        async move {
+            let context = || {
+                let display_target =
+                    bsmr_core::deferred::base_deferred_key::format_user_target_label(
+                        &target.pkg().to_string(),
+                        target.name().as_str(),
+                    );
+                format!("Error loading targets for `{display_target}`")
+            };
+            let calc = TARGET_GRAPH_CALCULATION_IMPL.get().unwrap();
+            let mut res = calc
+                .get_interpreter_results(self, target.pkg())
+                .await
+                .with_bsmr_error_context(context)?;
+            if res.get_target(target.name()).is_none() && res.missing_rust_toolchain().is_some() {
+                res = calc
+                    .get_interpreter_results_with_rust(self, target.pkg())
+                    .await
+                    .with_bsmr_error_context(context)?;
+            }
+            bsmr_error::Ok((
+                res.resolve_target(target.name())?.to_owned(),
+                res.super_package().dupe(),
+            ))
+        }
+        .boxed()
     }
 }

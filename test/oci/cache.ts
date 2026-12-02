@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
@@ -97,8 +97,8 @@ async function build(directory: string, phase: string, target = "layout") {
 		cpSync(report, join(evidence, `${phase}-build.json`));
 		writeFileSync(join(evidence, `${phase}-actions.json`), JSON.stringify(actions, null, 2) + "\n");
 	}
-	const outputRoot = (await run(executable, ["root", "--kind=output"], context)).stdout.trim();
-	const outputPath = output.startsWith("bsmr-out/") ? join(dirname(outputRoot), output.slice("bsmr-out/".length)) : resolve(directory, output);
+	assert.ok(isAbsolute(output), `expected absolute build-report output path, got ${output}`);
+	const outputPath = output;
 	const image = await verify(outputPath);
 	if (evidence !== undefined) {
 		writeFileSync(join(evidence, `${phase}-image.json`), JSON.stringify(image, null, 2) + "\n");

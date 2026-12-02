@@ -222,7 +222,6 @@ pub struct CommonBuildConfigurationOptions {
     )]
     pub config_files: Vec<String>,
 
-
     /// Used to configure when this command could be preempted by another command for the same isolation dir.
     ///
     /// Normally, when you run two commands - from different terminals, say - bsmr will attempt
@@ -237,7 +236,55 @@ pub struct CommonBuildConfigurationOptions {
     pub exit_when: Option<ExitWhen>,
 }
 
+fn with_indices<'a, T>(
+    collection: &'a [T],
+    name: &str,
+    matches: BsmrArgMatches<'a>,
+) -> bsmr_error::Result<impl Iterator<Item = (usize, &'a T)> + use<'a, T>> {
+    let indices: Vec<usize> = if collection.is_empty() {
+        Vec::new()
+    } else {
+        let indices = matches.inner.indices_of(name);
+        let indices = indices.unwrap_or_default();
+        indices.into_iter().collect()
+    };
+    if indices.len() != collection.len() {
+        return Err(bsmr_error::Error::from(IndicesLengthMismatchError {
+            flag_name: name.to_owned(),
+        }));
+    }
+    Ok(indices.into_iter().zip(collection))
+}
+
 impl CommonBuildConfigurationOptions {
+    /// Returns the `--config` and `--config-file` arguments in command-line order.
+    ///
+    /// Relative config files become absolute against `cwd`, so a child invocation run from
+    /// another directory of the project resolves the same configuration and joins the parent's
+    /// daemon instead of replacing it.
+    pub fn config_args(
+        &self,
+        matches: BsmrArgMatches<'_>,
+        cwd: &AbsWorkingDir,
+    ) -> bsmr_error::Result<Vec<String>> {
+        let mut args: Vec<(usize, [String; 2])> =
+            with_indices(&self.config_values, "config_values", matches)?
+                .map(|(index, value)| (index, ["--config".to_owned(), value.clone()]))
+                .collect();
+        args.extend(
+            with_indices(&self.config_files, "config_files", matches)?.map(|(index, file)| {
+                let file = if file.contains("//") || Path::new(file).is_absolute() {
+                    file.to_owned()
+                } else {
+                    cwd.resolve(Path::new(file)).to_string()
+                };
+                (index, ["--config-file".to_owned(), file])
+            }),
+        );
+        args.sort_by_key(|(index, _)| *index);
+        Ok(args.into_iter().flat_map(|(_, pair)| pair).collect())
+    }
+
     /// Produces a single, ordered list of config overrides. A `ConfigOverride`
     /// represents either a file, passed via `--config-file`, or a config value,
     /// passed via `-c`/`--config`. The relative order of those are important,
@@ -248,26 +295,6 @@ impl CommonBuildConfigurationOptions {
         immediate_ctx: &ImmediateConfigContext<'_>,
         cwd: &AbsWorkingDir,
     ) -> bsmr_error::Result<Vec<ConfigOverride>> {
-        fn with_indices<'a, T>(
-            collection: &'a [T],
-            name: &str,
-            matches: BsmrArgMatches<'a>,
-        ) -> bsmr_error::Result<impl Iterator<Item = (usize, &'a T)> + use<'a, T>> {
-            let indices: Vec<usize> = if collection.is_empty() {
-                Vec::new()
-            } else {
-                let indices = matches.inner.indices_of(name);
-                let indices = indices.unwrap_or_default();
-                indices.into_iter().collect()
-            };
-            if indices.len() != collection.len() {
-                return Err(bsmr_error::Error::from(IndicesLengthMismatchError {
-                    flag_name: name.to_owned(),
-                }));
-            }
-            Ok(indices.into_iter().zip(collection))
-        }
-
         let config_values_args = with_indices(&self.config_values, "config_values", matches)?
             .map(|(index, config_value)| {
                 let (cell, raw_arg) = match config_value.split_once("//") {

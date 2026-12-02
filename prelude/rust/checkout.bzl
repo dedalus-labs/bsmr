@@ -9,6 +9,7 @@
 CheckoutSources = provider(fields = {
     "files": provider_field(dict[str, Artifact]),
     "unavailable": provider_field(list[str], default = []),
+    "git": provider_field(dict[str, Artifact], default = {}),
 })
 
 def _impl(ctx: AnalysisContext) -> list[Provider]:
@@ -19,15 +20,17 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
         for path, package in ctx.attrs.packages.items()
         for name, source in package[CheckoutSources].files.items()
     }
+    git = {}
     if ctx.attrs.git:
         # Git requires refs/ even when every reference lives in packed-refs.
-        files[".git/refs"] = ctx.actions.copied_dir("refs", {}, has_content_based_path = True)
+        git[".git/refs"] = ctx.actions.copied_dir("refs", {}, has_content_based_path = True)
     for path, (url, sha256, size) in ctx.attrs.git.items():
-        files[path] = ctx.actions.download_file(path, url, sha256 = sha256, size_bytes = size, has_content_based_path = True)
+        git[path] = ctx.actions.download_file(path, url, sha256 = sha256, size_bytes = size, has_content_based_path = True)
     if ctx.attrs.git:
-        files[".git/config"] = ctx.actions.write("config", "[core]\nrepositoryformatversion=0\nbare=false\n")
+        git[".git/config"] = ctx.actions.write("config", "[core]\nrepositoryformatversion=0\nbare=false\n")
+    files.update(git)
     root = ctx.actions.copied_dir("checkout", files, symlinks = "preserve", has_content_based_path = True)
-    return [DefaultInfo(default_output = root), CheckoutSources(files = declared, unavailable = ctx.attrs.unavailable)]
+    return [DefaultInfo(default_output = root), CheckoutSources(files = declared, unavailable = ctx.attrs.unavailable, git = git)]
 
 cargo_checkout = rule(
     impl = _impl,
@@ -69,10 +72,30 @@ def _source(ctx: AnalysisContext) -> list[Provider]:
             fail("extra source {} is not a declared workspace file".format(path))
         sources[path] = declared[path]
     root = ctx.actions.copied_dir("source", sources, symlinks = "preserve", has_content_based_path = True)
-    return [DefaultInfo(
-        default_output = root,
-        sub_targets = {"package": [DefaultInfo(default_output = root.project(package))]},
-    )]
+    git = ctx.attrs.checkout[CheckoutSources].git
+    # Build scripts may read repository Git metadata (for example `git rev-parse HEAD`)
+    # without copying sibling crates or unrelated workspace directories.
+    script_root = (
+        ctx.actions.copied_dir("script", sources | git, symlinks = "preserve", has_content_based_path = True)
+        if git
+        else root
+    )
+    unavailable = [
+        path
+        for path in ctx.attrs.checkout[CheckoutSources].unavailable
+        if _on_package_path(path, package)
+    ]
+    scoped = CheckoutSources(files = sources, unavailable = unavailable, git = git)
+    return [
+        DefaultInfo(
+            default_output = root,
+            sub_targets = {
+                "package": [DefaultInfo(default_output = root.project(package))],
+                "script": [DefaultInfo(default_output = script_root), scoped],
+            },
+        ),
+        scoped,
+    ]
 
 cargo_source = rule(
     impl = _source,

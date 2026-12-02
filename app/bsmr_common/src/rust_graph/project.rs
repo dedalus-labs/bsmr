@@ -39,7 +39,6 @@ pub(crate) fn root(from: &Path) -> bsmr_error::Result<PathBuf> {
                 "missing rust-toolchain.toml with an exact channel; add a `rust-toolchain.toml` pinning an exact toolchain channel or generate the package's `BUILD.bsmr` file",
             )
         })??;
-    let toolchain = RustToolchain::parse(&source)?;
     // Discovery also runs before the client's async runtime exists. A private thread
     // permits the same bounded operation from either synchronous or async callers.
     std::thread::scope(|scope| {
@@ -48,7 +47,10 @@ pub(crate) fn root(from: &Path) -> bsmr_error::Result<PathBuf> {
                 tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()?
-                    .block_on(locate(from, &toolchain))
+                    .block_on(async {
+                        let toolchain = RustToolchain::ensure(&source).await?;
+                        locate(from, &toolchain).await
+                    })
             })
             .join()
             .map_err(|_| bsmr_error::internal_error!("Cargo discovery worker panicked"))?
