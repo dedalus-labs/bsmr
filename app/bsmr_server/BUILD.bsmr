@@ -39,6 +39,7 @@ rust_library(
         "bsmr_build//third-party/rust:itertools",
         "bsmr_build//third-party/rust:lsp-server",
         "bsmr_build//third-party/rust:lsp-types",
+        "bsmr_build//third-party/rust:notify",
         "bsmr_build//third-party/rust:parking_lot",
         "bsmr_build//third-party/rust:pin-project",
         "bsmr_build//third-party/rust:prost",
@@ -93,16 +94,12 @@ rust_library(
         "root//packages/rust/starlark/starlark:starlark",
         "root//packages/rust/starlark/starlark_lsp:starlark_lsp",
     ] + select({
-        "DEFAULT": [
-            "bsmr_build//third-party/rust:notify",
-        ],
+        "DEFAULT": [],
         "ovr_config//os:linux": [
-            "bsmr_build//third-party/rust:nix",
             "bsmr_build//third-party/rust:psutil",
             "root//app/bsmr_forkserver:bsmr_forkserver",
         ],
         "ovr_config//os:macos": [
-            "bsmr_build//third-party/rust:notify",
             "bsmr_build//third-party/rust:psutil",
             "root//app/bsmr_forkserver:bsmr_forkserver",
         ],

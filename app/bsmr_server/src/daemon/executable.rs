@@ -101,30 +101,13 @@ impl ExecutableIdentity {
     }
 }
 
-#[cfg(target_os = "linux")]
-struct WatchHandle {
-    task: tokio::task::JoinHandle<()>,
-}
-
-#[cfg(target_os = "linux")]
-impl Drop for WatchHandle {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-struct WatchHandle {
-    _watcher: notify::RecommendedWatcher,
-}
-
 /// Watches the daemon executable for on-disk replacement without polling and also supports
 /// synchronous checks on incoming client requests.
 pub(crate) struct ExecutableReplacementMonitor {
     identity: Arc<ExecutableIdentity>,
     replaced: Arc<AtomicBool>,
     sender: UnboundedSender<()>,
-    _watch: WatchHandle,
+    _watcher: notify::RecommendedWatcher,
 }
 
 impl ExecutableReplacementMonitor {
@@ -142,7 +125,7 @@ impl ExecutableReplacementMonitor {
         let replaced = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = mpsc::unbounded();
 
-        let watch = start_watch(
+        let watcher = start_watch(
             parent,
             Arc::clone(&identity),
             Arc::clone(&replaced),
@@ -159,7 +142,7 @@ impl ExecutableReplacementMonitor {
                 identity,
                 replaced,
                 sender,
-                _watch: watch,
+                _watcher: watcher,
             },
             receiver,
         ))
@@ -180,117 +163,14 @@ impl ExecutableReplacementMonitor {
     }
 }
 
-/// Watches `parent` via Linux `inotify` on the Tokio reactor without spawning an extra OS thread.
-#[cfg(target_os = "linux")]
+/// Watches `parent` non-recursively, because a replacement renames a new file over the old
+/// path and a watch on the old file would never see it.
 fn start_watch(
     parent: &Path,
     identity: Arc<ExecutableIdentity>,
     replaced: Arc<AtomicBool>,
     sender: UnboundedSender<()>,
-) -> bsmr_error::Result<WatchHandle> {
-    use nix::sys::inotify::AddWatchFlags;
-    use nix::sys::inotify::InitFlags;
-    use nix::sys::inotify::Inotify;
-    use tokio::io::Interest;
-    use tokio::io::unix::AsyncFd;
-
-    let inotify = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC).map_err(|e| {
-        bsmr_error!(
-            ErrorTag::Environment,
-            "Failed to initialize inotify for daemon executable `{}`: {e}",
-            identity.path().display()
-        )
-    })?;
-    let flags = AddWatchFlags::IN_ATTRIB
-        | AddWatchFlags::IN_CLOSE_WRITE
-        | AddWatchFlags::IN_CREATE
-        | AddWatchFlags::IN_DELETE
-        | AddWatchFlags::IN_DELETE_SELF
-        | AddWatchFlags::IN_MODIFY
-        | AddWatchFlags::IN_MOVE_SELF
-        | AddWatchFlags::IN_MOVED_FROM
-        | AddWatchFlags::IN_MOVED_TO;
-    inotify.add_watch(parent, flags).map_err(|e| {
-        bsmr_error!(
-            ErrorTag::Environment,
-            "Failed to watch daemon executable directory `{}`: {e}",
-            parent.display()
-        )
-    })?;
-    // `InotifyFd` owns its descriptor, which is the I/O-safety contract the unsafe replacement
-    // for this constructor asks callers to promise.
-    #[allow(deprecated)]
-    let async_fd = AsyncFd::with_interest(InotifyFd(inotify), Interest::READABLE).map_err(|e| {
-        bsmr_error!(
-            ErrorTag::Environment,
-            "Failed to register inotify descriptor for `{}`: {e}",
-            parent.display()
-        )
-    })?;
-    let task = tokio::spawn(async move {
-        if let Err(error) = watch_events(&async_fd, &identity, &replaced, &sender).await {
-            // Requests still compare the executable on arrival, so a replacement is caught on
-            // the next command even without the watcher.
-            tracing::error!(
-                "Stopped watching daemon executable `{}`: {error:#}",
-                identity.path().display()
-            );
-        }
-    });
-    Ok(WatchHandle { task })
-}
-
-/// Owns the inotify descriptor registered with the Tokio reactor.
-#[cfg(target_os = "linux")]
-struct InotifyFd(nix::sys::inotify::Inotify);
-
-#[cfg(target_os = "linux")]
-impl std::os::fd::AsRawFd for InotifyFd {
-    fn as_raw_fd(&self) -> std::os::fd::RawFd {
-        use std::os::fd::AsFd;
-        self.0.as_fd().as_raw_fd()
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl InotifyFd {
-    /// Drains pending events. Their contents do not matter: any event triggers a comparison.
-    fn read_events(&self) -> std::io::Result<()> {
-        self.0.read_events().map(drop).map_err(std::io::Error::from)
-    }
-}
-
-/// Reads inotify events until the executable stops matching, then signals replacement once.
-#[cfg(target_os = "linux")]
-async fn watch_events(
-    async_fd: &tokio::io::unix::AsyncFd<InotifyFd>,
-    identity: &ExecutableIdentity,
-    replaced: &AtomicBool,
-    sender: &UnboundedSender<()>,
-) -> bsmr_error::Result<()> {
-    while !replaced.load(Ordering::Acquire) {
-        let mut guard = async_fd.readable().await?;
-        match guard.try_io(|inner| inner.get_ref().read_events()) {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Ok(Err(error)) => return Err(error.into()),
-            Err(_would_block) => continue,
-        }
-        if !identity.is_current()? && !replaced.swap(true, Ordering::AcqRel) {
-            let _ = sender.unbounded_send(());
-        }
-    }
-    Ok(())
-}
-
-/// Watches `parent` non-recursively via `notify` on non-Linux platforms.
-#[cfg(not(target_os = "linux"))]
-fn start_watch(
-    parent: &Path,
-    identity: Arc<ExecutableIdentity>,
-    replaced: Arc<AtomicBool>,
-    sender: UnboundedSender<()>,
-) -> bsmr_error::Result<WatchHandle> {
+) -> bsmr_error::Result<notify::RecommendedWatcher> {
     use notify::RecursiveMode;
     use notify::Watcher;
 
@@ -346,5 +226,5 @@ fn start_watch(
                 parent.display()
             )
         })?;
-    Ok(WatchHandle { _watcher: watcher })
+    Ok(watcher)
 }

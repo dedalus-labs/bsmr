@@ -2816,7 +2816,6 @@ dependencies = [
  "itertools 0.15.0",
  "lsp-server",
  "lsp-types",
- "nix 0.30.1",
  "notify",
  "parking_lot 0.12.5",
  "pin-project",
