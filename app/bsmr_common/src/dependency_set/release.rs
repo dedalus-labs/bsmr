@@ -5,13 +5,9 @@
 
 // Resolves pinned third-party release binaries and verifies execution-host archives.
 
-use std::fs;
-use std::fs::File;
-use std::io::Write;
-use std::path::Path;
-use std::path::PathBuf;
 use std::sync::Arc;
 
+use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use bsmr_http::HttpClient;
 use bsmr_http::HttpClientBuilder;
 use bytes::Bytes;
@@ -29,6 +25,8 @@ use super::ReleaseArchive;
 use super::validate_sha256_digest;
 use crate::cas_digest::RawDigest;
 use crate::http::checksum::Checksum;
+use crate::http::download::http_download;
+use crate::http::download::sha256_digest_config;
 
 /// Execution hosts every pinned release must cover, in canonical `(os, arch)` order.
 pub(crate) const SUPPORTED_HOSTS: [(&str, &str); 4] = [
@@ -98,10 +96,9 @@ pub(crate) fn validate_archive_url(name: &str, raw_url: &str) -> Result<(), Depe
             "release `{name}` archive URL `{raw_url}` is invalid: {err}"
         ))
     })?;
-    let host = parsed.host_str().unwrap_or("");
-    let allowed = match parsed.scheme() {
-        "https" => !host.is_empty(),
-        "http" => matches!(host, "localhost" | "127.0.0.1"),
+    let allowed = match (parsed.scheme(), parsed.host_str()) {
+        ("https", Some(host)) => !host.is_empty(),
+        ("http", Some(host)) => matches!(host, "localhost" | "127.0.0.1"),
         _ => false,
     };
     if !allowed {
@@ -134,24 +131,45 @@ pub(super) fn resolve_release(
     })
 }
 
-/// Ensures the execution host's locked archive is cached in `~/.bsmr/http-v1` and matches `archive`.
+/// Ensures the execution host's locked archive is in the shared HTTP cache and matches `archive`.
 ///
-/// Fails closed on any SHA-256 or byte-size mismatch and never publishes tampered bytes to cache.
+/// The shared HTTP download path re-verifies a cache hit and verifies a download before it
+/// publishes, so tampered bytes fail closed and never reach the cache.
 pub(super) fn verify_host_archive(
     name: &str,
     archive: &ReleaseArchive,
 ) -> Result<(), DependencySetError> {
-    let cache = cache_path(&archive.sha256)?;
-    if cache.is_file() {
-        let (actual_sha256, actual_size) = hash_file(&cache)?;
-        if actual_sha256 == archive.sha256 && actual_size == archive.size {
-            return Ok(());
+    let hex = archive.sha256.strip_prefix("sha256:").ok_or_else(|| {
+        DependencySetError::InvalidSha256Digest {
+            field: "release archive sha256",
+            value: archive.sha256.clone(),
+            reason: "must start with `sha256:`".to_owned(),
         }
-        fs::remove_file(&cache)
-            .map_err(|err| io_error("remove corrupt cached archive", &cache, err))?;
-        return Err(mismatch(name, archive, actual_sha256, actual_size));
+    })?;
+    let checksum = Checksum::Sha256(Arc::from(hex));
+    let scratch = tempfile::tempdir().map_err(|err| DependencySetError::Io {
+        operation: "create a scratch directory",
+        path: std::env::temp_dir().display().to_string(),
+        message: err.to_string(),
+    })?;
+    let destination = AbsNormPathBuf::new(scratch.path().join("archive"))
+        .map_err(|err| release_error(name, err.to_string()))?;
+    let digest = block_on(async {
+        let client = open_client(&archive.url).await?;
+        http_download(
+            &client,
+            &destination,
+            sha256_digest_config(),
+            &archive.url,
+            &checksum,
+        )
+        .await
+        .map_err(|err| release_error(name, format!("{err:#}")))
+    })?;
+    if digest.size() != archive.size {
+        return Err(mismatch(name, archive, archive.sha256.clone(), digest.size()));
     }
-    block_on(async { download_and_cache(name, archive, &cache).await })
+    Ok(())
 }
 
 /// Where a release source's metadata API lives.
@@ -324,7 +342,7 @@ async fn resolve_hashicorp(
             return Err(target.error(format!("multiple builds for {os}/{arch} in `{index_url}`")));
         }
         validate_archive_url(name, &build.url)?;
-        let (sha256, size) = download_stream(client, &build.url, &target.source, None).await?;
+        let (sha256, size) = download_stream(client, &build.url, &target.source).await?;
         archives.push(ReleaseArchive {
             os: os.to_owned(),
             arch: arch.to_owned(),
@@ -375,11 +393,17 @@ async fn resolve_github(
         let (sha256, size) = match &asset.digest {
             Some(digest) => {
                 validate_sha256_digest("release archive sha256", digest)?;
+                if asset.size == 0 {
+                    return Err(target.error(format!(
+                        "asset `{}` has a digest but reports 0 bytes",
+                        asset.name
+                    )));
+                }
                 (digest.clone(), asset.size)
             }
             None => {
                 let (sha256, size) =
-                    download_stream(client, &asset.browser_download_url, &target.source, None)
+                    download_stream(client, &asset.browser_download_url, &target.source)
                         .await?;
                 if asset.size != 0 && size != asset.size {
                     return Err(target.error(format!(
@@ -449,7 +473,8 @@ fn classify_asset(
         .collect();
 
     let mut matched_os: Option<&str> = None;
-    let mut matched_arch: Option<(&str, u8)> = None;
+    let mut matched_arch: Option<&str> = None;
+    let mut universal = false;
     let mut libc_rank: u8 = 0;
 
     let mut idx = 0;
@@ -460,12 +485,12 @@ fn classify_asset(
             "windows" | "win32" | "win64" | "freebsd" | "openbsd" | "netbsd" | "illumos"
             | "solaris" | "android" => return None,
             "x86" if tokens.get(idx + 1) == Some(&"64") => {
-                set_unique(&mut matched_arch, ("amd64", 0))?;
+                set_unique(&mut matched_arch, "amd64")?;
                 idx += 1;
             }
-            "amd64" | "x64" => set_unique(&mut matched_arch, ("amd64", 0))?,
-            "arm64" | "aarch64" => set_unique(&mut matched_arch, ("arm64", 0))?,
-            "universal" if matched_arch.is_none() => matched_arch = Some(("universal", 1)),
+            "amd64" | "x64" => set_unique(&mut matched_arch, "amd64")?,
+            "arm64" | "aarch64" => set_unique(&mut matched_arch, "arm64")?,
+            "universal" => universal = true,
             "386" | "i386" | "i686" | "x86" | "arm" | "armv6" | "armv7" | "armv7l" | "ppc64"
             | "ppc64le" | "s390x" | "riscv64" | "riscv64gc" | "loongarch64" | "mips" | "mips64" => {
                 return None;
@@ -480,10 +505,13 @@ fn classify_asset(
     if matched_os != Some(target_os) {
         return None;
     }
-    let (arch, exact_arch_rank) = matched_arch?;
-    if arch != target_arch && !(target_os == "darwin" && arch == "universal") {
-        return None;
-    }
+    // An explicit architecture wins over `universal`, wherever each appears in the name.
+    let exact_arch_rank = match matched_arch {
+        Some(arch) if arch == target_arch => 0,
+        Some(_) => return None,
+        None if universal && target_os == "darwin" => 1,
+        None => return None,
+    };
     let name_rank = u8::from(!lower.starts_with(&dep_name.to_ascii_lowercase()));
     Some(AssetRank(
         exact_arch_rank,
@@ -527,7 +555,7 @@ fn strip_archive_format(lower: &str) -> Option<(&str, u8)> {
         None
         | Some((
             _,
-            "amd64" | "arm64" | "x86_64" | "aarch64" | "darwin" | "linux" | "gnu" | "musl",
+            "amd64" | "arm64" | "aarch64" | "darwin" | "linux" | "gnu" | "musl",
         )) => Some((lower, 4)),
         Some(_) => None,
     }
@@ -558,7 +586,7 @@ async fn fetch_json_if_found(
             .header(header::ACCEPT, GITHUB_ACCEPT)
             .header("X-GitHub-Api-Version", GITHUB_API_VERSION);
         if url.starts_with("https://api.github.com/")
-            && let Some(token) = github_token()
+            && let Some(token) = github_token().map_err(|err| target.error(err))?
         {
             builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
@@ -586,20 +614,29 @@ async fn fetch_json_if_found(
     Ok(Some(body))
 }
 
-/// Reads an optional GitHub API token from the environment to avoid unauthenticated rate limits.
-fn github_token() -> Option<String> {
-    std::env::var("GITHUB_TOKEN")
-        .or_else(|_| std::env::var("GH_TOKEN"))
-        .ok()
-        .filter(|value| !value.trim().is_empty())
+/// Reads an optional GitHub API token from `GITHUB_TOKEN`, then `GH_TOKEN`, to avoid
+/// unauthenticated rate limits. A variable that is set must hold a token.
+fn github_token() -> Result<Option<String>, String> {
+    for variable in ["GITHUB_TOKEN", "GH_TOKEN"] {
+        match std::env::var(variable) {
+            Ok(token) if token.trim().is_empty() => {
+                return Err(format!("{variable} is set but empty; unset it or set a token"));
+            }
+            Ok(token) => return Ok(Some(token)),
+            Err(std::env::VarError::NotPresent) => {}
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(format!("{variable} is not valid Unicode"));
+            }
+        }
+    }
+    Ok(None)
 }
 
-/// Downloads `url` while streaming bytes into SHA-256 and an optional output file.
+/// Downloads `url` while streaming its bytes into SHA-256.
 async fn download_stream(
     client: &HttpClient,
     url: &str,
     label: &str,
-    mut sink: Option<(&mut File, &Path)>,
 ) -> Result<(String, u64), DependencySetError> {
     let request = Request::builder()
         .method(Method::GET)
@@ -616,79 +653,11 @@ async fn download_stream(
     let mut size: u64 = 0;
     while let Some(chunk) = body.next().await {
         let chunk = chunk.map_err(|err| release_error(label, err.to_string()))?;
-        if let Some((file, path)) = sink.as_mut() {
-            file.write_all(&chunk)
-                .map_err(|err| io_error("write temporary", path, err))?;
-        }
         hasher.update(&chunk);
         size += chunk.len() as u64;
     }
     let sha256 = format!("sha256:{}", RawDigest::Sha256(hasher.finalize().into()));
     Ok((sha256, size))
-}
-
-/// Downloads `archive.url` into a temp file beside `cache`, verifies SHA-256 and size, and persists.
-async fn download_and_cache(
-    name: &str,
-    archive: &ReleaseArchive,
-    cache: &Path,
-) -> Result<(), DependencySetError> {
-    let client = open_client(&archive.url).await?;
-    let parent = cache.parent().ok_or_else(|| DependencySetError::Io {
-        operation: "resolve cache directory",
-        path: cache.display().to_string(),
-        message: "cache path must have a parent directory".to_owned(),
-    })?;
-    fs::create_dir_all(parent).map_err(|e| io_error("create cache directory", parent, e))?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|e| io_error("create temporary", parent, e))?;
-    let temp_path = temporary.path().to_path_buf();
-    let (actual_sha256, actual_size) = download_stream(
-        &client,
-        &archive.url,
-        &archive.url,
-        Some((temporary.as_file_mut(), &temp_path)),
-    )
-    .await?;
-    if actual_sha256 != archive.sha256 || actual_size != archive.size {
-        return Err(mismatch(name, archive, actual_sha256, actual_size));
-    }
-    temporary
-        .as_file()
-        .sync_all()
-        .map_err(|e| io_error("sync temporary", temporary.path(), e))?;
-    temporary
-        .persist(cache)
-        .map_err(|e| io_error("publish cache entry", cache, e.error))?;
-    Ok(())
-}
-
-/// Computes `sha256:<64hex>` and byte length for an existing file on disk.
-fn hash_file(path: &Path) -> Result<(String, u64), DependencySetError> {
-    let mut file = File::open(path).map_err(|e| io_error("open cached archive", path, e))?;
-    let mut hasher = Sha256::new();
-    let size = std::io::copy(&mut file, &mut hasher)
-        .map_err(|e| io_error("read cached archive", path, e))?;
-    let sha256 = format!("sha256:{}", RawDigest::Sha256(hasher.finalize().into()));
-    Ok((sha256, size))
-}
-
-/// Resolves the shared `~/.bsmr/http-v1` path for a `sha256:`-prefixed archive digest.
-fn cache_path(sha256: &str) -> Result<PathBuf, DependencySetError> {
-    let hex =
-        sha256
-            .strip_prefix("sha256:")
-            .ok_or_else(|| DependencySetError::InvalidSha256Digest {
-                field: "release archive sha256",
-                value: sha256.to_owned(),
-                reason: "must start with `sha256:`".to_owned(),
-            })?;
-    let checksum = Checksum::Sha256(Arc::from(hex));
-    crate::http::cache::path(&checksum).map_err(|err| DependencySetError::Io {
-        operation: "locate the bsmr HTTP cache",
-        path: "~/.bsmr/http-v1".to_owned(),
-        message: err.to_string(),
-    })
 }
 
 /// Runs `future` on the active Tokio runtime when called from a blocking worker, or creates one.
@@ -711,15 +680,6 @@ fn release_error(release: &str, message: String) -> DependencySetError {
     DependencySetError::Release {
         release: release.to_owned(),
         message,
-    }
-}
-
-/// Builds a filesystem I/O error naming `operation` and `path`.
-fn io_error(operation: &'static str, path: &Path, err: std::io::Error) -> DependencySetError {
-    DependencySetError::Io {
-        operation,
-        path: path.display().to_string(),
-        message: err.to_string(),
     }
 }
 

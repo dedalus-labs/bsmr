@@ -11,7 +11,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::LazyLock;
 
 use allocative::Allocative;
 use async_trait::async_trait;
@@ -29,13 +28,12 @@ use dupe::Dupe;
 use pagable::Pagable;
 use pagable::pagable_typetag;
 
-use crate::cas_digest::CasDigestConfig;
-use crate::cas_digest::DigestAlgorithm;
 use crate::file_ops::dice::DiceFileComputations;
 use crate::file_ops::error::FileReadErrorContext;
 use crate::http::HasHttpClient;
 use crate::http::checksum::Checksum;
 use crate::http::download::http_download;
+use crate::http::download::sha256_digest_config;
 use crate::invocation_roots::home_bsmr_dir;
 
 /// Pinned Reindeer release archive descriptor matching `tools/bin/reindeer`.
@@ -134,15 +132,6 @@ fn host_spec() -> bsmr_error::Result<ReindeerSpec> {
         }),
         (os, arch) => Err(RustThirdPartyError::UnsupportedHost(os, arch).into()),
     }
-}
-
-/// Returns the SHA-256 digest config used when verifying Reindeer through the shared HTTP cache.
-fn sha256_digest_config() -> CasDigestConfig {
-    static CONFIG: LazyLock<CasDigestConfig> = LazyLock::new(|| {
-        CasDigestConfig::leak_new(vec![DigestAlgorithm::Sha256], None)
-            .expect("SHA-256 digest config is valid")
-    });
-    *CONFIG
 }
 
 /// Returns the path to the verified Reindeer executable extracted into `workspace`.

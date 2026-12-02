@@ -18,6 +18,7 @@
 
 use std::fmt;
 use std::io::Write;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use bsmr_error::BsmrErrorContext;
@@ -41,6 +42,7 @@ use smallvec::SmallVec;
 use super::cache as http_cache;
 use super::checksum::Checksum;
 use crate::cas_digest::CasDigestConfig;
+use crate::cas_digest::DigestAlgorithm;
 use crate::cas_digest::DigestAlgorithmFamily;
 use crate::file_ops::metadata::FileDigest;
 use crate::file_ops::metadata::TrackedFileDigest;
@@ -110,6 +112,15 @@ impl IntoBsmrError for HttpDownloadError {
     fn into_bsmr_error(self) -> bsmr_error::Error {
         bsmr_error::Error::from(self)
     }
+}
+
+/// Returns the SHA-256 digest config for blobs pinned by SHA-256 outside a build.
+pub fn sha256_digest_config() -> CasDigestConfig {
+    static CONFIG: LazyLock<CasDigestConfig> = LazyLock::new(|| {
+        CasDigestConfig::leak_new(vec![DigestAlgorithm::Sha256], None)
+            .expect("SHA-256 digest config is valid")
+    });
+    *CONFIG
 }
 
 /// Restores a verified blob from the shared HTTP cache, or downloads and imports it once.
