@@ -214,6 +214,23 @@ impl BsmrdLifecycleLock {
             Err(e) => Err(e.into()),
         }
     }
+
+    /// Waits until the recorded daemon exits. The kernel wakes the wait when the daemon
+    /// releases `bsmrd.lock`, which it holds for its whole life.
+    pub async fn wait_for_daemon_exit(&self) -> bsmr_error::Result<()> {
+        let lock = self.daemon_dir.bsmrd_lock();
+        tokio::task::spawn_blocking(move || -> bsmr_error::Result<()> {
+            let file = match File::open(&lock) {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e.into()),
+            };
+            fs4::fs_std::FileExt::lock_shared(&file)?;
+            fs4::fs_std::FileExt::unlock(&file)?;
+            Ok(())
+        })
+        .await?
+    }
 }
 
 impl Drop for BsmrdLifecycleLock {

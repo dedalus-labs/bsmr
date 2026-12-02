@@ -2624,6 +2624,8 @@ enum DaemonWasStartedReason {
   COULD_NOT_LOAD_BSMRD_INFO = 15;
   // `bsmrd.info` exists, but bsmrd is not running.
   NO_DAEMON_PROCESS = 16;
+  // The running bsmrd was draining, so this command waited for it to exit.
+  DAEMON_DRAINING = 17;
 }
 
 // Summary record emitted at the end of each invocation.

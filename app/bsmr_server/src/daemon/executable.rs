@@ -29,20 +29,26 @@ struct ExecutableFingerprint {
     #[cfg(unix)]
     ino: u64,
     len: u64,
-    modified: Option<SystemTime>,
+    modified: SystemTime,
 }
 
 impl ExecutableFingerprint {
     /// Extracts a comparable identity from filesystem metadata without hashing the binary.
-    fn from_metadata(metadata: &Metadata) -> Self {
-        Self {
+    fn from_metadata(path: &Path, metadata: &Metadata) -> bsmr_error::Result<Self> {
+        let modified = metadata.modified().with_bsmr_error_context(|| {
+            format!(
+                "Failed to read the modification time of daemon executable `{}`",
+                path.display()
+            )
+        })?;
+        Ok(Self {
             #[cfg(unix)]
             dev: metadata.dev(),
             #[cfg(unix)]
             ino: metadata.ino(),
             len: metadata.len(),
-            modified: metadata.modified().ok(),
-        }
+            modified,
+        })
     }
 }
 
@@ -67,18 +73,26 @@ impl ExecutableIdentity {
         let metadata = std::fs::metadata(&path).with_bsmr_error_context(|| {
             format!("Failed to inspect daemon executable `{}`", path.display())
         })?;
-        Ok(Self {
-            path,
-            fingerprint: ExecutableFingerprint::from_metadata(&metadata),
-        })
+        let fingerprint = ExecutableFingerprint::from_metadata(&path, &metadata)?;
+        Ok(Self { path, fingerprint })
     }
 
     /// Returns whether the executable on disk still matches the binary that started this daemon.
-    pub(crate) fn is_current(&self) -> bool {
-        let Ok(metadata) = std::fs::metadata(&self.path) else {
-            return false;
+    /// A removed executable is not current.
+    pub(crate) fn is_current(&self) -> bsmr_error::Result<bool> {
+        let metadata = match std::fs::metadata(&self.path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => {
+                return Err(error).with_bsmr_error_context(|| {
+                    format!(
+                        "Failed to inspect daemon executable `{}`",
+                        self.path.display()
+                    )
+                });
+            }
         };
-        ExecutableFingerprint::from_metadata(&metadata) == self.fingerprint
+        Ok(ExecutableFingerprint::from_metadata(&self.path, &metadata)? == self.fingerprint)
     }
 
     /// Returns the canonical path of the daemon executable.
@@ -136,7 +150,7 @@ impl ExecutableReplacementMonitor {
         )?;
 
         // Close the startup race if the executable changed before the watch was registered.
-        if !identity.is_current() && !replaced.swap(true, Ordering::AcqRel) {
+        if !identity.is_current()? && !replaced.swap(true, Ordering::AcqRel) {
             let _ = sender.unbounded_send(());
         }
 
@@ -152,17 +166,17 @@ impl ExecutableReplacementMonitor {
     }
 
     /// Checks whether the daemon executable is still unchanged on disk and signals shutdown if not.
-    pub(crate) fn check_current(&self) -> bool {
+    pub(crate) fn check_current(&self) -> bsmr_error::Result<bool> {
         if self.replaced.load(Ordering::Acquire) {
-            return false;
+            return Ok(false);
         }
-        if self.identity.is_current() {
-            return true;
+        if self.identity.is_current()? {
+            return Ok(true);
         }
         if !self.replaced.swap(true, Ordering::AcqRel) {
             let _ = self.sender.unbounded_send(());
         }
-        false
+        Ok(false)
     }
 }
 
@@ -174,29 +188,11 @@ fn start_watch(
     replaced: Arc<AtomicBool>,
     sender: UnboundedSender<()>,
 ) -> bsmr_error::Result<WatchHandle> {
-    use std::os::fd::AsFd;
-    use std::os::fd::AsRawFd;
-    use std::os::fd::BorrowedFd;
-    use std::os::fd::RawFd;
-
     use nix::sys::inotify::AddWatchFlags;
     use nix::sys::inotify::InitFlags;
     use nix::sys::inotify::Inotify;
+    use tokio::io::Interest;
     use tokio::io::unix::AsyncFd;
-
-    struct InotifyFd(Inotify);
-
-    impl AsFd for InotifyFd {
-        fn as_fd(&self) -> BorrowedFd<'_> {
-            self.0.as_fd()
-        }
-    }
-
-    impl AsRawFd for InotifyFd {
-        fn as_raw_fd(&self) -> RawFd {
-            self.0.as_fd().as_raw_fd()
-        }
-    }
 
     let inotify = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC).map_err(|e| {
         bsmr_error!(
@@ -221,8 +217,7 @@ fn start_watch(
             parent.display()
         )
     })?;
-    // SAFETY: `InotifyFd` exclusively owns the inotify descriptor for the lifetime of `AsyncFd`.
-    let async_fd = unsafe { AsyncFd::register(InotifyFd(inotify)) }.map_err(|e| {
+    let async_fd = AsyncFd::with_interest(InotifyFd(inotify), Interest::READABLE).map_err(|e| {
         bsmr_error!(
             ErrorTag::Environment,
             "Failed to register inotify descriptor for `{}`: {e}",
@@ -230,32 +225,59 @@ fn start_watch(
         )
     })?;
     let task = tokio::spawn(async move {
-        loop {
-            if replaced.load(Ordering::Acquire) {
-                break;
-            }
-            let Ok(mut guard) = async_fd.readable().await else {
-                break;
-            };
-            match guard.try_io(|inner| {
-                inner
-                    .get_ref()
-                    .0
-                    .read_events()
-                    .map_err(|err| std::io::Error::from_raw_os_error(err as i32))
-            }) {
-                Ok(Ok(_events)) => {
-                    if !identity.is_current() && !replaced.swap(true, Ordering::AcqRel) {
-                        let _ = sender.unbounded_send(());
-                        break;
-                    }
-                }
-                Ok(Err(_)) => break,
-                Err(_would_block) => continue,
-            }
+        if let Err(error) = watch_events(&async_fd, &identity, &replaced, &sender).await {
+            // Requests still compare the executable on arrival, so a replacement is caught on
+            // the next command even without the watcher.
+            tracing::error!(
+                "Stopped watching daemon executable `{}`: {error:#}",
+                identity.path().display()
+            );
         }
     });
     Ok(WatchHandle { task })
+}
+
+/// Owns the inotify descriptor registered with the Tokio reactor.
+#[cfg(target_os = "linux")]
+struct InotifyFd(nix::sys::inotify::Inotify);
+
+#[cfg(target_os = "linux")]
+impl std::os::fd::AsRawFd for InotifyFd {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsFd;
+        self.0.as_fd().as_raw_fd()
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl InotifyFd {
+    /// Drains pending events. Their contents do not matter: any event triggers a comparison.
+    fn read_events(&self) -> std::io::Result<()> {
+        self.0.read_events().map(drop).map_err(std::io::Error::from)
+    }
+}
+
+/// Reads inotify events until the executable stops matching, then signals replacement once.
+#[cfg(target_os = "linux")]
+async fn watch_events(
+    async_fd: &tokio::io::unix::AsyncFd<InotifyFd>,
+    identity: &ExecutableIdentity,
+    replaced: &AtomicBool,
+    sender: &UnboundedSender<()>,
+) -> bsmr_error::Result<()> {
+    while !replaced.load(Ordering::Acquire) {
+        let mut guard = async_fd.readable().await?;
+        match guard.try_io(|inner| inner.get_ref().read_events()) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Ok(Err(error)) => return Err(error.into()),
+            Err(_would_block) => continue,
+        }
+        if !identity.is_current()? && !replaced.swap(true, Ordering::AcqRel) {
+            let _ = sender.unbounded_send(());
+        }
+    }
+    Ok(())
 }
 
 /// Watches `parent` non-recursively via `notify` on non-Linux platforms.
@@ -290,8 +312,18 @@ fn start_watch(
             }
             Err(_) => true,
         };
-        if should_check && !identity_cb.is_current() && !replaced.swap(true, Ordering::AcqRel) {
-            let _ = sender.unbounded_send(());
+        if !should_check {
+            return;
+        }
+        match identity_cb.is_current() {
+            Ok(true) => {}
+            Ok(false) => {
+                if !replaced.swap(true, Ordering::AcqRel) {
+                    let _ = sender.unbounded_send(());
+                }
+            }
+            // Requests still compare the executable on arrival.
+            Err(error) => tracing::error!("Failed to check daemon executable: {error:#}"),
         }
     })
     .map_err(|e| {

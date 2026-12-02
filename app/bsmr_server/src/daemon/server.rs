@@ -743,18 +743,27 @@ impl BsmrdServer {
         Ok(Response::new(result_to_command_result(result)))
     }
 
-    /// Checks if the server is accepting requests and its executable has not been replaced.
+    /// Returns whether the daemon refuses new commands and exits once its active commands finish.
+    /// A replaced executable starts the drain.
     #[allow(clippy::result_large_err)]
-    fn check_if_accepting_requests(&self) -> Result<(), Status> {
-        if !self.0.executable_monitor.check_current() {
+    fn draining(&self) -> Result<bool, Status> {
+        let current = self
+            .0
+            .executable_monitor
+            .check_current()
+            .map_err(|error| Status::internal(format!("{error:#}")))?;
+        if !current {
             self.0
                 .stop_accepting_requests
                 .store(true, Ordering::Release);
-            return Err(Status::failed_precondition(
-                "Failed to run command, `bsmrd` executable was replaced and daemon is shutting down",
-            ));
         }
-        if self.0.stop_accepting_requests.load(Ordering::Acquire) {
+        Ok(self.0.stop_accepting_requests.load(Ordering::Acquire))
+    }
+
+    /// Checks if the server is accepting requests.
+    #[allow(clippy::result_large_err)]
+    fn check_if_accepting_requests(&self) -> Result<(), Status> {
+        if self.draining()? {
             Err(Status::failed_precondition(
                 "Failed to run command, `bsmrd` is shutting down soon!",
             ))
@@ -1057,10 +1066,20 @@ impl DaemonApi for BsmrdServer {
     }
 
     async fn status(&self, req: Request<StatusRequest>) -> Result<Response<CommandResult>, Status> {
+        struct StatusCommandOptions;
+
+        impl OneshotCommandOptions for StatusCommandOptions {
+            /// Clients read a draining daemon's status to learn that it is draining.
+            fn pre_run(&self, _server: &BsmrdServer) -> Result<(), Status> {
+                Ok(())
+            }
+        }
+
         let daemon_state = self.0.daemon_state.dupe();
         let rt = self.0.rt.clone();
+        let draining = self.draining()?;
 
-        self.oneshot(req, DefaultCommandOptions, move |req| async move {
+        self.oneshot(req, StatusCommandOptions, move |req| async move {
             let snapshot = if req.snapshot {
                 Some(
                     snapshot::SnapshotCollector::new(
@@ -1082,6 +1101,7 @@ impl DaemonApi for BsmrdServer {
                     .materializer_state_identity
                     .as_ref()
                     .map(|i| i.to_string()),
+                draining,
             };
 
             let mut daemon_constraints = self.0.base_daemon_constraints.clone();
