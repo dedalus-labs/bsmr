@@ -382,7 +382,10 @@ fn reached_modules(graph: &GoGraph, cell_root: &Path, module: &Path) -> Option<V
             continue;
         }
         let root = enclosing_go_module(&cell_root.join(directory), cell_root)?;
-        reached.insert(root.strip_prefix(cell_root).ok()?.to_owned());
+        let relative = root
+            .strip_prefix(cell_root)
+            .expect("enclosing_go_module returns a directory at or below its stop directory");
+        reached.insert(relative.to_owned());
     }
     Some(reached.into_iter().collect())
 }
