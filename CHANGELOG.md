@@ -9,6 +9,19 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.18](https://github.com/dedalus-labs/bsmr/compare/v0.0.17...v0.0.18) (2026-12-02)
+
+
+### Features
+
+* **deps:** pin third-party release binaries by host archive digest ([#576](https://github.com/dedalus-labs/bsmr/issues/576)) ([df0326c](https://github.com/dedalus-labs/bsmr/commit/df0326cddecc35bc6d8ac640f839248af707986d))
+
+
+### Bug Fixes
+
+* **daemon:** exit when the bsmr executable is replaced ([#592](https://github.com/dedalus-labs/bsmr/issues/592)) ([f45e668](https://github.com/dedalus-labs/bsmr/commit/f45e66851a7338d391f8f17584343e0000717096))
+* **re:** disable Nagle on remote execution connections ([#604](https://github.com/dedalus-labs/bsmr/issues/604)) ([4e4867f](https://github.com/dedalus-labs/bsmr/commit/4e4867f493c5265363d0f7ec4756de0594ad8cdd))
+
 ## [0.0.17](https://github.com/dedalus-labs/bsmr/compare/v0.0.16...v0.0.17) (2026-12-02)
 
 
