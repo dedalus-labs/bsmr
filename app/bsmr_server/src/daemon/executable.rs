@@ -217,6 +217,9 @@ fn start_watch(
             parent.display()
         )
     })?;
+    // `InotifyFd` owns its descriptor, which is the I/O-safety contract the unsafe replacement
+    // for this constructor asks callers to promise.
+    #[allow(deprecated)]
     let async_fd = AsyncFd::with_interest(InotifyFd(inotify), Interest::READABLE).map_err(|e| {
         bsmr_error!(
             ErrorTag::Environment,
