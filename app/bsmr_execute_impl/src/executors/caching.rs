@@ -22,6 +22,7 @@ use async_trait::async_trait;
 use bsmr_action_metadata_proto::REMOTE_DEP_FILE_KEY;
 use bsmr_common::file_ops::metadata::TrackedFileDigest;
 use bsmr_core::bsmr_env;
+use bsmr_core::content_hash::ContentBasedPathHash;
 use bsmr_core::execution_types::executor_config::RePlatformFields;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_directory::directory::entry::DirectoryEntry;
@@ -386,8 +387,23 @@ impl CacheUploader {
         let mut output_files: Vec<TFile> = Vec::new();
         let mut output_directories: Vec<TDirectory2> = Vec::new();
 
-        for output_result in result.resolve_outputs(&self.artifact_fs) {
-            let (output, value) = output_result?;
+        for (requested, value) in &result.outputs {
+            let output = requested.as_ref().resolve(
+                &self.artifact_fs,
+                requested
+                    .has_content_based_path()
+                    .then_some(ContentBasedPathHash::OutputArtifact)
+                    .as_ref(),
+            )?;
+            // A content-based output's placeholder path is reused by the next action that writes
+            // it, so the bytes are read from the action's own read-only content-hash path.
+            let source = requested.as_ref().resolve(
+                &self.artifact_fs,
+                requested
+                    .has_content_based_path()
+                    .then(|| value.content_based_path_hash())
+                    .as_ref(),
+            )?;
             match value.entry().as_ref() {
                 DirectoryEntry::Leaf(ActionDirectoryMember::File(f)) => {
                     output_files.push(TFile {
@@ -409,7 +425,7 @@ impl CacheUploader {
                         let name = self
                             .artifact_fs
                             .fs()
-                            .resolve(output.path())
+                            .resolve(source.path())
                             .as_maybe_relativized_str()?
                             .to_owned();
 
@@ -448,7 +464,7 @@ impl CacheUploader {
                                 self.artifact_fs.fs(),
                                 &self.materializer,
                                 &action_blobs,
-                                output.path(),
+                                source.path(),
                                 &d.dupe().as_immutable(),
                                 identity,
                                 digest_config,
