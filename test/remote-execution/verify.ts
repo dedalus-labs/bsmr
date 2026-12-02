@@ -29,6 +29,14 @@ const redisImage =
 
 type WhatRanEntry = Readonly<{ identity: string; reproducer: Readonly<{ executor: string }> }>;
 
+/** `ActionExecutionKind::ACTION_EXECUTION_KIND_LOCAL_ACTION_CACHE` in `bsmr_data/data.proto`. */
+const LOCAL_ACTION_CACHE_KIND = 10;
+
+type ActionExecutionEnd = Readonly<{ name?: Readonly<{ category?: string }>; execution_kind?: number }>;
+type LoggedEvent = Readonly<{
+	Event?: Readonly<{ data?: Readonly<{ SpanEnd?: Readonly<{ data?: Readonly<{ ActionExecution?: ActionExecutionEnd }> }> }> }>;
+}>;
+
 /**
  * Spawn a background server process with combined log capture and pattern waiting.
  *
@@ -125,6 +133,27 @@ function parseExecutors(stdout: string): ReadonlyMap<string, string> {
 		const entry = JSON.parse(trimmed) as WhatRanEntry;
 		const match = /\((stage[0-9]+)\)$/.exec(entry.identity);
 		if (match?.[1] !== undefined) map.set(match[1], entry.reproducer.executor);
+	}
+	return map;
+}
+
+/**
+ * Parse `bsmr log show` output into a stage-to-execution-kind map.
+ *
+ * `what-ran` reports local and remote action cache hits alike as `Cache`; the event log keeps
+ * them apart.
+ *
+ * @param stdout - Raw stdout from `log show`.
+ * @returns Map from stage name to `ActionExecutionKind` value.
+ */
+function parseExecutionKinds(stdout: string): ReadonlyMap<string, number | undefined> {
+	const map = new Map<string, number | undefined>();
+	for (const line of stdout.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed.startsWith("{")) continue;
+		const action = (JSON.parse(trimmed) as LoggedEvent).Event?.data?.SpanEnd?.data?.ActionExecution;
+		const category = action?.name?.category;
+		if (category?.startsWith("stage")) map.set(category, action?.execution_kind);
 	}
 	return map;
 }
@@ -233,7 +262,8 @@ instance_name = main
 			assert.equal(run2.get(stage), "Cache", `default-platform run 2 ${stage} must hit the remote action cache`);
 		}
 
-		// Run 2 published its remote hits into cache 2, so a restart builds with the remote unreachable.
+		// Run 2 published its remote hits into cache 2, so a clean restart builds with the remote unreachable.
+		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["clean"]);
 		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["kill"]);
 		writeFileSync(
 			join(projectDir, ".bsmr"),
@@ -244,6 +274,10 @@ instance_name = main
 `,
 		);
 		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["build", "//tests:tests", "--console", "simple"]);
+		const run3 = parseExecutionKinds((await runBsmr(bsmr, projectDir, isolationDir, cache2, ["log", "show"])).stdout);
+		for (const stage of ["stage1", "stage2", "stage3", "stage4"]) {
+			assert.equal(run3.get(stage), LOCAL_ACTION_CACHE_KIND, `default-platform run 3 ${stage} must hit the local action cache`);
+		}
 
 		// A `tls` that contradicts the addresses' scheme is rejected before any connection.
 		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["kill"]);

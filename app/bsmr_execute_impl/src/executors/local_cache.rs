@@ -215,6 +215,8 @@ impl UploadCache for LayeredCacheUploader {
         if !info.destinations.remote && dep_file_bundle.is_none() {
             return Ok(local);
         }
+        // Events carry one upload outcome per action, and a failed local publication already
+        // returned an error, so the remote outcome is the one left to report.
         self.remote
             .upload(info, result, re_result, dep_file_bundle, action)
             .await
