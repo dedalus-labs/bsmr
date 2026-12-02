@@ -104,6 +104,17 @@ pub fn go_manifests_directory(project_root: &AbsNormPath) -> bsmr_error::Result<
         .join(FileName::unchecked_new(&key)))
 }
 
+/// Returns where one module graph's rendered manifests are shared across checkouts.
+///
+/// `digest` covers every input of the graph and none of the checkout's location, so any
+/// checkout of the same module content reuses the manifests another checkout rendered.
+pub fn shared_graph_path(digest: &str) -> bsmr_error::Result<PathBuf> {
+    Ok(home_bsmr_dir()?
+        .join(FileName::unchecked_new("go-graphs"))
+        .into_path_buf()
+        .join(format!("{digest}.json")))
+}
+
 /// Returns the state-root path for one package's generated Go manifest.
 pub fn manifest_path(state_dir: &Path, cell_name: &str, package_rel: &Path) -> PathBuf {
     let mut path = state_dir.join(MANIFESTS_SUBDIR).join(cell_name);
