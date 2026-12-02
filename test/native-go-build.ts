@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -180,12 +180,15 @@ try {
 	const fresh = await build(second, "fresh-root");
 	assert.equal(fresh.local.length, 0, "source-root paths must not enter action identity");
 	assert.equal(fresh.digest, cold.digest);
-	// A first build in a new root syncs Go through a child invocation, which must join the daemon
-	// this build started with a daemon-wide setting instead of replacing it mid-build.
+	// A first build in a new root syncs a nested module through a child invocation in that module,
+	// which must join the daemon this build started with a daemon-wide setting, not replace it.
 	const third = join(root, "third");
-	cpSync(cwd, third, { recursive: true, filter: (path) => basename(path) !== "bsmr-out" });
+	cpSync(cwd, join(third, "svc"), { recursive: true, filter: (path) => basename(path) !== "bsmr-out" });
+	for (const entry of [".bsmr", "prelude"].filter((entry) => existsSync(join(third, "svc", entry)))) {
+		renameSync(join(third, "svc", entry), join(third, entry));
+	}
 	workspaces.push(third);
-	await run(executable, ["build", "//cmd/probe:bin", "-c", "bsmr.daemon_buster=go-sync", "--console", "none"], { ...options, cwd: third });
+	await run(executable, ["build", "//svc/cmd/probe:bin", "-c", "bsmr.daemon_buster=go-sync", "--console", "none"], { ...options, cwd: third });
 	writeFileSync(join(second, "furl-policy.yaml"), "readiness: healthy\n");
 	await clean(second);
 	assert.equal((await build(second, "policy-only")).local.length, 0);

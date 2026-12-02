@@ -129,7 +129,9 @@ impl StreamingCommand for RunCommand {
 
         crate::commands::go::ensure_synced_for_patterns(
             std::slice::from_ref(&self.target),
-            &self.build_config_opts().config_args(matches)?,
+            &self
+                .build_config_opts()
+                .config_args(matches, &ctx.working_dir)?,
             ctx,
         )
         .await?;

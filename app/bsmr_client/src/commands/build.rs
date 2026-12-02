@@ -240,7 +240,9 @@ impl StreamingCommand for BuildCommand {
     ) -> ExitResult {
         crate::commands::go::ensure_synced_for_patterns(
             &self.patterns,
-            &self.build_config_opts().config_args(matches)?,
+            &self
+                .build_config_opts()
+                .config_args(matches, &ctx.working_dir)?,
             ctx,
         )
         .await?;

@@ -261,7 +261,7 @@ async fn sync_module(
     if cgo && target != host_target {
         return Err(GoCommandError::CrossCgoTarget.into());
     }
-    let sdk = materialize_sdk_archive(ctx.working_dir.path().as_path(), config_args)?;
+    let sdk = materialize_sdk_archive(&root, config_args)?;
     let go = go_toolchain::sdk_go(&sdk, &lock)?;
     let mut patterns = discover_patterns(&root)?;
     // Tool directives are part of the module's graph, so their packages are roots even
@@ -645,9 +645,10 @@ fn run_go_list(
 
 /// Materializes the locked official archive, which the build verifies against the lock.
 ///
-/// The child build runs from `cwd` with the parent command's `config_args`, so it resolves the
-/// same daemon startup config and reuses the daemon the parent is connected to.
-fn materialize_sdk_archive(cwd: &Path, config_args: &[String]) -> Result<PathBuf, GoCommandError> {
+/// The child build runs in the module, whose `go.mod` pin selects the SDK, with the parent
+/// command's `config_args`, so it resolves the same daemon startup config and reuses the daemon
+/// the parent is connected to.
+fn materialize_sdk_archive(root: &Path, config_args: &[String]) -> Result<PathBuf, GoCommandError> {
     let executable =
         std::env::current_exe().map_err(|error| GoCommandError::CurrentExecutable {
             message: error.to_string(),
@@ -660,7 +661,7 @@ fn materialize_sdk_archive(cwd: &Path, config_args: &[String]) -> Result<PathBuf
             "--console=none",
         ])
         .args(config_args)
-        .current_dir(cwd)
+        .current_dir(root)
         .output()
         .map_err(|error| GoCommandError::Spawn {
             executable: executable.clone(),

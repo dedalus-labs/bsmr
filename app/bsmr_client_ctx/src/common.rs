@@ -259,22 +259,30 @@ fn with_indices<'a, T>(
 impl CommonBuildConfigurationOptions {
     /// Returns the `--config` and `--config-file` arguments in command-line order.
     ///
-    /// A child invocation run from the same directory with these arguments resolves the same
-    /// configuration, so it joins the parent's daemon instead of replacing it.
-    pub fn config_args(&self, matches: BsmrArgMatches<'_>) -> bsmr_error::Result<Vec<String>> {
-        let mut args: Vec<(usize, [&str; 2])> =
+    /// Relative config files become absolute against `cwd`, so a child invocation run from
+    /// another directory of the project resolves the same configuration and joins the parent's
+    /// daemon instead of replacing it.
+    pub fn config_args(
+        &self,
+        matches: BsmrArgMatches<'_>,
+        cwd: &AbsWorkingDir,
+    ) -> bsmr_error::Result<Vec<String>> {
+        let mut args: Vec<(usize, [String; 2])> =
             with_indices(&self.config_values, "config_values", matches)?
-                .map(|(index, value)| (index, ["--config", value.as_str()]))
+                .map(|(index, value)| (index, ["--config".to_owned(), value.clone()]))
                 .collect();
         args.extend(
-            with_indices(&self.config_files, "config_files", matches)?
-                .map(|(index, file)| (index, ["--config-file", file.as_str()])),
+            with_indices(&self.config_files, "config_files", matches)?.map(|(index, file)| {
+                let file = if file.contains("//") || Path::new(file).is_absolute() {
+                    file.to_owned()
+                } else {
+                    cwd.resolve(Path::new(file)).to_string()
+                };
+                (index, ["--config-file".to_owned(), file])
+            }),
         );
         args.sort_by_key(|(index, _)| *index);
-        Ok(args
-            .into_iter()
-            .flat_map(|(_, pair)| pair.map(str::to_owned))
-            .collect())
+        Ok(args.into_iter().flat_map(|(_, pair)| pair).collect())
     }
 
     /// Produces a single, ordered list of config overrides. A `ConfigOverride`
