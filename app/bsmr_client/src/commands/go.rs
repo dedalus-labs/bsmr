@@ -34,6 +34,7 @@ use bsmr_common::native_toolchains::go_sdk_metadata_directory;
 use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
+use bsmr_fs::paths::file_name::FileName;
 
 use crate::commands::go_graph::ExternalModuleContext;
 use crate::commands::go_graph::GoGraph;
@@ -217,7 +218,10 @@ async fn configure_toolchain(
     } else {
         let lock =
             go_toolchain::select_metadata(&go_sdk_metadata_directory()?, pinned.version()).await?;
-        go_toolchain::sdk_go(&materialize_sdk_archive(&module_dir, &[])?, &lock)?;
+        go_toolchain::sdk_go(
+            &materialize_sdk_archive(&module_dir, &[], ctx.isolation())?,
+            &lock,
+        )?;
         lock
     };
     bsmr_client_ctx::println!(
@@ -261,7 +265,7 @@ async fn sync_module(
     if cgo && target != host_target {
         return Err(GoCommandError::CrossCgoTarget.into());
     }
-    let sdk = materialize_sdk_archive(&root, config_args)?;
+    let sdk = materialize_sdk_archive(&root, config_args, ctx.isolation())?;
     let go = go_toolchain::sdk_go(&sdk, &lock)?;
     let mut patterns = discover_patterns(&root)?;
     // Tool directives are part of the module's graph, so their packages are roots even
@@ -646,14 +650,20 @@ fn run_go_list(
 /// Materializes the locked official archive, which the build verifies against the lock.
 ///
 /// The child build runs in the module, whose `go.mod` pin selects the SDK, with the parent
-/// command's `config_args`, so it resolves the same daemon startup config and reuses the daemon
-/// the parent is connected to.
-fn materialize_sdk_archive(root: &Path, config_args: &[String]) -> Result<PathBuf, GoCommandError> {
+/// command's `isolation` and `config_args`, so it resolves the same daemon startup config and
+/// reuses the daemon the parent is connected to.
+fn materialize_sdk_archive(
+    root: &Path,
+    config_args: &[String],
+    isolation: &FileName,
+) -> Result<PathBuf, GoCommandError> {
     let executable =
         std::env::current_exe().map_err(|error| GoCommandError::CurrentExecutable {
             message: error.to_string(),
         })?;
     let output = Command::new(&executable)
+        .arg("--isolation-dir")
+        .arg(isolation.as_str())
         .args([
             "build",
             "toolchains//:go_sdk_archive",
