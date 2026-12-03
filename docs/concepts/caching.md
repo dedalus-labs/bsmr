@@ -67,10 +67,28 @@ locks the cache against concurrent reads and publications, removes action roots
 before their now-unreachable objects, skips entries pinned by active builds,
 and fails on malformed metadata.
 
-Restoration copies cached objects into writable outputs by default. Set
-`BSMR_LOCAL_CACHE_MATERIALIZATION=reflink` to require filesystem copy-on-write
-clones. Unsupported cloning fails the build. Modified outputs cannot change
-the stored objects in either mode.
+`BSMR_LOCAL_CACHE_MATERIALIZATION` selects how a hit becomes an output file:
+
+| Value | Output | Bytes moved | Output writable |
+| --- | --- | --- | --- |
+| `copy` (default) | a copy of the stored object | all | yes |
+| `reflink` | a copy-on-write clone | none | yes |
+| `hardlink` | a hard link to the stored object | none | no |
+
+`copy` and `reflink` verify the restored file against its digest, and a modified
+output never changes the stored object. `reflink` fails the build on a
+filesystem without cloning.
+
+`hardlink` makes outputs read-only (`0444`, or `0555` for executables, which
+link a separate read-only executable copy of the object). An output shares its
+inode with the cache, so restoring it moves no bytes and skips rehashing. Do not
+make a hard-linked output writable and edit it: that changes the cached object
+for every checkout. The cache and the outputs must be on one filesystem, or the
+build fails; set `BSMR_LOCAL_CACHE_DIR` to a directory on the output filesystem.
+
+A remote cache hit enters this cache as output digests, and its bytes arrive
+only when something reads them. See
+[how the local and remote caches combine](../users/remote_execution.md#how-the-local-and-remote-caches-combine).
 
 Processes sharing the local cache coordinate misses through 4096 process-lock
 files. One process executes a cacheable action and publishes its result; waiting

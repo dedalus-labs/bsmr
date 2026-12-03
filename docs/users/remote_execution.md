@@ -64,7 +64,7 @@ This procedure starts a local NativeLink server and runs a remote build with rem
    bsmr build //tests:tests
    ```
 
-   The summary reports remote executions (`remote: 3, local: 1`). Run `bsmr clean` and `bsmr build //tests:tests` again to observe remote action cache hits (`cached: 3, remote: 0, local: 1`). Run `bsmr log what-ran --format json` to inspect per-action executors (`"Re"`, `"Cache"`, and `"Local"`).
+   The summary reports remote executions (`remote: 3, local: 1`). Run `bsmr clean` and `bsmr build //tests:tests` again: every action is a cache hit (`cached: 4, remote: 0, local: 0`), served from the local action cache, which records the remote results. Run `bsmr log what-ran --format json` to inspect per-action executors (`"Re"`, `"Cache"`, and `"Local"`). To see remote action cache hits from a second machine, follow [Share one server across machines](https://github.com/dedalus-labs/bsmr/tree/main/examples/remote_execution/nativelink#share-one-server-across-machines).
 
 ### Remote caching with the default platform
 
@@ -80,6 +80,36 @@ instance_name = main
 When `[bsmr_re_client]` configures an endpoint address, `prelude//platforms:default` enables remote cache reads and local cache uploads automatically. Cache-only builds do not require `engine_address`; Bessemer queries `Capabilities.GetCapabilities` on `cas_address` when `engine_address` is unset. An address's scheme sets its transport: `grpc://` is plaintext and `grpcs://` is TLS.
 
 You can also set `address` as a shorthand when the same endpoint serves CAS and ActionCache. To disable automatic per-action upload opt-in while keeping remote cache reads, set `[bsmr] default_allow_cache_upload = false`.
+
+## How the local and remote caches combine
+
+Bessemer keeps a machine-wide local action cache under `~/.bsmr/action-v1` (see
+[Caching and hermeticity](../concepts/caching.md)). With `[bsmr_re_client]` configured, every
+cacheable action is looked up in the local cache first and in the remote action cache second.
+
+- **Local hit:** the remote is not contacted.
+- **Remote hit or remote execution:** Bessemer records the result in the local cache as output
+  digests, without downloading the outputs. Output bytes are fetched only when a later action or
+  the requested target needs them.
+- **Local execution:** when the action allows cache uploads, the result is stored in the local
+  cache with its bytes and uploaded to the remote.
+
+A restart after a remote-hit build is therefore served from the local cache and makes no remote
+lookups for those actions.
+
+Adding or removing `[bsmr_re_client]` does not change action digests, so locally cached results
+stay valid across the change. With the remote removed, a local entry whose output bytes were
+never downloaded is a miss and the action runs again, because nothing else can supply its bytes.
+
+When the remote action cache returns an entry whose blobs the server has evicted from its CAS,
+the build fails with a not-found error naming the missing digest.
+
+### Verify blobs on the server
+
+Configure the server to check that every uploaded blob matches its digest, so a corrupt upload is
+rejected when it is written rather than served to other machines. The example
+[nativelink.json](https://github.com/dedalus-labs/bsmr/blob/main/examples/remote_execution/nativelink/nativelink.json)
+wraps its CAS in a NativeLink `verify` store with `verify_size` and `verify_hash` enabled.
 
 ## Client configuration in `.bsmr`
 
