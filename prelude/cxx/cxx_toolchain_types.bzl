@@ -60,6 +60,7 @@ LinkerInfo = provider(
         "link_ordering": provider_field(typing.Any, default = None),  # LinkOrdering
         "linker": provider_field(typing.Any, default = None),
         "linker_flags": provider_field(typing.Any, default = None),
+        "pinned_linker": provider_field(typing.Any, default = None),  # PinnedLinkerInfo
         "executable_linker_flags": provider_field(typing.Any, default = []),
         "binary_linker_flags": provider_field(typing.Any, default = []),
         "link_metadata_flag": provider_field(str | None, default = None),

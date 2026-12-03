@@ -195,7 +195,7 @@ existing native C++ toolchain for linking. A missing driver or linker fails.
 There is no linker-name allowlist or automatic replacement.
 
 Experimental linkers use the same explicit configuration and do not change the
-default. The [mold Mach-O port](https://github.com/rui314/mold-macho) accepts
+default. The [mold Mach-O port](https://github.com/rui314/mold/tree/main/macho) accepts
 Clang's `--ld-path` selection. Native macOS configured-linker execution remains
 unqualified, as does macOS package-code isolation.
 
