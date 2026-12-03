@@ -71,10 +71,23 @@ locks the cache against concurrent reads and publications, removes action roots
 before their now-unreachable objects, skips entries pinned by active builds,
 and fails on malformed metadata.
 
-Restoration copies cached objects into writable outputs by default. Set
-`BSMR_LOCAL_CACHE_MATERIALIZATION=reflink` to require filesystem copy-on-write
-clones. Unsupported cloning fails the build. Modified outputs cannot change
-the stored objects in either mode.
+Restoration shares bytes with the cache when the cache and the output tree sit
+on one filesystem. The daemon picks the method once at startup from that
+filesystem and logs it:
+
+| Filesystem | Restored outputs |
+| --- | --- |
+| APFS, Btrfs, XFS | Writable copy-on-write clones |
+| ext4 | Read-only hard links to the stored object |
+| Any other, or a different filesystem from the cache | Writable copies |
+
+Writing to a clone or a copy never changes the stored object. A hard-linked
+output shares the stored object's inode, so it is read-only, and restoring it
+moves no bytes. Before an action marked `no_outputs_cleanup` rewrites its
+outputs in place, Bessemer replaces each linked output with a private writable
+copy. Set `BSMR_LOCAL_CACHE_MATERIALIZATION` to `copy`, `reflink` or `hardlink`
+to choose the method yourself. A clone or link the filesystem refuses fails the
+build.
 
 Processes sharing the local cache coordinate misses through 4096 process-lock
 files. One process executes a cacheable action and publishes its result; waiting

@@ -39,6 +39,7 @@ use crate::execute::action_digest::ActionDigest;
 mod flight;
 mod inventory;
 mod lock;
+mod placement;
 mod usage;
 
 pub use flight::LocalActionLease;
@@ -48,6 +49,7 @@ pub use flight::LocalOutputBlobs;
 pub use inventory::LocalCacheCollection;
 pub use inventory::LocalCacheInventory;
 use lock::CacheLock;
+pub use placement::LocalCachePlacement;
 
 static TEMPORARY_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -224,28 +226,15 @@ pub struct LocalCachePublication<'a> {
     _lock: CacheLock,
 }
 
-/// Selects how cached objects become writable output files.
+/// Selects how cached objects become output files.
 #[derive(Allocative, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocalCacheMaterialization {
+    /// Copies the stored bytes into a writable output.
     Copy,
+    /// Clones the stored bytes into a writable output that shares extents until written.
     Reflink,
     /// Links outputs read-only to the stored objects, so restoring moves no bytes.
     Hardlink,
-}
-
-impl LocalCacheMaterialization {
-    /// Parses the configured policy, retaining copying as the default.
-    fn from_env() -> bsmr_error::Result<Self> {
-        let Some(value) = std::env::var_os("BSMR_LOCAL_CACHE_MATERIALIZATION") else {
-            return Ok(Self::Copy);
-        };
-        match value.to_str() {
-            Some("copy") => Ok(Self::Copy),
-            Some("reflink") => Ok(Self::Reflink),
-            Some("hardlink") => Ok(Self::Hardlink),
-            _ => Err(LocalCacheError::UnsupportedMaterialization { value }.into()),
-        }
-    }
 }
 
 /// Bounds the machine-wide action cache by aggregate logical bytes.
@@ -262,15 +251,19 @@ mod policy {
 }
 
 impl LocalActionCache {
-    /// Opens the default user-level cache.
-    pub fn open() -> bsmr_error::Result<Self> {
+    /// Opens the default user-level cache for outputs under `output_root`.
+    ///
+    /// The filesystem both share decides how hits are restored; see [`LocalCachePlacement`].
+    pub fn open(output_root: &Path) -> bsmr_error::Result<(Self, LocalCachePlacement)> {
         let root = match std::env::var_os("BSMR_LOCAL_CACHE_DIR") {
             Some(root) => PathBuf::from(root),
             None => bsmr_common::invocation_roots::home_bsmr_dir()?
                 .as_path()
                 .join("action-v1"),
         };
-        Self::at_with_materialization(root, LocalCacheMaterialization::from_env()?)
+        let placement = LocalCachePlacement::select(&root, output_root)?;
+        let cache = Self::at_with_materialization(root, placement.materialization)?;
+        Ok((cache, placement))
     }
 
     /// Opens a cache rooted at `root`.

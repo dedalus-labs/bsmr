@@ -396,7 +396,10 @@ impl DaemonState {
                     Arc::new(BsmrBlockingExecutor::default_concurrency(fs.dupe())?)
                 };
 
-            let local_action_cache = Arc::new(LocalActionCache::open()?);
+            let (local_action_cache, local_cache_placement) =
+                LocalActionCache::open(paths.output_path().as_path())?;
+            tracing::info!("Restoring local cache hits by {local_cache_placement}");
+            let local_action_cache = Arc::new(local_action_cache);
             let local_action_cache_max_bytes = local_action_cache.policy()?.max_bytes;
 
             let cache_dir_path = paths.cache_dir_path();
