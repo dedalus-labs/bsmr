@@ -13,7 +13,6 @@
 use std::fs;
 use std::fs::File;
 use std::fs::OpenOptions;
-use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
 use std::io::Write;
@@ -116,8 +115,7 @@ impl LocalActionCache {
 
 /// Reads a decimal byte count; an empty record means no collection has recorded one.
 fn read_usage(file: &mut File, path: &Path) -> bsmr_error::Result<Option<u64>> {
-    let mut text = String::new();
-    file.read_to_string(&mut text)
+    let text = std::io::read_to_string(&mut *file)
         .map_err(|error| io_error("read cache usage", path, error))?;
     if text.is_empty() {
         return Ok(None);

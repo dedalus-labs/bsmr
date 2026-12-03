@@ -249,6 +249,8 @@ def test_action_store_collects_interrupted_writes(project: Project) -> None:
 
     project.run("clean")
     assert project.build("root//:copy").read_bytes() == payload
+    # The daemon removes interrupted writes after it starts serving.
+    project.run("debug", "await-maintenance")
     assert not interrupted.exists()
     assert unrelated.read_bytes() == b"keep"
     assert project.last_executor() == "Cache"

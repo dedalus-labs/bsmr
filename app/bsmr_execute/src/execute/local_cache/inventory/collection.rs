@@ -43,6 +43,32 @@ impl ActionRecord {
 }
 
 impl LocalActionCache {
+    /// Removes temporary files left by interrupted writes and returns how many it removed.
+    ///
+    /// Candidates are listed under the shared lock, so builds keep running. Only when some
+    /// exist does it take the exclusive lock, after which no writer still holds a temporary
+    /// file, so every candidate left is an interrupted write.
+    pub fn remove_interrupted_writes(&self) -> bsmr_error::Result<usize> {
+        let candidates = {
+            let _lock = self.shared_lock()?;
+            temporary_entries(&self.root.join("ac"))?
+                .into_iter()
+                .chain(temporary_entries(&self.root.join("cas"))?)
+                .map(|entry| entry.path)
+                .collect::<Vec<_>>()
+        };
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+        let _lock = self.exclusive_lock()?;
+        let interrupted = candidates
+            .into_iter()
+            .filter(|path| path.exists())
+            .collect::<HashSet<_>>();
+        remove_entries(&interrupted, "remove interrupted cache write")?;
+        Ok(interrupted.len())
+    }
+
     /// Collects when the recorded cache size exceeds `max_bytes`, so an under-budget cache is
     /// never locked against the builds it serves. A cache with no record is counted once first.
     pub fn collect_if_recorded_over_budget(

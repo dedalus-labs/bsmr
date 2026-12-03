@@ -1182,6 +1182,26 @@ impl DaemonApi for BsmrdServer {
         .await
     }
 
+    async fn await_maintenance(
+        &self,
+        req: Request<AwaitMaintenanceRequest>,
+    ) -> Result<Response<CommandResult>, Status> {
+        let data = self.0.daemon_state.data();
+        self.oneshot(req, DefaultCommandOptions, move |_| async move {
+            data.maintenance.clone().await;
+            let failure = data
+                .maintenance_failure
+                .lock()
+                .expect("maintenance failure lock is never poisoned")
+                .take();
+            match failure {
+                Some(error) => Err(error.context("cache maintenance failed")),
+                None => Ok(GenericResponse {}),
+            }
+        })
+        .await
+    }
+
     type HydrationStream = ResponseStream;
     async fn hydration(
         &self,

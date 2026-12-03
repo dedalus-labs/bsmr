@@ -648,6 +648,7 @@ impl FlushingBsmrdClient<'_> {
     );
 
     oneshot_method!(flush_dep_files, FlushDepFilesRequest, GenericResponse);
+    oneshot_method!(await_maintenance, AwaitMaintenanceRequest, GenericResponse);
     stream_method!(
         hydration,
         HydrationRequest,
