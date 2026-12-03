@@ -109,6 +109,9 @@ def _cxx_tools_info_toolchain_impl(ctx: AnalysisContext):
 # The object format a pinned linker must produce for each target OS.
 _LINK_FORMATS = {"linux": "elf", "macos": "macho"}
 
+# Targets where rustc links through its bundled rust-lld, which outranks a `-B` linker.
+_RUST_LLD_TARGETS = [("linux", "x86_64")]
+
 def default_linker_flags(os: Os, linker: typing.Any, pinned: PinnedLinkerInfo | None = None) -> list[typing.Any]:
     """Returns the flags that make the selected linker driver run the pinned linker."""
     if pinned:
@@ -173,7 +176,7 @@ def _cxx_toolchain_from_cxx_tools_info(ctx: AnalysisContext, cxx_tools_info: Cxx
             linker_info = LinkerInfo(
                 linker = _run_info(cxx_tools_info.linker),
                 linker_flags = additional_linker_flags + ctx.attrs.link_flags,
-                pinned_linker = pinned,
+                rustc_linker_flags = ["-Clinker-features=-lld"] if pinned and pinned.directory and (os.value, ctx.attrs._target_os_type[OsLookup].cpu) in _RUST_LLD_TARGETS else [],
                 post_linker_flags = ctx.attrs.post_link_flags,
                 archiver = _run_info(cxx_tools_info.archiver),
                 archiver_type = cxx_tools_info.archiver_type,
