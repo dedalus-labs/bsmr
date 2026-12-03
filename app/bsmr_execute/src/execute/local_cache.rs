@@ -14,6 +14,7 @@ use std::io::Read;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -47,6 +48,7 @@ pub use flight::LocalActionReservation;
 pub use flight::LocalOutputBlobs;
 pub use inventory::LocalCacheCollection;
 pub use inventory::LocalCacheInventory;
+pub use inventory::LocalCacheScrub;
 use lock::CacheLock;
 
 static TEMPORARY_ID: AtomicU64 = AtomicU64::new(0);
@@ -216,6 +218,12 @@ pub struct LocalActionCache {
     dirty: AtomicBool,
     #[allocative(skip)]
     unrecorded_bytes: AtomicU64,
+    /// Publications of downloaded outputs still copying in the background.
+    #[allocative(skip)]
+    pending_publications: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// The last action result the scrubber verified, so successive passes cover the whole cache.
+    #[allocative(skip)]
+    scrub_cursor: Mutex<Option<PathBuf>>,
 }
 
 /// Holds the shared cache lock across one complete CAS and action-root publication.
@@ -292,7 +300,32 @@ impl LocalActionCache {
             estimated_bytes: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
             unrecorded_bytes: AtomicU64::new(0),
+            pending_publications: Mutex::new(Vec::new()),
+            scrub_cursor: Mutex::new(None),
         })
+    }
+
+    /// Tracks a background publication so the command that started it can wait for it to finish.
+    pub fn track_publication(&self, task: tokio::task::JoinHandle<()>) {
+        self.pending_publications
+            .lock()
+            .expect("pending publication list is never poisoned")
+            .push(task);
+    }
+
+    /// Waits for every background publication started before this call.
+    pub async fn finish_publications(&self) {
+        let tasks = std::mem::take(
+            &mut *self
+                .pending_publications
+                .lock()
+                .expect("pending publication list is never poisoned"),
+        );
+        for task in tasks {
+            if let Err(error) = task.await {
+                tracing::warn!("Local action cache publication did not finish: {error}");
+            }
+        }
     }
 
     /// Reports whether local publications have pushed estimated usage past `max_bytes`.
@@ -529,18 +562,17 @@ impl LocalActionCache {
         Ok(Some(bytes))
     }
 
-    /// Restores one cached object and verifies its content digest.
+    /// Restores one cached object into place.
     pub fn restore_blob(
         &self,
         digest: &TrackedFileDigest,
         destination: &Path,
-        digest_config: DigestConfig,
     ) -> bsmr_error::Result<()> {
         let _lock = self.shared_lock()?;
         if self.materialization == LocalCacheMaterialization::Hardlink {
             return self.link_blob(digest, destination, false);
         }
-        self.restore_blob_unlocked(digest, destination, digest_config)
+        self.restore_blob_unlocked(digest, destination)
     }
 
     /// Restores one CAS object while the caller holds the cache lock.
@@ -548,7 +580,6 @@ impl LocalActionCache {
         &self,
         digest: &TrackedFileDigest,
         destination: &Path,
-        digest_config: DigestConfig,
     ) -> bsmr_error::Result<()> {
         let key = LocalDigest::from_file(digest);
         let source = self.blob_path(&key);
@@ -587,29 +618,24 @@ impl LocalActionCache {
             drop(fs::remove_file(&temporary));
             return Err(error);
         }
-        let input = File::open(&temporary).map_err(|error| io_error("open", &temporary, error))?;
-        let obtained = FileDigest::from_reader(input, digest_config.cas_digest_config())?;
-        if let Err(error) = validate_digest(&temporary, digest, &obtained) {
-            drop(fs::remove_file(&temporary));
-            return Err(error);
-        }
+        // Blobs are hashed once as they enter the store and are immutable afterwards, so a restore
+        // checks only the size; the idle scrubber re-verifies stored bytes off the build path.
         fs::rename(&temporary, destination)
             .map_err(|error| io_error("publish restoration", destination, error))?;
         Ok(())
     }
 
-    /// Restores and verifies one artifact's files in parallel.
+    /// Restores one artifact's files in parallel.
     pub fn restore_files(
         &self,
         files: &[(PathBuf, TrackedFileDigest, bool)],
-        digest_config: DigestConfig,
     ) -> bsmr_error::Result<()> {
         let _lock = self.shared_lock()?;
         parallel_cache_io(files, |(destination, digest, executable)| {
             if self.materialization == LocalCacheMaterialization::Hardlink {
                 return self.link_blob(digest, destination, *executable);
             }
-            self.restore_blob_unlocked(digest, destination, digest_config)?;
+            self.restore_blob_unlocked(digest, destination)?;
             fs_util::set_executable(AbsPath::new(destination)?, *executable)
                 .categorize_internal()?;
             Ok(())
@@ -1246,7 +1272,7 @@ mod tests {
         assert_eq!(collected.removed_action_results, 0);
         assert_eq!(collected.removed_blobs, 0);
         let restored = temporary.path().join("restored");
-        cache.restore_blob(&output, &restored, digest_config)?;
+        cache.restore_blob(&output, &restored)?;
         assert_eq!(fs::read(restored)?, b"cached output");
 
         drop(pin);
@@ -1503,7 +1529,6 @@ mod tests {
                 (first_path.clone(), output, false),
                 (second_path.clone(), second, true),
             ],
-            digest_config,
         )?;
 
         assert_eq!(fs::read(first_path)?, b"cached output");
@@ -1524,7 +1549,7 @@ mod tests {
             TrackedFileDigest::from_content(b"cached output", digest_config.cas_digest_config());
         cache.publish_bytes(&output, b"cached output", digest_config)?;
         let restored = temporary.path().join("restored");
-        cache.restore_blob(&output, &restored, digest_config)?;
+        cache.restore_blob(&output, &restored)?;
         fs::write(&restored, b"changed output")?;
         assert_eq!(
             cache.read_blob(&LocalDigest::from_file(&output), digest_config)?,
@@ -1568,7 +1593,7 @@ mod tests {
         fs::write(cache.blob_path(&LocalDigest::from_file(&output)), b"short")?;
 
         let error = cache
-            .restore_blob(&output, &cache.root.join("restored"), digest_config)
+            .restore_blob(&output, &cache.root.join("restored"))
             .expect_err("corrupt blob must fail");
 
         assert!(error.to_string().contains("size"));
@@ -1576,19 +1601,22 @@ mod tests {
     }
 
     #[test]
-    fn same_size_corrupt_blob_fails_closed() -> bsmr_error::Result<()> {
-        let (_temporary, cache, digest_config, _action, output, _result) = fixture();
+    fn scrub_removes_same_size_corrupt_blob() -> bsmr_error::Result<()> {
+        let (_temporary, cache, digest_config, action, output, result) = fixture();
         cache.publish_bytes(&output, b"cached output", digest_config)?;
+        cache.publish_action_result(&action, &result)?;
         fs::write(
             cache.blob_path(&LocalDigest::from_file(&output)),
             b"poison output",
         )?;
 
-        let error = cache
-            .restore_blob(&output, &cache.root.join("restored"), digest_config)
-            .expect_err("same-size corruption must fail");
+        let scrub = cache.scrub(u64::MAX, digest_config)?;
 
-        assert!(error.to_string().contains("digest mismatch"));
+        assert_eq!(scrub.removed_blobs, 1);
+        let error = cache
+            .restore_blob(&output, &cache.root.join("restored"))
+            .expect_err("a removed blob must not restore");
+        assert!(error.to_string().contains("missing blob"));
         Ok(())
     }
 

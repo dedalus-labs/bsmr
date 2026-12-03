@@ -404,7 +404,6 @@ impl<T: IoHandler + Allocative> Materializer for DeferredMaterializerAccessor<T>
         &self,
         cache: Arc<LocalActionCache>,
         pin: Arc<LocalActionPin>,
-        digest_config: DigestConfig,
         artifacts: Vec<DeclareArtifactPayload>,
     ) -> bsmr_error::Result<()> {
         for artifact in artifacts {
@@ -413,7 +412,6 @@ impl<T: IoHandler + Allocative> Materializer for DeferredMaterializerAccessor<T>
                 Box::new(ArtifactMaterializationMethod::LocalCache {
                     cache: cache.dupe(),
                     pin: pin.dupe(),
-                    digest_config,
                 }),
                 get_dispatcher(),
                 current_span(),

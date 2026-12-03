@@ -259,21 +259,32 @@ impl DefaultIoHandler {
                         })),
                     })?;
 
+                // The download was verified as it streamed. The copy into the local CAS hashes the
+                // bytes it writes, because the output path can change before the copy reads it, and
+                // runs off the build path; the command waits for it before it ends.
                 let cache = self.local_cache.dupe();
+                let io_executor = self.io_executor.dupe();
                 let digest_config = self.digest_config;
-                self.io_executor
-                    .execute_io_inline(|| {
-                        let publication = cache.begin_publication()?;
-                        parallel_cache_io(&downloaded, |(digest, source)| {
-                            publication.publish_file(digest, source, digest_config)
+                let publication = tokio::spawn(async move {
+                    let published = io_executor
+                        .execute_io_inline(|| {
+                            let publication = cache.begin_publication()?;
+                            parallel_cache_io(&downloaded, |(digest, source)| {
+                                publication.publish_file(digest, source, digest_config)
+                            })
                         })
-                    })
-                    .await?;
+                        .await;
+                    if let Err(error) = published {
+                        tracing::warn!(
+                            "local action cache did not keep downloaded outputs: {error:#}"
+                        );
+                    }
+                });
+                self.local_cache.track_publication(publication);
             }
             ArtifactMaterializationMethod::LocalCache {
                 cache,
                 pin,
-                digest_config,
             } => {
                 let mut files = Vec::new();
                 {
@@ -293,7 +304,7 @@ impl DefaultIoHandler {
                 let pin = pin.dupe();
                 let restored = self
                     .io_executor
-                    .execute_io_inline(|| cache.restore_files(&files, *digest_config))
+                    .execute_io_inline(|| cache.restore_files(&files))
                     .await;
                 drop(pin);
                 restored?;

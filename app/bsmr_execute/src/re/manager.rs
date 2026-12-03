@@ -103,6 +103,8 @@ pub struct RemoteExecutionConfig {
     pub output_path: AbsNormPathBuf,
     /// Whether Bsmr is running in paranoid mode.
     pub is_paranoid_mode: bool,
+    /// Digest function every CAS download is verified against while it streams.
+    pub digest_config: DigestConfig,
 }
 
 impl RemoteExecutionConfig {
@@ -207,6 +209,7 @@ impl ReConnectionManager {
         logs_dir_path: Option<AbsNormPathBuf>,
         output_path: AbsNormPathBuf,
         is_paranoid_mode: bool,
+        digest_config: DigestConfig,
     ) -> Self {
         Self {
             data: RwLock::new(Weak::new()),
@@ -217,6 +220,7 @@ impl ReConnectionManager {
                 logs_dir_path,
                 output_path,
                 is_paranoid_mode,
+                digest_config,
             },
         }
     }

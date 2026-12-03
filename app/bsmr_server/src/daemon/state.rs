@@ -552,6 +552,7 @@ impl DaemonState {
                 Some(paths.re_logs_dir()),
                 paths.output_path(),
                 init_ctx.daemon_startup_config.paranoid,
+                digest_config,
             ));
             let daemon_dispatcher = EventDispatcher::null();
             let materializer = Self::create_materializer(
