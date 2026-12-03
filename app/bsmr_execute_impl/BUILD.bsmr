@@ -43,6 +43,7 @@ rust_library(
         "bsmr_build//third-party/rust:parking_lot",
         "bsmr_build//third-party/rust:pin-project",
         "bsmr_build//third-party/rust:prost",
+        "bsmr_build//third-party/rust:reflink-copy",
         "bsmr_build//third-party/rust:regex",
         "bsmr_build//third-party/rust:rusqlite",
         "bsmr_build//third-party/rust:serde_json",

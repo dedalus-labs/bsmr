@@ -2082,6 +2082,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "pin-project",
  "prost",
+ "reflink-copy",
  "regex",
  "remote_execution",
  "rusqlite",

@@ -274,6 +274,11 @@ impl LocalActionCache {
         Ok((cache, placement))
     }
 
+    /// Reports how this cache restores hits, which copies on the same filesystem also follow.
+    pub fn materialization(&self) -> LocalCacheMaterialization {
+        self.materialization
+    }
+
     /// Opens a cache rooted at `root`.
     pub fn at(root: PathBuf) -> bsmr_error::Result<Self> {
         Self::at_with_materialization(root, LocalCacheMaterialization::Copy)

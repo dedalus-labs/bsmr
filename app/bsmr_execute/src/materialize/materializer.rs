@@ -484,6 +484,11 @@ pub enum CopiedFileMode {
     },
     /// Hard-link read-only files on the same filesystem without mutating permission bits.
     HardLinkReadOnly,
+    /// Clone file extents into a new writable inode, optionally overriding the executable bit.
+    Clone {
+        /// Override the destination executable bit to `+x` (`true`) or `-x` (`false`).
+        executable_bit_override: Option<bool>,
+    },
 }
 
 /// Information to perform the copy of an artifact from `src` to `dest`.

@@ -44,9 +44,12 @@ use bsmr_execute::execute::blocking::BlockingExecutor;
 use bsmr_execute::execute::blocking::IoRequest;
 use bsmr_execute::execute::clean_output_paths::cleanup_path;
 use bsmr_execute::execute::local_cache::LocalActionCache;
+use bsmr_execute::execute::local_cache::LocalCacheMaterialization;
 use bsmr_execute::execute::local_cache::parallel_cache_io;
 use bsmr_execute::materialize::http::http_download;
 use bsmr_execute::materialize::materializer::CasNotFoundError;
+use bsmr_execute::materialize::materializer::CopiedArtifact;
+use bsmr_execute::materialize::materializer::CopiedFileMode;
 use bsmr_execute::materialize::materializer::WriteRequest;
 use bsmr_execute::materialize::utils::dynamic_priority_handle::DynamicPriorityHandle;
 use bsmr_execute::output_size::OutputSize;
@@ -178,6 +181,30 @@ impl DefaultIoHandler {
             io_executor,
             http_client,
             local_cache,
+        }
+    }
+
+    /// Chooses how one copy reaches disk on this filesystem.
+    ///
+    /// A clone never touches its source. A hard link shares the source inode, so it is used only
+    /// for build outputs, never source files, and only when the copy keeps the source's mode.
+    fn place_copy(&self, copied: &CopiedArtifact) -> CopiedFileMode {
+        match (copied.mode, self.local_cache.materialization()) {
+            (
+                CopiedFileMode::Copy {
+                    executable_bit_override,
+                },
+                LocalCacheMaterialization::Reflink,
+            ) => CopiedFileMode::Clone {
+                executable_bit_override,
+            },
+            (
+                CopiedFileMode::Copy {
+                    executable_bit_override: None,
+                },
+                LocalCacheMaterialization::Hardlink,
+            ) if copied.src.starts_with(&self.output_path) => CopiedFileMode::HardLinkReadOnly,
+            (mode, _) => mode,
         }
     }
     /// Materializes an `entry` at `path`, using the materialization `method`
@@ -359,7 +386,7 @@ impl DefaultIoHandler {
                                 a.dest_entry.as_ref(),
                                 &self.fs.resolve(&a.src),
                                 &self.fs.resolve(&a.dest),
-                                a.mode,
+                                self.place_copy(a),
                             )?;
                         }
                         Ok(())

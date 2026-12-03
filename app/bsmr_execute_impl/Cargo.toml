@@ -43,6 +43,7 @@ itertools.workspace = true
 parking_lot.workspace = true
 pin-project.workspace = true
 prost.workspace = true
+reflink-copy.workspace = true
 regex.workspace = true
 remote_execution.workspace = true
 rusqlite.workspace = true
