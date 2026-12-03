@@ -213,6 +213,11 @@ def link(
         if build_mode == GoBuildMode("c_archive"):
             link_mode = "external"
 
+    # Without cgo the Go linker links internally and never runs the host C toolchain. Saying so
+    # explicitly makes the link hermetic, so it can enter the local action cache below.
+    if link_mode == None and not cgo_enabled:
+        link_mode = "internal"
+
     if link_mode != None:
         cmd.add("-linkmode", link_mode)
 
