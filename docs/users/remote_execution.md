@@ -64,7 +64,7 @@ This procedure starts a local NativeLink server and runs a remote build with rem
    bsmr build //tests:tests
    ```
 
-   The summary reports remote executions (`remote: 3, local: 1`). Run `bsmr clean` and `bsmr build //tests:tests` again. With local cache writes enabled and entries retained, expect local hits for all four actions (`cached: 4, remote: 0, local: 0`). Run `bsmr log what-ran --format json` to inspect per-action executors (`"Re"`, `"Cache"`, and `"Local"`).
+   The summary reports remote executions (`remote: 3, local: 1`). Run `bsmr clean` and `bsmr build //tests:tests` again. With local cache writes enabled and entries retained, expect local hits for all four actions (`cached: 4, remote: 0, local: 0`). Run `bsmr log what-ran --format json` to inspect per-action executors (`"Re"`, `"Cache"`, and `"Local"`). To see remote action cache hits from a second machine, follow [Share one server across machines](https://github.com/dedalus-labs/bsmr/tree/main/examples/remote_execution/nativelink#share-one-server-across-machines).
 
 ### Remote caching with the default platform
 
@@ -107,6 +107,13 @@ never downloaded is a miss and the action runs again, because nothing else can s
 An action-cache entry can outlive its blobs in the remote CAS.
 If Bessemer needs an evicted blob and cannot reuse it locally, the download fails with a not-found error.
 An output file that the build never materializes does not trigger that download.
+
+### Verify blobs on the server
+
+Configure the server to check that every uploaded blob matches its digest, so a corrupt upload is
+rejected when it is written rather than served to other machines. The example
+[nativelink.json](https://github.com/dedalus-labs/bsmr/blob/main/examples/remote_execution/nativelink/nativelink.json)
+wraps its CAS in a NativeLink `verify` store with `verify_size` and `verify_hash` enabled.
 
 ## Client configuration in `.bsmr`
 
