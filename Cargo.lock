@@ -1600,7 +1600,7 @@ dependencies = [
  "url",
  "uv-distribution-filename",
  "uv-pep508",
- "uv-platform-tags",
+ "uv-platform-tags 0.0.102",
  "xattr",
  "yaml-rust2",
  "zip",
@@ -8966,8 +8966,8 @@ dependencies = [
  "uv-cache-key",
  "uv-normalize",
  "uv-pep440",
- "uv-platform-tags",
- "uv-small-str",
+ "uv-platform-tags 0.0.71",
+ "uv-small-str 0.0.71",
 ]
 
 [[package]]
@@ -9026,7 +9026,20 @@ dependencies = [
  "quote",
  "syn 3.0.3",
  "textwrap 0.16.2",
- "uv-version",
+ "uv-version 0.12.5",
+]
+
+[[package]]
+name = "uv-macros"
+version = "0.0.102"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9786f30ff2dc7abac6e5b617c6c734c8b22df90df02642709195686675ebff6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.3",
+ "textwrap 0.16.2",
+ "uv-version 0.13.10",
 ]
 
 [[package]]
@@ -9037,7 +9050,7 @@ checksum = "f7d13ccc1e6eb664b3fe66d4b53730e3f5b481f42535e15b2037f92374e09eba"
 dependencies = [
  "rkyv",
  "serde",
- "uv-small-str",
+ "uv-small-str 0.0.71",
 ]
 
 [[package]]
@@ -9093,7 +9106,23 @@ dependencies = [
  "rustc-hash",
  "serde",
  "thiserror 2.0.21",
- "uv-small-str",
+ "uv-small-str 0.0.71",
+]
+
+[[package]]
+name = "uv-platform-tags"
+version = "0.0.102"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9ea332f0605c51ea550cd7b5387d704c106608ea9023e87f3d3b6e882c080ac"
+dependencies = [
+ "bitflags 2.13.1",
+ "memchr",
+ "rkyv",
+ "rustc-hash",
+ "serde",
+ "thiserror 2.0.21",
+ "uv-macros 0.0.102",
+ "uv-small-str 0.0.102",
 ]
 
 [[package]]
@@ -9120,13 +9149,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "uv-small-str"
+version = "0.0.102"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "550b83e2806a0001d256d8dfc0565ae6c300b2cc79b7edd2721097dea1bf9125"
+dependencies = [
+ "arcstr",
+ "rkyv",
+ "serde",
+]
+
+[[package]]
 name = "uv-static"
 version = "0.0.71"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c0d7eeb32bf30ec84247a19a457cd170e413b6e7dd17b4e4b2cafea1d9aea6f6"
 dependencies = [
  "thiserror 2.0.21",
- "uv-macros",
+ "uv-macros 0.0.71",
 ]
 
 [[package]]
@@ -9134,6 +9174,12 @@ name = "uv-version"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b4a1ffd143b939846248996721d6b7a48dc4b522b507c8e16f78aea21f54fae"
+
+[[package]]
+name = "uv-version"
+version = "0.13.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4435accc14be0b597563ce22fe4cb242271bcf5f8fb3869bb0a74086571de1d"
 
 [[package]]
 name = "uv-warnings"
