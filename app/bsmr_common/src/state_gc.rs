@@ -70,7 +70,11 @@ pub fn prepare_state_root(
 
     let state_root = home_bsmr_dir()?.as_path();
     fs::create_dir_all(state_root)?;
-    record_checkout_root(state_root, &project_state_key(project_root), project_root.as_path())?;
+    record_checkout_root(
+        state_root,
+        &project_state_key(project_root),
+        project_root.as_path(),
+    )?;
     Ok(report)
 }
 

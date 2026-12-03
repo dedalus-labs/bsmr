@@ -43,28 +43,20 @@ impl ActionRecord {
 }
 
 impl LocalActionCache {
-    /// Collects only when file sizes show the cache over `max_bytes` or holding interrupted
-    /// writes, so an under-budget cache is never locked against the builds it serves.
-    pub fn collect_if_over_disk_budget(
+    /// Collects when the recorded cache size exceeds `max_bytes`, or when no collection has
+    /// recorded a size yet, so an under-budget cache is neither walked nor locked.
+    pub fn collect_if_recorded_over_budget(
         &self,
         max_bytes: u64,
         digest_config: DigestConfig,
     ) -> bsmr_error::Result<Option<LocalCacheCollection>> {
-        let (stored_bytes, interrupted) = {
-            let _lock = self.shared_lock()?;
-            let stored_bytes = cache_entries(&self.root.join("ac"))?
-                .into_iter()
-                .chain(cache_entries(&self.root.join("cas"))?)
-                .map(|entry| entry.bytes)
-                .sum::<u64>();
-            let interrupted = !temporary_entries(&self.root.join("ac"))?.is_empty()
-                || !temporary_entries(&self.root.join("cas"))?.is_empty();
-            (stored_bytes, interrupted)
-        };
-        if stored_bytes <= max_bytes && !interrupted {
-            return Ok(None);
+        match self.recorded_usage()? {
+            Some(recorded_bytes) if recorded_bytes <= max_bytes => {
+                self.seed_estimated_bytes(recorded_bytes);
+                Ok(None)
+            }
+            _ => Ok(Some(self.collect(max_bytes, false, digest_config)?)),
         }
-        Ok(Some(self.collect(max_bytes, false, digest_config)?))
     }
 
     /// Removes unreachable data and then evicts oldest actions to meet `max_bytes`.
@@ -156,7 +148,7 @@ impl LocalActionCache {
                 &temporary.iter().map(|entry| entry.path.clone()).collect(),
                 "remove interrupted cache write",
             )?;
-            self.record_collected_bytes(remaining_bytes);
+            self.record_collected_usage(remaining_bytes)?;
         }
         let removed_bytes = removed_actions
             .iter()

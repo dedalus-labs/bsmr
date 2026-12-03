@@ -74,6 +74,7 @@ use bsmr_core::pattern::pattern::ParsedPattern;
 use bsmr_core::pattern::pattern::ParsedPatternWithModifiers;
 use bsmr_core::pattern::pattern_type::ConfiguredProvidersPatternExtra;
 use bsmr_core::rollout_percentage::RolloutPercentage;
+use bsmr_core::soft_error;
 use bsmr_core::target::label::interner::ConcurrentTargetLabelInterner;
 use bsmr_directory::directory::dashmap_directory_interner::DashMapDirectoryInterner;
 use bsmr_events::dispatch::EventDispatcher;
@@ -497,18 +498,28 @@ impl<'a> ServerCommandContext<'a> {
         self.starlark_profiling_manager.finalize()?;
         self.heartbeat_guard_handle.take().unwrap().finalize().await;
         let daemon = self.base_context.daemon.dupe();
-        if daemon
-            .local_action_cache
-            .needs_collection(daemon.local_action_cache_max_bytes)
-            && let Some(cache_collection) = daemon
-                .blocking_executor
-                .execute_io_inline(|| {
-                    daemon.local_action_cache.collect_if_over_budget(
-                        daemon.local_action_cache_max_bytes,
-                        daemon.digest_config,
-                    )
-                })
-                .await?
+        let maintenance_failure = daemon
+            .maintenance_failure
+            .lock()
+            .expect("maintenance failure lock is never poisoned")
+            .take();
+        if let Some(error) = maintenance_failure {
+            soft_error!(
+                "cache_maintenance_failed",
+                error.context("cache maintenance failed"),
+                quiet: false
+            )?;
+        }
+        if let Some(cache_collection) = daemon
+            .blocking_executor
+            .execute_io_inline(|| {
+                daemon.local_action_cache.record_usage()?;
+                daemon.local_action_cache.collect_if_over_budget(
+                    daemon.local_action_cache_max_bytes,
+                    daemon.digest_config,
+                )
+            })
+            .await?
         {
             tracing::info!(
                 removed_action_results = cache_collection.removed_action_results,
@@ -1155,8 +1166,6 @@ fn collect_config_metadata_into(config: &BsmrConfig, data: &mut UserComputationD
         section: "client",
         property: "id",
     }) {
-        use bsmr_core::soft_error;
-
         soft_error!(
             "client_id_in_bsmrconfig",
             bsmr_error::bsmr_error!(

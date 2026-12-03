@@ -226,6 +226,10 @@ pub struct DaemonStateData {
     /// Configured byte budget for the machine-wide local action cache.
     pub local_action_cache_max_bytes: u64,
 
+    /// The last background maintenance failure, reported on the next command's console.
+    #[allocative(skip)]
+    pub maintenance_failure: Arc<std::sync::Mutex<Option<bsmr_error::Error>>>,
+
     /// Active digest configuration used when collecting local cache closures.
     #[allocative(skip)]
     pub digest_config: DigestConfig,
@@ -678,7 +682,9 @@ impl DaemonState {
             // about (potentially kicking off an initial crawl).
             // disable the eager spawn for watchman until we fix dice commit to avoid a panic TODO(bobyf)
             // tokio::task::spawn(watchman_query.sync());
+            let maintenance_failure = Arc::new(std::sync::Mutex::new(None));
             collect_state_in_background(
+                maintenance_failure.dupe(),
                 fs.dupe(),
                 blocking_executor.dupe(),
                 local_action_cache.dupe(),
@@ -715,6 +721,7 @@ impl DaemonState {
                 named_semaphores_for_run_actions: Arc::new(NamedSemaphores::new()),
                 local_action_cache,
                 local_action_cache_max_bytes,
+                maintenance_failure,
                 digest_config,
                 bsmrconfig_metadata: parse_bsmrconfig_metadata(root_config),
             }))
@@ -985,9 +992,10 @@ mod tests {
 
 /// Collects the shared state root and the local action cache once the daemon is serving.
 ///
-/// A failure is logged instead of failing startup: collection only reclaims space, and the next
-/// daemon start or over-budget command collects again.
+/// A failure does not fail startup, since collection only reclaims space. It is kept in
+/// `failure` and reported on the next command's console.
 fn collect_state_in_background(
+    failure: Arc<std::sync::Mutex<Option<bsmr_error::Error>>>,
     fs: ProjectRoot,
     blocking_executor: Arc<dyn BlockingExecutor>,
     local_action_cache: Arc<LocalActionCache>,
@@ -1005,7 +1013,7 @@ fn collect_state_in_background(
                     "collected user state root"
                 );
                 if let Some(collection) =
-                    local_action_cache.collect_if_over_disk_budget(max_bytes, digest_config)?
+                    local_action_cache.collect_if_recorded_over_budget(max_bytes, digest_config)?
                 {
                     tracing::info!(
                         removed_action_results = collection.removed_action_results,
@@ -1020,6 +1028,9 @@ fn collect_state_in_background(
             .await;
         if let Err(error) = collected {
             tracing::error!("Background state collection failed: {error:#}");
+            *failure
+                .lock()
+                .expect("maintenance failure lock is never poisoned") = Some(error);
         }
     });
 }
