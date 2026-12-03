@@ -22,6 +22,7 @@ use std::sync::atomic::Ordering;
 
 use super::LocalActionCache;
 use super::LocalCacheError;
+use super::inventory::stored_bytes;
 use super::io_error;
 
 const USAGE_FILE: &str = "usage";
@@ -39,6 +40,31 @@ impl LocalActionCache {
         fs4::fs_std::FileExt::lock_shared(&file)
             .map_err(|error| io_error("lock cache usage", &path, error))?;
         read_usage(&mut file, &path)
+    }
+
+    /// Records the size of the stored files when no collection has recorded one yet.
+    ///
+    /// Sizes come from directory metadata under the shared lock, so builds keep reading and
+    /// publishing while the cache is counted once.
+    pub(crate) fn record_counted_usage(&self) -> bsmr_error::Result<u64> {
+        let _lock = self.shared_lock()?;
+        let path = self.root.join(USAGE_FILE);
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| io_error("open cache usage", &path, error))?;
+        fs4::fs_std::FileExt::lock_exclusive(&file)
+            .map_err(|error| io_error("lock cache usage", &path, error))?;
+        if let Some(recorded) = read_usage(&mut file, &path)? {
+            return Ok(recorded);
+        }
+        let counted = stored_bytes(&self.root)?;
+        self.unrecorded_bytes.store(0, Ordering::Relaxed);
+        write_usage(&mut file, &path, counted)?;
+        Ok(counted)
     }
 
     /// Adds the bytes this process published since its last record to the cache-wide count.

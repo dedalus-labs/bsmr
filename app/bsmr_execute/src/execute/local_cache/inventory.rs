@@ -198,6 +198,15 @@ impl LocalActionCache {
     }
 }
 
+/// Sums the sizes of the action results and objects stored under `root`.
+pub(super) fn stored_bytes(root: &Path) -> bsmr_error::Result<u64> {
+    Ok(cache_entries(&root.join("ac"))?
+        .into_iter()
+        .chain(cache_entries(&root.join("cas"))?)
+        .map(|entry| entry.bytes)
+        .sum())
+}
+
 /// Lists immutable cache entries while excluding interrupted temporary writes.
 fn cache_entries(root: &Path) -> bsmr_error::Result<Vec<CacheEntry>> {
     matching_entries(root, is_cache_key)

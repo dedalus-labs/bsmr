@@ -43,20 +43,22 @@ impl ActionRecord {
 }
 
 impl LocalActionCache {
-    /// Collects when the recorded cache size exceeds `max_bytes`, or when no collection has
-    /// recorded a size yet, so an under-budget cache is neither walked nor locked.
+    /// Collects when the recorded cache size exceeds `max_bytes`, so an under-budget cache is
+    /// never locked against the builds it serves. A cache with no record is counted once first.
     pub fn collect_if_recorded_over_budget(
         &self,
         max_bytes: u64,
         digest_config: DigestConfig,
     ) -> bsmr_error::Result<Option<LocalCacheCollection>> {
-        match self.recorded_usage()? {
-            Some(recorded_bytes) if recorded_bytes <= max_bytes => {
-                self.seed_estimated_bytes(recorded_bytes);
-                Ok(None)
-            }
-            _ => Ok(Some(self.collect(max_bytes, false, digest_config)?)),
+        let recorded_bytes = match self.recorded_usage()? {
+            Some(recorded_bytes) => recorded_bytes,
+            None => self.record_counted_usage()?,
+        };
+        if recorded_bytes <= max_bytes {
+            self.seed_estimated_bytes(recorded_bytes);
+            return Ok(None);
         }
+        Ok(Some(self.collect(max_bytes, false, digest_config)?))
     }
 
     /// Removes unreachable data and then evicts oldest actions to meet `max_bytes`.
