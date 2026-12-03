@@ -114,6 +114,9 @@ def _archive(
         env = env,
         prefer_local = prefer_local,
         allow_cache_upload = allow_cache_upload,
+        # An archive is a pure function of its objects, so a restart reuses it from the local
+        # cache even when it is never uploaded to a remote one.
+        allow_local_cache_upload = True,
     )
     return archive_output
 
