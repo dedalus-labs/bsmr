@@ -34,6 +34,8 @@ const OVERRIDE_VARIABLE: &str = "BSMR_LOCAL_CACHE_MATERIALIZATION";
 pub struct LocalCachePlacement {
     pub materialization: LocalCacheMaterialization,
     pub reason: PlacementReason,
+    /// Hard-linked objects are sealed with fs-verity, so no output can be written through.
+    pub fs_verity: bool,
 }
 
 /// Why a daemon restores cache objects the way it does.
@@ -56,6 +58,9 @@ impl fmt::Display for LocalCachePlacement {
             }
             PlacementReason::UnsupportedPlatform => write!(f, "no filesystem identity"),
         }?;
+        if self.fs_verity {
+            write!(f, ", fs-verity")?;
+        }
         write!(f, ")")
     }
 }
@@ -65,17 +70,21 @@ impl LocalCachePlacement {
     ///
     /// Links and clones cannot cross filesystems, so separate filesystems copy.
     pub fn select(cache_root: &Path, output_root: &Path) -> bsmr_error::Result<Self> {
-        if let Some(value) = std::env::var_os(OVERRIDE_VARIABLE) {
-            return Ok(Self {
-                materialization: parse_override(&value)?,
-                reason: PlacementReason::Override,
-            });
-        }
         for root in [cache_root, output_root] {
             std::fs::create_dir_all(root)
                 .map_err(|error| io_error("create directory", root, error))?;
         }
-        Self::select_for_platform(cache_root, output_root)
+        let mut placement = match std::env::var_os(OVERRIDE_VARIABLE) {
+            Some(value) => Self {
+                materialization: parse_override(&value)?,
+                reason: PlacementReason::Override,
+                fs_verity: false,
+            },
+            None => Self::select_for_platform(cache_root, output_root)?,
+        };
+        placement.fs_verity = placement.materialization == LocalCacheMaterialization::Hardlink
+            && supports_fs_verity(cache_root)?;
+        Ok(placement)
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -91,6 +100,7 @@ impl LocalCachePlacement {
             return Ok(Self {
                 materialization: LocalCacheMaterialization::Copy,
                 reason: PlacementReason::SeparateFilesystems,
+                fs_verity: false,
             });
         }
         let name = bsmr_fs::fs_util::filesystem_name(AbsPath::new(output_root)?)?;
@@ -103,6 +113,7 @@ impl LocalCachePlacement {
         Ok(Self {
             materialization,
             reason: PlacementReason::Filesystem(name),
+            fs_verity: false,
         })
     }
 
@@ -111,8 +122,33 @@ impl LocalCachePlacement {
         Ok(Self {
             materialization: LocalCacheMaterialization::Copy,
             reason: PlacementReason::UnsupportedPlatform,
+            fs_verity: false,
         })
     }
+}
+
+/// Reports whether the filesystem under `cache_root` has the verity feature, by sealing a probe.
+///
+/// ext4 enables verity per filesystem (`mkfs.ext4 -O verity`) and records it only in its
+/// superblock, so a probe is the one unprivileged test. Any refusal other than "not supported"
+/// is an error rather than an answer.
+#[cfg(target_os = "linux")]
+fn supports_fs_verity(cache_root: &Path) -> bsmr_error::Result<bool> {
+    let probe = cache_root.join(format!(".fs-verity-probe.{}", std::process::id()));
+    std::fs::write(&probe, b"probe").map_err(|error| io_error("write", &probe, error))?;
+    let sealed =
+        std::fs::File::open(&probe).and_then(|file| bsmr_fs::fs_util::enable_fs_verity(&file));
+    std::fs::remove_file(&probe).map_err(|error| io_error("remove", &probe, error))?;
+    match sealed.map_err(|error| io_error("probe fs-verity", &probe, error))? {
+        bsmr_fs::fs_util::FsVeritySeal::Sealed => Ok(true),
+        bsmr_fs::fs_util::FsVeritySeal::Unsupported => Ok(false),
+    }
+}
+
+/// fs-verity is a Linux feature.
+#[cfg(not(target_os = "linux"))]
+fn supports_fs_verity(_cache_root: &Path) -> bsmr_error::Result<bool> {
+    Ok(false)
 }
 
 /// Parses an explicit restoration override.

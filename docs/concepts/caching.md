@@ -85,6 +85,17 @@ copy. Set `BSMR_LOCAL_CACHE_MATERIALIZATION` to `copy`, `reflink` or `hardlink`
 to choose the method yourself. A clone or link the filesystem refuses fails the
 build.
 
+On Linux, when outputs are hard-linked and the cache's filesystem has the
+fs-verity feature (`mkfs.ext4 -O verity`, or Btrfs), the daemon seals each
+object with fs-verity as it publishes it. The kernel then refuses every write to
+a sealed object, even after `chmod +w`, and checks each page against the
+object's Merkle tree when it is read, so an edit through a linked output cannot
+change the cache. The daemon checks for the feature at startup by sealing a probe
+file, and the startup log line reads `Hardlink (ext4, fs-verity)` when it is on.
+Objects published before the feature was on stay protected only by their
+read-only mode. Sealing reads each object once more at publish, and its Merkle
+tree adds about 0.8% to the object's size on disk.
+
 Processes sharing the local cache coordinate misses through 4096 process-lock
 files. One process executes a cacheable action and publishes its result; waiting
 processes restore it. Waiting releases the I/O permit, and process exit releases

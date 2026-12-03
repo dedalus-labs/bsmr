@@ -206,6 +206,8 @@ pub struct LocalActionResult {
 pub struct LocalActionCache {
     root: PathBuf,
     materialization: LocalCacheMaterialization,
+    /// Stored objects are sealed with fs-verity as they are published.
+    fs_verity: bool,
     #[allocative(skip)]
     estimated_bytes: AtomicU64,
     #[allocative(skip)]
@@ -254,7 +256,8 @@ impl LocalActionCache {
                 .join("action-v1"),
         };
         let placement = LocalCachePlacement::select(&root, output_root)?;
-        let cache = Self::at_with_materialization(root, placement.materialization)?;
+        let mut cache = Self::at_with_materialization(root, placement.materialization)?;
+        cache.fs_verity = placement.fs_verity;
         Ok((cache, placement))
     }
 
@@ -274,6 +277,7 @@ impl LocalActionCache {
         Ok(Self {
             root,
             materialization,
+            fs_verity: false,
             estimated_bytes: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
         })
@@ -413,11 +417,16 @@ impl LocalActionCache {
         }
         let key = LocalDigest::from_file(digest);
         let path = self.blob_path(&key);
-        if atomic_publish_immutable(&path, digest.to_re().size_in_bytes, |output| {
-            output
-                .write_all(bytes)
-                .map_err(|source| io_error("write", &path, source))
-        })? {
+        if atomic_publish_immutable(
+            &path,
+            digest.to_re().size_in_bytes,
+            self.fs_verity,
+            |output| {
+                output
+                    .write_all(bytes)
+                    .map_err(|source| io_error("write", &path, source))
+            },
+        )? {
             self.record_published_bytes(bytes.len() as u64);
         }
         Ok(())
@@ -449,7 +458,7 @@ impl LocalActionCache {
         }
         let mut input = File::open(source).map_err(|error| io_error("open", source, error))?;
         let mut digester = FileDigest::digester(digest_config.cas_digest_config());
-        if atomic_publish_immutable(&path, expected_size, |output| {
+        if atomic_publish_immutable(&path, expected_size, self.fs_verity, |output| {
             let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
             loop {
                 let length = input
@@ -800,7 +809,7 @@ impl LocalActionCache {
     /// Returns the read-only executable copy of a stored object, publishing it on first use.
     fn executable_blob(&self, source: &Path, key: &LocalDigest) -> bsmr_error::Result<PathBuf> {
         let path = self.executable_blob_path(key);
-        atomic_publish_immutable(&path, key.size, |output| {
+        atomic_publish_immutable(&path, key.size, self.fs_verity, |output| {
             let mut input = File::open(source).map_err(|error| io_error("open", source, error))?;
             let copied =
                 io::copy(&mut input, output).map_err(|error| io_error("copy", source, error))?;
@@ -937,15 +946,17 @@ fn validate_digest(
     Ok(())
 }
 
+/// Publishes an immutable object, sealing it with fs-verity first when `fs_verity` is set.
 fn atomic_publish_immutable(
     path: &Path,
     expected_size: i64,
+    fs_verity: bool,
     write: impl FnOnce(&mut File) -> bsmr_error::Result<()>,
 ) -> bsmr_error::Result<bool> {
     if validate_blob_path(path, expected_size)? {
         return Ok(false);
     }
-    atomic_publish_inner(path, write, false)?;
+    atomic_publish_inner(path, write, false, fs_verity)?;
     Ok(true)
 }
 
@@ -953,13 +964,14 @@ fn atomic_publish(
     path: &Path,
     write: impl FnOnce(&mut File) -> bsmr_error::Result<()>,
 ) -> bsmr_error::Result<()> {
-    atomic_publish_inner(path, write, true)
+    atomic_publish_inner(path, write, true, false)
 }
 
 fn atomic_publish_inner(
     path: &Path,
     write: impl FnOnce(&mut File) -> bsmr_error::Result<()>,
     durable: bool,
+    fs_verity: bool,
 ) -> bsmr_error::Result<()> {
     let parent = path.parent().expect("cache entries always have a parent");
     fs::create_dir_all(parent).map_err(|error| io_error("create directory", parent, error))?;
@@ -974,6 +986,12 @@ fn atomic_publish_inner(
             .map_err(|error| io_error("sync", &temporary, error))?;
     }
     drop(output);
+    // The temporary is private to this publisher, so sealing it before the rename never races
+    // with a reader or another publisher of the same object.
+    if fs_verity && let Err(error) = seal_with_fs_verity(&temporary) {
+        drop(fs::remove_file(&temporary));
+        return Err(error);
+    }
     fs::rename(&temporary, path).map_err(|error| io_error("publish", path, error))?;
     if durable {
         File::open(parent)
@@ -981,6 +999,51 @@ fn atomic_publish_inner(
             .map_err(|error| io_error("sync directory", parent, error))?;
     }
     Ok(())
+}
+
+/// Seals a finished, closed object with fs-verity.
+///
+/// Sealing needs write permission on the inode, so a read-only object is unsealed for the call
+/// and its mode restored. The placement selects fs-verity only after a probe sealed a file on
+/// this filesystem, so a refusal here is an error, never a reason to publish unsealed.
+#[cfg(target_os = "linux")]
+fn seal_with_fs_verity(path: &Path) -> bsmr_error::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mode = fs::metadata(path)
+        .map_err(|error| io_error("inspect", path, error))?
+        .permissions()
+        .mode();
+    let writable = mode | 0o200;
+    if writable != mode {
+        fs::set_permissions(path, fs::Permissions::from_mode(writable))
+            .map_err(|error| io_error("unseal mode", path, error))?;
+    }
+    let file = File::open(path).map_err(|error| io_error("open", path, error))?;
+    match bsmr_fs::fs_util::enable_fs_verity(&file)
+        .map_err(|error| io_error("seal with fs-verity", path, error))?
+    {
+        bsmr_fs::fs_util::FsVeritySeal::Sealed => {}
+        bsmr_fs::fs_util::FsVeritySeal::Unsupported => {
+            return Err(io_error(
+                "seal with fs-verity",
+                path,
+                io::Error::from(io::ErrorKind::Unsupported),
+            ));
+        }
+    }
+    drop(file);
+    if writable != mode {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(|error| io_error("restore mode", path, error))?;
+    }
+    Ok(())
+}
+
+/// fs-verity is selected only on Linux.
+#[cfg(not(target_os = "linux"))]
+fn seal_with_fs_verity(_path: &Path) -> bsmr_error::Result<()> {
+    unreachable!("the placement selects fs-verity only on Linux")
 }
 
 fn create_temporary(path: &Path) -> bsmr_error::Result<(PathBuf, File)> {

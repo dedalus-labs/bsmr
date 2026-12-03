@@ -736,6 +736,86 @@ pub fn filesystem_name<P: AsRef<AbsPath>>(path: P) -> bsmr_error::Result<String>
     Ok(name)
 }
 
+/// `struct fsverity_enable_arg` from `linux/fsverity.h`, version 1.
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct FsVerityEnableArg {
+    version: u32,
+    hash_algorithm: u32,
+    block_size: u32,
+    salt_size: u32,
+    salt_ptr: u64,
+    sig_size: u32,
+    reserved1: u32,
+    sig_ptr: u64,
+    reserved2: [u64; 11],
+}
+
+#[cfg(target_os = "linux")]
+nix::ioctl_write_ptr!(fs_ioc_enable_verity, b'f', 133, FsVerityEnableArg);
+
+/// The result of asking the kernel to seal a file with fs-verity.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FsVeritySeal {
+    Sealed,
+    /// The filesystem lacks the verity feature.
+    Unsupported,
+}
+
+/// Seals a regular file's contents with fs-verity, so the kernel refuses every later write to it,
+/// whatever its mode, and checks each page against the file's Merkle tree when it is read.
+///
+/// The caller needs write permission on the inode and no writable descriptor open on the file.
+#[cfg(target_os = "linux")]
+pub fn enable_fs_verity(file: &File) -> io::Result<FsVeritySeal> {
+    use std::os::fd::AsRawFd;
+
+    const FS_VERITY_HASH_ALG_SHA256: u32 = 1;
+    let argument = FsVerityEnableArg {
+        version: 1,
+        hash_algorithm: FS_VERITY_HASH_ALG_SHA256,
+        block_size: 4096,
+        salt_size: 0,
+        salt_ptr: 0,
+        sig_size: 0,
+        reserved1: 0,
+        sig_ptr: 0,
+        reserved2: [0; 11],
+    };
+    let _guard = IoCounterKey::Write.guard();
+    // SAFETY: `argument` is a fully initialized `fsverity_enable_arg` that outlives the call, and
+    // its null salt and signature pointers match their zero sizes.
+    match unsafe { fs_ioc_enable_verity(file.as_raw_fd(), &argument) } {
+        Ok(_) => Ok(FsVeritySeal::Sealed),
+        Err(nix::errno::Errno::EOPNOTSUPP | nix::errno::Errno::ENOTTY) => {
+            Ok(FsVeritySeal::Unsupported)
+        }
+        Err(errno) => Err(io::Error::from(errno)),
+    }
+}
+
+/// Reports whether fs-verity already seals the file at `path`.
+#[cfg(target_os = "linux")]
+pub fn has_fs_verity(path: &Path) -> io::Result<bool> {
+    use std::ffi::CString;
+    use std::mem::MaybeUninit;
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let mut statx = MaybeUninit::<libc::statx>::zeroed();
+    let _guard = IoCounterKey::Stat.guard();
+    // SAFETY: `path` is NUL-terminated and `statx` is writable storage of the kernel's layout.
+    let result = unsafe { libc::statx(libc::AT_FDCWD, path.as_ptr(), 0, 0, statx.as_mut_ptr()) };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a successful `statx` initialized the structure.
+    let statx = unsafe { statx.assume_init() };
+    Ok(statx.stx_attributes & libc::STATX_ATTR_VERITY as u64 != 0)
+}
+
 pub struct FileWriteGuard {
     file: File,
     _guard: IoCounterGuard,
