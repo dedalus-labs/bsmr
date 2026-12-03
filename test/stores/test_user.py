@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from functools import partial
@@ -152,7 +153,11 @@ def test_http_store(project: Project, download_server: ThreadingHTTPServer) -> N
 
 
 def test_action_store(project: Project) -> None:
-    """An executed copy is reusable after clean without deleting the shared store."""
+    """Invariant: default outputs own their bytes.
+
+    Witness: mutate an output, then restore the original bytes from the cache.
+    """
+    project.env.pop("BSMR_LOCAL_CACHE_MATERIALIZATION", None)
     payload = (project.root / "payload.txt").read_bytes()
     output = project.build("root//:copy")
     assert output.read_bytes() == payload
@@ -165,6 +170,51 @@ def test_action_store(project: Project) -> None:
     restored = project.build("root//:copy")
     assert restored.read_bytes() == payload
     assert all((cache / path).is_file() for path in entries)
+    assert project.last_executor() == "Cache"
+    restored.write_bytes(b"x" * len(payload))
+    project.run("clean")
+    assert project.build("root//:copy").read_bytes() == payload
+    assert project.last_executor() == "Cache"
+
+
+def test_root_action_store() -> None:
+    """Invariant: root writes cannot change default cache bytes.
+
+    Witness: run the same mutation and restoration check with root privileges.
+    """
+    subprocess.run(
+        [
+            "sudo",
+            "env",
+            f"BSMR_BINARY={Path(os.environ['BSMR_BINARY']).resolve()}",
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            f"{__file__}::test_action_store",
+        ],
+        check=True,
+    )
+
+
+def test_copy_after_hardlink(project: Project) -> None:
+    """Invariant: private copies stay writable after hardlink use.
+
+    Witness: seal cached bytes through a hardlink, then copy, mutate, and restore them.
+    """
+    project.env["BSMR_LOCAL_CACHE_MATERIALIZATION"] = "hardlink"
+    payload = project.build("root//:copy").read_bytes()
+    project.run("clean")
+    assert project.build("root//:copy").stat().st_nlink > 1
+    project.run("kill")
+    project.env["BSMR_LOCAL_CACHE_MATERIALIZATION"] = "copy"
+    project.run("clean")
+    output = project.build("root//:copy")
+    assert output.stat().st_nlink == 1
+    assert project.last_executor() == "Cache"
+    output.write_bytes(b"x" * len(payload))
+    project.run("clean")
+    assert project.build("root//:copy").read_bytes() == payload
     assert project.last_executor() == "Cache"
 
 
