@@ -95,7 +95,10 @@ test("bundled release action commits every derived version file", () => {
 		execFileSync("git", ["init", "--bare", "--quiet", join(workspace, "remote.git")]);
 		execFileSync("git", ["remote", "add", "origin", join(workspace, "remote.git")], { cwd: workspace });
 		mkdirSync(join(workspace, "bin"));
-		writeFileSync(join(workspace, "bin/gh"), '#!/bin/sh\n[ "$*" = "auth setup-git" ]\n');
+		writeFileSync(
+			join(workspace, "bin/gh"),
+			'#!/bin/sh\ncase "$*" in\n"auth setup-git") ;;\n"workflow run release-gate.yml --ref release-please--branches--main") echo "$*" >> "$0.calls" ;;\n*) exit 1 ;;\nesac\n',
+		);
 		chmodSync(join(workspace, "bin/gh"), 0o700);
 		const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 		execFileSync(process.execPath, [join(root, ".github/actions/ci/release-sync/dist/index.js")], {
@@ -110,6 +113,10 @@ test("bundled release action commits every derived version file", () => {
 		assert.match(committed, /version = "0\.0\.1"/);
 		const published = execFileSync("git", ["--git-dir", join(workspace, "remote.git"), "show", "release-please--branches--main:tools/release/dist.toml"], { encoding: "utf8" });
 		assert.equal(published, committed);
+		assert.equal(
+			readFileSync(join(workspace, "bin/gh.calls"), "utf8"),
+			"workflow run release-gate.yml --ref release-please--branches--main\n",
+		);
 	} finally {
 		rmSync(workspace, { force: true, recursive: true });
 	}
