@@ -9,6 +9,29 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.20](https://github.com/dedalus-labs/bsmr/compare/v0.0.19...v0.0.20) (2026-12-03)
+
+
+### Features
+
+* **cache:** choose local cache restoration from the output filesystem ([#632](https://github.com/dedalus-labs/bsmr/issues/632)) ([0b0e1d0](https://github.com/dedalus-labs/bsmr/commit/0b0e1d08ac4e9e84241d3cf79d668d40547e450f))
+
+
+### Bug Fixes
+
+* **cache:** verify bytes once as they enter a store ([#641](https://github.com/dedalus-labs/bsmr/issues/641)) ([ee8b706](https://github.com/dedalus-labs/bsmr/commit/ee8b7063fd507d272d1bfbd41bf0226b7adc8f72))
+* **materializer:** safely place copied outputs ([#633](https://github.com/dedalus-labs/bsmr/issues/633)) ([c2247c4](https://github.com/dedalus-labs/bsmr/commit/c2247c4949cedab909b054c2ec079bfd380076ca))
+* **prelude:** store archives and cacheable genrules in the local action cache ([#643](https://github.com/dedalus-labs/bsmr/issues/643)) ([617d25b](https://github.com/dedalus-labs/bsmr/commit/617d25b350c3ecd6c90ffb28dd637759484709f0))
+* **re:** treat action cache entries with evicted outputs as misses ([#642](https://github.com/dedalus-labs/bsmr/issues/642)) ([542adee](https://github.com/dedalus-labs/bsmr/commit/542adee3cb419945b05cfe5d8344430ca2a2ff07))
+
+
+### Performance Improvements
+
+* **bundled:** read every prelude executable bit in one action ([#648](https://github.com/dedalus-labs/bsmr/issues/648)) ([5aaf157](https://github.com/dedalus-labs/bsmr/commit/5aaf157d7fad1311ed7eccd302afa2eaa6c8126e))
+* **go:** cache internal links of binaries built without cgo ([#634](https://github.com/dedalus-labs/bsmr/issues/634)) ([4b5507c](https://github.com/dedalus-labs/bsmr/commit/4b5507c427fba116f799ced3ea8995632a273b72))
+* **http:** stop re-deriving Go dirhashes when restoring cached blobs ([#646](https://github.com/dedalus-labs/bsmr/issues/646)) ([8c4fb70](https://github.com/dedalus-labs/bsmr/commit/8c4fb704c27b4200ed6e80a76f3976988c4688b2))
+* **rust:** hash the verified compiler only after its files change ([#637](https://github.com/dedalus-labs/bsmr/issues/637)) ([74bfb67](https://github.com/dedalus-labs/bsmr/commit/74bfb67048a5ed772dc62056019151d567fe4d68))
+
 ## [0.0.19](https://github.com/dedalus-labs/bsmr/compare/v0.0.18...v0.0.19) (2026-12-03)
 
 
