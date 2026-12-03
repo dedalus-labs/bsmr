@@ -65,7 +65,7 @@ export const releaseGate = workflow({
 				{
 					name: "Build the candidate as a release",
 					env: { CARGO_DIST_TARGET: "x86_64-unknown-linux-gnu", RUSTFLAGS: "--cfg tokio_unstable" },
-					run: command({ file: "node", args: ["ci/distribute.ts"] }),
+					run: command({ file: "node", args: ["ci/distribute.mjs"] }),
 				},
 				{
 					name: "Download pinned NativeLink",

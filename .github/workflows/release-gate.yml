@@ -44,7 +44,7 @@ jobs:
         env:
           CARGO_DIST_TARGET: x86_64-unknown-linux-gnu
           RUSTFLAGS: --cfg tokio_unstable
-        run: node ci/distribute.ts
+        run: node ci/distribute.mjs
         shell: bash
       - name: Download pinned NativeLink
         run: curl --proto =https --tlsv1.2 --fail --location --silent --show-error https://github.com/TraceMachina/nativelink/releases/download/v1.9.0/nativelink-1.9.0-x86_64-unknown-linux-musl.tar.gz --output "$HOLLYWOOD_COMMAND_ARG_9"

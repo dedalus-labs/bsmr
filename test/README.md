@@ -108,7 +108,7 @@ that ambient Git filters and checkout hooks cannot change pinned sources.
 ## Release gate
 
 Run `node test/release/gate.ts tools/release/bsmr /path/to/nativelink` from the
-repository root with `GH_TOKEN` set, after `CARGO_DIST_TARGET=x86_64-unknown-linux-gnu node ci/distribute.ts`
+repository root with `GH_TOKEN` set, after `CARGO_DIST_TARGET=x86_64-unknown-linux-gnu node ci/distribute.mjs`
 builds the candidate. The script downloads the last published Linux x64 release,
 checks it against the release's SHA-256 digest, and checks out each binary's own
 source tree. Each binary then builds `//:bsmr` three times, interleaved, against a
