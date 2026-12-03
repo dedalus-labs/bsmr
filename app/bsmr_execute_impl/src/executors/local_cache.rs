@@ -433,7 +433,7 @@ async fn restore_result(
         }
     }
     materializer
-        .declare_local_cache_many(cache.dupe(), pin.dupe(), digest_config, stored)
+        .declare_local_cache_many(cache.dupe(), pin.dupe(), stored)
         .await?;
     if !deferred.is_empty() {
         let re_use_case = remote_cas.ok_or_else(|| {

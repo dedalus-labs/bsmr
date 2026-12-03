@@ -1293,6 +1293,18 @@ fn convert_t_action_result2(t_action_result: TActionResult2) -> anyhow::Result<A
     Ok(action_result)
 }
 
+/// Bytes read from a ByteStream before they are hashed and written.
+const STREAM_CHUNK_BYTES: usize = 256 * 1024;
+
+/// Fails when the hashed bytes of a downloaded blob do not match the digest that was requested.
+fn verify_blob(digest: &TDigest, hasher: Box<dyn BlobHasher>) -> anyhow::Result<()> {
+    let obtained = hasher.finish();
+    if obtained != digest.hash {
+        anyhow::bail!("CAS returned bytes for `{digest}` that hash to `{obtained}`");
+    }
+    Ok(())
+}
+
 async fn download_impl<Byt, BytRet, Cas>(
     instance_name: &InstanceName,
     request: DownloadRequest,
@@ -1367,6 +1379,7 @@ where
         .with_context(|| format!("Failed to read {resource_name} from Bytestream service"))
     };
 
+    let blob_hasher = request.blob_hasher;
     let inlined_digests = request.inlined_digests.unwrap_or_default();
     let file_digests = request.file_digests.unwrap_or_default();
 
@@ -1420,6 +1433,11 @@ where
         for r in resp.responses.into_iter() {
             let digest = tdigest_from(r.digest.context("Response digest not found.")?);
             check_status(r.status.unwrap_or_default())?;
+            if let Some(blob_hasher) = &blob_hasher {
+                let mut hasher = blob_hasher();
+                hasher.update(&r.data);
+                verify_blob(&digest, hasher)?;
+            }
             batched_blobs_response.insert(digest, r.data);
         }
     }
@@ -1442,6 +1460,11 @@ where
                 let mut accum = vec![];
                 let mut reader = bystream_fut(digest.clone()).await?;
                 tokio::io::copy(&mut reader, &mut accum).await?;
+                if let Some(blob_hasher) = &blob_hasher {
+                    let mut hasher = blob_hasher();
+                    hasher.update(&accum);
+                    verify_blob(&digest, hasher)?;
+                }
                 Ok(accum)
             })
             .await?
@@ -1483,11 +1506,25 @@ where
                     .with_context(|| format!("Error writing: {}", req.named_digest.digest))?;
             } else {
                 let mut reader = bystream_fut(req.named_digest.digest.clone()).await?;
-                tokio::io::copy(&mut reader, &mut file)
-                    .await
-                    .with_context(|| {
+                let mut hasher = blob_hasher.as_ref().map(|blob_hasher| blob_hasher());
+                let mut chunk = vec![0_u8; STREAM_CHUNK_BYTES];
+                loop {
+                    let length = reader.read(&mut chunk).await.with_context(|| {
+                        format!("Error reading chunk of: {}", req.named_digest.digest)
+                    })?;
+                    if length == 0 {
+                        break;
+                    }
+                    if let Some(hasher) = &mut hasher {
+                        hasher.update(&chunk[..length]);
+                    }
+                    file.write_all(&chunk[..length]).await.with_context(|| {
                         format!("Error writing chunk of: {}", req.named_digest.digest)
                     })?;
+                }
+                if let Some(hasher) = hasher {
+                    verify_blob(&req.named_digest.digest, hasher)?;
+                }
             }
             file.flush().await.context("Error flushing")?;
             anyhow::Ok(())

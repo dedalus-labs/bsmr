@@ -1,3 +1,9 @@
+//===----------------------------------------------------------------------===//
+// Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+// Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
  *
@@ -7,6 +13,8 @@
  * of this source tree. You may select, at your option, one of the
  * above-listed licenses.
  */
+
+use std::sync::Arc;
 
 pub use crate::digest::*;
 use crate::grpc::Platform as TPlatform;
@@ -19,10 +27,24 @@ pub struct ActionResultRequest {
     pub _dot_dot: (),
 }
 
+/// Hashes blob bytes in the order they arrive, so a download is verified without reading it back.
+pub trait BlobHasher: Send {
+    /// Feeds the next bytes of the blob.
+    fn update(&mut self, bytes: &[u8]);
+
+    /// Returns the lowercase hexadecimal hash of every byte fed so far.
+    fn finish(self: Box<Self>) -> String;
+}
+
+/// Creates one fresh [`BlobHasher`] per downloaded blob.
+pub type BlobHasherFactory = Arc<dyn Fn() -> Box<dyn BlobHasher> + Send + Sync>;
+
 #[derive(Default)]
 pub struct DownloadRequest {
     pub inlined_digests: Option<Vec<TDigest>>,
     pub file_digests: Option<Vec<NamedDigestWithPermissions>>,
+    /// Verifies every blob against its digest while it streams; a mismatch fails the download.
+    pub blob_hasher: Option<BlobHasherFactory>,
     pub _dot_dot: (),
 }
 

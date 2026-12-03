@@ -290,9 +290,10 @@ try {
 	const sdk = await build(second, "sdk-input", "compiled:original\n");
 	assert.ok(sdk.local.some(({ identity }) => identity.includes("go_bootstrap_binary")));
 	await clean(second);
+	// Without cgo the automatic link mode is internal, so these links reuse the internal links' entries.
 	const automatic = await build(second, "automatic-link", "compiled:original\n", { internal: false });
-	assert.ok(automatic.local.filter(({ identity }) => identity.includes("(go_link ")).length === 2);
-	assert.equal(automatic.cached.filter(({ identity }) => identity.includes("(go_link ")).length, 0);
+	assert.equal(automatic.local.filter(({ identity }) => identity.includes("(go_link ")).length, 0);
+	assert.equal(automatic.cached.filter(({ identity }) => identity.includes("(go_link ")).length, 2);
 	// The system phases run the locked SDK from outside the source tree, which never holds a copy.
 	const archive = await run(executable, ["build", "toolchains//:go_sdk_archive", "--show-output=json", "--console", "none"], { ...options, cwd: second });
 	const sdkRoot = join(root, "sdk");

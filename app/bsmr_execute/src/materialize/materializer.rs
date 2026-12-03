@@ -40,7 +40,6 @@ use futures::stream::BoxStream;
 use futures::stream::TryStreamExt;
 
 use crate::artifact_value::ArtifactValue;
-use crate::digest_config::DigestConfig;
 use crate::directory::ActionDirectoryEntry;
 use crate::directory::ActionDirectoryMember;
 use crate::directory::ActionImmutableDirectory;
@@ -206,7 +205,6 @@ pub trait Materializer: Allocative + Send + Sync + 'static {
         &self,
         cache: Arc<LocalActionCache>,
         pin: Arc<LocalActionPin>,
-        digest_config: DigestConfig,
         artifacts: Vec<DeclareArtifactPayload>,
     ) -> bsmr_error::Result<()>;
 
@@ -444,7 +442,6 @@ impl dyn Materializer {
         &self,
         cache: Arc<LocalActionCache>,
         pin: Arc<LocalActionPin>,
-        digest_config: DigestConfig,
         artifacts: Vec<DeclareArtifactPayload>,
     ) -> bsmr_error::Result<()> {
         for DeclareArtifactPayload {
@@ -453,7 +450,7 @@ impl dyn Materializer {
         {
             self.check_declared_external_symlink(value)?;
         }
-        self.declare_local_cache_many_impl(cache, pin, digest_config, artifacts)
+        self.declare_local_cache_many_impl(cache, pin, artifacts)
             .await
     }
 

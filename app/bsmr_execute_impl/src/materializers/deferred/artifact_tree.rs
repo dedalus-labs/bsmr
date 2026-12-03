@@ -241,7 +241,6 @@ pub enum ArtifactMaterializationMethod {
     LocalCache {
         cache: Arc<LocalActionCache>,
         pin: Arc<LocalActionPin>,
-        digest_config: DigestConfig,
     },
 
     /// The file must be fetched over HTTP.
