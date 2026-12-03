@@ -8,6 +8,9 @@
 
 Overlapping commands share one observation. The compiler and its runtime files
 must remain unchanged until those commands finish. Concurrent upgrades are unsupported.
+
+`stamp` records the same file set by inode stamp instead of content. It runs before
+every command, and `record` hashes file contents only when the stamp changes.
 """
 
 import argparse
@@ -18,11 +21,16 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict, cast
 
 PRELOAD_CONFIG = Path("/etc/ld.so.preload")
+# A file changed this close to the scan may change again within one timestamp tick, so its
+# stamp alone cannot prove that later content matches. Git's index applies the same rule.
+RACY_WINDOW_NS = 2_000_000_000
 LOADER_NAMES = frozenset(
     {
         "ld-linux-x86-64.so.2",
@@ -81,19 +89,53 @@ def parse_loader_trace(trace: str) -> list[Path]:
     return ret
 
 
+def content_digest(path: Path) -> str:
+    """Hash one file's bytes with SHA-256."""
+    with path.open("rb") as file:
+        sha = hashlib.file_digest(file, "sha256")
+    ret = sha.hexdigest()
+    return ret
+
+
+@dataclass(frozen=True, slots=True)
+class InodeStamp:
+    """Fingerprint a file by device, inode, size, and modification and change times.
+
+    Any write or replacement updates the change time, which no file API can set, so an
+    unchanged stamp proves unchanged content even when size and modification time match.
+    """
+
+    scan_start_ns: int
+
+    def __call__(self, path: Path) -> str:
+        """Return the stamp, or a value unique to this scan when the stamp is too recent."""
+        status = path.stat()
+        if max(status.st_mtime_ns, status.st_ctime_ns) >= self.scan_start_ns - RACY_WINDOW_NS:
+            ret = f"racy:{self.scan_start_ns}"
+            return ret
+        fields = (
+            status.st_dev,
+            status.st_ino,
+            status.st_size,
+            status.st_mtime_ns,
+            status.st_ctime_ns,
+        )
+        ret = ":".join(str(field) for field in fields)
+        return ret
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Io:
     """Read the installed compiler and its bounded runtime closure."""
 
     sysroot: Path
+    fingerprint: Callable[[Path], str]
 
     def hash_file(self, path: Path, resolved: Path) -> str:
-        """Hash one regular runtime file with SHA-256."""
+        """Fingerprint one regular runtime file."""
         if not resolved.is_file():
             raise UnsupportedToolchainError(f"runtime entry is not a regular file: {path}")
-        with path.open("rb") as file:
-            sha = hashlib.file_digest(file, "sha256")
-        ret = sha.hexdigest()
+        ret = self.fingerprint(path)
         return ret
 
     def file(self, path: Path) -> tuple[str, str, str]:
@@ -242,7 +284,7 @@ class Io:
         output.write_text(json.dumps(identity, indent=1) + "\n")
 
     @staticmethod
-    def discover(target: str, output: Path) -> None:
+    def discover(target: str, output: Path, fingerprint: Callable[[Path], str]) -> None:
         """Resolve PATH once and reject unsupported platforms and loader overrides."""
         if sys.platform != "linux":
             raise UnsupportedToolchainError(f"unsupported platform: {sys.platform}")
@@ -255,7 +297,7 @@ class Io:
         res = subprocess.run(
             [proxy, "--print", "sysroot"], check=True, capture_output=True, text=True
         )
-        io = Io(sysroot=Path(res.stdout.strip()).resolve(strict=True))
+        io = Io(sysroot=Path(res.stdout.strip()).resolve(strict=True), fingerprint=fingerprint)
         io.record(target=target, output=output)
 
     @staticmethod
@@ -270,9 +312,10 @@ def main() -> None:
     """Dispatch discovery or execution and report unsupported layouts explicitly."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    recording = commands.add_parser("record")
-    recording.add_argument("--target", required=True)
-    recording.add_argument("output", type=Path)
+    for name in ["record", "stamp"]:
+        recording = commands.add_parser(name)
+        recording.add_argument("--target", required=True)
+        recording.add_argument("output", type=Path)
     running = commands.add_parser("run")
     running.add_argument("identity", type=Path)
     running.add_argument("arguments", nargs=argparse.REMAINDER)
@@ -281,7 +324,12 @@ def main() -> None:
         if args.command == "run":
             Io.run(identity=args.identity, arguments=args.arguments)
             return
-        Io.discover(target=args.target, output=args.output)
+        fingerprints = {"record": content_digest, "stamp": InodeStamp(time.time_ns())}
+        Io.discover(
+            target=args.target,
+            output=args.output,
+            fingerprint=fingerprints[args.command],
+        )
     except subprocess.CalledProcessError as error:
         raise SystemExit(f"unsupported system Rust toolchain: {error.stderr.strip()}") from error
     except (UnsupportedToolchainError, OSError) as error:

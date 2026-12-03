@@ -59,12 +59,20 @@ def _system_rust_toolchain_impl(ctx):
 
     compiler = RunInfo(args = ["rustc"])
     if ctx.attrs.verify_compiler:
-        identity = ctx.actions.declare_output("rustc-identity.json")
+        # The stamp runs before every command; unchanged stamp bytes let DICE keep the
+        # recorded identity, so file contents are hashed only after a file changes.
+        stamp = ctx.actions.declare_output("rustc-stamp.json")
         ctx.actions.run(
-            cmd_args(ctx.attrs._compiler_identity[RunInfo], "record", "--target", ctx.attrs.rustc_target_triple, identity.as_output()),
-            category = "rustc_identity",
+            cmd_args(ctx.attrs._compiler_identity[RunInfo], "stamp", "--target", ctx.attrs.rustc_target_triple, stamp.as_output()),
+            category = "rustc_stamp",
             local_only = True,
             always_run = True,
+        )
+        identity = ctx.actions.declare_output("rustc-identity.json")
+        ctx.actions.run(
+            cmd_args(ctx.attrs._compiler_identity[RunInfo], "record", "--target", ctx.attrs.rustc_target_triple, identity.as_output(), hidden = stamp),
+            category = "rustc_identity",
+            local_only = True,
         )
         compiler = RunInfo(args = cmd_args(ctx.attrs._compiler_identity[RunInfo], "run", identity))
 
