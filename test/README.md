@@ -105,6 +105,22 @@ dev features, the newly built binary, package-relative files and test failures.
 `python3 -B -m unittest discover -s prelude/git/tools/tests -p '*_test.py'` checks
 that ambient Git filters and checkout hooks cannot change pinned sources.
 
+## Release gate
+
+Run `node test/release/gate.ts tools/release/bsmr /path/to/nativelink` from the
+repository root with `GH_TOKEN` set, after `CARGO_DIST_TARGET=x86_64-unknown-linux-gnu node ci/distribute.mjs`
+builds the candidate. The script downloads the last published Linux x64 release,
+checks it against the release's SHA-256 digest, and checks out each binary's own
+source tree. Each binary then builds `//:bsmr` three times, interleaved, against a
+fresh NativeLink cache that verifies every blob's digest on write.
+
+Each run measures four scenarios: cold, hot, a clean build served by the remote
+cache, and a daemon restart. The candidate fails if its median time exceeds the
+release's by more than 15% and 2 s, if it downloads more than 10% and 16 MiB
+more, or if its restart asks the remote cache anything. The verdict table goes to
+the job summary. The `Release gate` workflow runs it on release-please pull
+requests, on dispatch, and on pushes that change the gate.
+
 ## Temporary files
 
 Run `BSMR_BINARY=target/debug/bsmr uv run --with pytest==9.0.2 pytest -q test/daemon/test_temp.py`.
