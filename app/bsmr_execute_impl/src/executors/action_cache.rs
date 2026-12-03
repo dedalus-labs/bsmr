@@ -43,6 +43,8 @@ use bsmr_util::time_span::TimeSpan;
 use dice_futures::cancellation::CancellationContext;
 use dupe::Dupe;
 use prost::Message;
+use remote_execution::TActionResult2;
+use remote_execution::TDigest;
 
 use crate::incremental_actions_helper::save_content_based_incremental_state;
 use crate::re::download::DownloadResult;
@@ -167,6 +169,18 @@ async fn query_action_cache_and_download_result(
         }
     };
 
+    match outputs_in_cas(re_client, &response.action_result).await {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::info!(
+                "Action cache entry {} names outputs the CAS no longer holds; running the action",
+                digest,
+            );
+            return ControlFlow::Continue(manager);
+        }
+        Err(e) => return ControlFlow::Break(manager.error("remote_action_cache_outputs", e)),
+    }
+
     let identity = ReActionIdentity::new(
         command.target,
         re_action_key.as_deref(),
@@ -238,6 +252,33 @@ async fn query_action_cache_and_download_result(
     }
 
     ControlFlow::Break(res)
+}
+
+/// Reports whether the CAS still holds every output file and tree an action result names.
+///
+/// An action cache entry outlives the blobs it names when the CAS evicts them. Such an entry is a
+/// miss: serving it would fail later, when an output is materialized.
+async fn outputs_in_cas(
+    re_client: &ManagedRemoteExecutionClient,
+    result: &TActionResult2,
+) -> bsmr_error::Result<bool> {
+    let digests: Vec<TDigest> = result
+        .output_files
+        .iter()
+        .map(|file| file.digest.digest.clone())
+        .chain(
+            result
+                .output_directories
+                .iter()
+                .map(|directory| directory.tree_digest.clone()),
+        )
+        .filter(|digest| digest.size_in_bytes > 0)
+        .collect();
+    if digests.is_empty() {
+        return Ok(true);
+    }
+    let ttls = re_client.get_digests_ttl(digests).await?;
+    Ok(ttls.digests_with_ttl.iter().all(|digest| digest.ttl > 0))
 }
 
 #[async_trait]

@@ -7,6 +7,7 @@
 
 import assert from "node:assert/strict";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import {
 	chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync,
 } from "node:fs";
@@ -308,6 +309,65 @@ instance_name = main
 }
 
 /**
+ * Verify that an action cache entry whose outputs the CAS evicted is a miss.
+ *
+ * Run 1 executes and uploads. The server then restarts with an empty CAS and its action cache
+ * intact, so run 2 with a fresh local cache finds entries that name missing blobs. Each stage must
+ * run locally instead of failing when an output is materialized.
+ *
+ * @param bsmr - Path to the Bessemer binary under test.
+ * @param exampleDir - Example directory containing `tests/` definitions.
+ * @param root - Temporary working directory.
+ * @param evictCas - Restarts the server without its CAS contents.
+ */
+async function verifyEvictedOutputsMiss(
+	bsmr: string,
+	exampleDir: string,
+	root: string,
+	evictCas: () => Promise<void>,
+): Promise<void> {
+	const projectDir = join(root, "nativelink-evicted-outputs");
+	const testsDir = join(projectDir, "tests");
+	mkdirSync(testsDir, { recursive: true });
+	writeFileSync(
+		join(projectDir, ".bsmr"),
+		`[bsmr_re_client]
+cas_address = grpc://127.0.0.1:50051
+action_cache_address = grpc://127.0.0.1:50051
+instance_name = main
+`,
+	);
+	for (const file of ["BUILD.bsmr", "defs.bzl"]) {
+		writeFileSync(join(testsDir, file), readFileSync(join(exampleDir, "tests", file), "utf8"));
+	}
+
+	const isolationDir = "reapi-nativelink-evicted";
+	const cache1 = join(root, "evicted-local-cache-1");
+	const cache2 = join(root, "evicted-local-cache-2");
+	mkdirSync(cache1, { recursive: true });
+	mkdirSync(cache2, { recursive: true });
+	try {
+		await runBsmr(bsmr, projectDir, isolationDir, cache1, ["build", "//tests:tests", "--console", "simple"]);
+		await runBsmr(bsmr, projectDir, isolationDir, cache1, ["clean"]);
+		await runBsmr(bsmr, projectDir, isolationDir, cache1, ["kill"]);
+		await evictCas();
+
+		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["build", "//tests:tests", "--console", "simple"]);
+		const run2 = parseExecutors(
+			(await runBsmr(bsmr, projectDir, isolationDir, cache2, ["log", "what-ran", "--format", "json"])).stdout,
+		);
+		for (const stage of ["stage1", "stage2", "stage3", "stage4"]) {
+			assert.equal(run2.get(stage), "Local", `evicted-outputs run 2 ${stage} must run instead of hitting`);
+		}
+
+		process.stdout.write("nativelink (evicted outputs): PASS (action cache entries naming evicted blobs miss and run: 4)\n");
+	} finally {
+		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["clean"]).catch(() => undefined);
+		await runBsmr(bsmr, projectDir, isolationDir, cache2, ["kill"]).catch(() => undefined);
+	}
+}
+
+/**
  * Verify that `--config` and `--config-file` configure the remote cache of an already-running daemon.
  *
  * Run 1 starts a daemon with no remote settings. Run 2 passes them with `--config` to that same
@@ -511,7 +571,16 @@ async function verifyNativeLink(bsmr: string, nativelinkBin: string, root: strin
 		configPath,
 		readFileSync(join(exampleDir, "nativelink.json"), "utf8").replaceAll("/tmp/nativelink-bsmr", dataRoot),
 	);
-	const server = spawnServer(resolve(nativelinkBin), [configPath], "nativelink");
+	let server = spawnServer(resolve(nativelinkBin), [configPath], "nativelink");
+	const evictCas = async (): Promise<void> => {
+		const exited = once(server.child, "exit");
+		server.child.kill("SIGTERM");
+		await exited;
+		rmSync(join(dataRoot, "cas/content"), { recursive: true, force: true });
+		mkdirSync(join(dataRoot, "cas/content"), { recursive: true });
+		server = spawnServer(resolve(nativelinkBin), [configPath], "nativelink");
+		await server.waitForOutput(/Worker registered with scheduler/, 60_000);
+	};
 	try {
 		await server.waitForOutput(/Worker registered with scheduler/, 60_000);
 		await verifyRoundTrip(bsmr, exampleDir, "nativelink", root);
@@ -519,6 +588,7 @@ async function verifyNativeLink(bsmr: string, nativelinkBin: string, root: strin
 		await verifyCommandLineConfig(bsmr, exampleDir, root);
 		await verifyCCompileCache(bsmr, root);
 		await verifyIncompatiblePlatformError(bsmr, exampleDir, root);
+		await verifyEvictedOutputsMiss(bsmr, exampleDir, root, evictCas);
 	} catch (error) {
 		throw new Error(`${error instanceof Error ? error.message : String(error)}\n--- nativelink logs ---\n${server.logs()}`);
 	} finally {

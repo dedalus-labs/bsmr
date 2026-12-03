@@ -44,6 +44,7 @@ use futures::FutureExt;
 use prost::Message;
 use remote_execution as RE;
 use remote_execution::ActionResultResponse;
+use remote_execution::GetDigestsTtlResponse;
 use remote_execution::InlinedBlobWithDigest;
 use remote_execution::NamedDigest;
 use remote_execution::NamedDigestWithPermissions;
@@ -513,6 +514,18 @@ impl ManagedRemoteExecutionClient {
             .get()
             .await?
             .get_digest_expirations(digests, self.use_case.metadata(None))
+            .await
+    }
+
+    /// Returns each digest's remaining CAS lifetime in seconds; zero means the CAS lacks the blob.
+    pub async fn get_digests_ttl(
+        &self,
+        digests: Vec<TDigest>,
+    ) -> bsmr_error::Result<GetDigestsTtlResponse> {
+        self.lock()?
+            .get()
+            .await?
+            .get_digests_ttl(digests, self.use_case.metadata(None))
             .await
     }
 
