@@ -963,8 +963,20 @@ fn atomic_publish_immutable(
     if validate_blob_path(path, expected_size)? {
         return Ok(false);
     }
-    atomic_publish_inner(path, write, false)?;
-    Ok(true)
+    let temporary = write_temporary(path, write, false)?;
+    // A stored object is never replaced. A restore may be hard-linking the existing inode, and
+    // replacing that inode's only name makes the link fail, so a concurrent writer of the same
+    // bytes keeps the first object and discards its own.
+    let published = match fs::hard_link(&temporary, path) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+        Err(error) => {
+            drop(fs::remove_file(&temporary));
+            return Err(io_error("publish", path, error));
+        }
+    };
+    fs::remove_file(&temporary).map_err(|error| io_error("remove", &temporary, error))?;
+    Ok(published)
 }
 
 fn atomic_publish(
@@ -974,11 +986,12 @@ fn atomic_publish(
     atomic_publish_inner(path, write, true)
 }
 
-fn atomic_publish_inner(
+/// Writes a complete temporary file beside `path` and returns its name.
+fn write_temporary(
     path: &Path,
     write: impl FnOnce(&mut File) -> bsmr_error::Result<()>,
     durable: bool,
-) -> bsmr_error::Result<()> {
+) -> bsmr_error::Result<PathBuf> {
     let parent = path.parent().expect("cache entries always have a parent");
     fs::create_dir_all(parent).map_err(|error| io_error("create directory", parent, error))?;
     let (temporary, mut output) = create_temporary(path)?;
@@ -991,7 +1004,16 @@ fn atomic_publish_inner(
             .sync_all()
             .map_err(|error| io_error("sync", &temporary, error))?;
     }
-    drop(output);
+    Ok(temporary)
+}
+
+fn atomic_publish_inner(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> bsmr_error::Result<()>,
+    durable: bool,
+) -> bsmr_error::Result<()> {
+    let parent = path.parent().expect("cache entries always have a parent");
+    let temporary = write_temporary(path, write, durable)?;
     fs::rename(&temporary, path).map_err(|error| io_error("publish", path, error))?;
     if durable {
         File::open(parent)
