@@ -32,7 +32,8 @@ const rustNeutralPaths = [
 	/^(?:docs|\.agents|\.claude|\.vscode)\//,
 	/^[^/]+\.md$/,
 	/^\.github\/(?:CODEOWNERS|dependabot\.yml|pull_request_template\.md)$/,
-	/^(?:LICENSE-(?:APACHE|MIT)|NOTICE|mkdocs\.yml)$/,
+	/^\.github\/ISSUE_TEMPLATE\//,
+	/^(?:LICENSE-(?:APACHE|MIT)|NOTICE|mkdocs\.yml|VOUCHED\.td|\.editorconfig)$/,
 ];
 
 export const rustAffected = (files: readonly string[]): boolean =>
