@@ -168,6 +168,32 @@ def test_action_store(project: Project) -> None:
     assert project.last_executor() == "Cache"
 
 
+@pytest.mark.parametrize("sibling", ["regular", "symlink"])
+def test_incremental_restoration_preserves_siblings(project: Project, sibling: str) -> None:
+    """Invariant: unsharing preserves sibling and cache bytes.
+
+    Witness: a real retained output rewrite beside a file or symlink named file.unshare.
+    """
+    project.env["BSMR_LOCAL_CACHE_MATERIALIZATION"] = "hardlink"
+    target = f"root//:{sibling}"
+    payload = (project.root / "payload.txt").read_bytes()
+    project.build(target)
+    project.run("clean")
+    output = project.build(target)
+    assert project.last_executor() == "Cache"
+    assert (output / "file").stat().st_nlink > 1
+    cache = project.home / ".bsmr" / "action-v1" / "cas"
+    stored = {path: path.read_bytes() for path in cache.rglob("*") if path.is_file()}
+    assert stored
+    (project.root / "payload.txt").write_bytes(b"changed\n")
+    assert project.build(target) == output
+    assert (output / "file").read_bytes() == payload + b"changed\n"
+    assert (output / "file.unshare").read_bytes() == b"sibling\n"
+    assert (output / "file.unshare").is_symlink() == (sibling == "symlink")
+    assert (output / "victim").read_bytes() == b"sibling\n"
+    assert all(path.read_bytes() == contents for path, contents in stored.items())
+
+
 def test_action_store_enforces_lru_budget_after_builds(project: Project) -> None:
     """An over-budget build evicts the least-recently-used action and rebuilds cleanly."""
     payload_a = b"a" * PAYLOAD_BYTES

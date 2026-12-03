@@ -1,6 +1,9 @@
-load(":rules.bzl", "copy")
+load(":rules.bzl", "copy", "rewrite")
 
 copy(name = "copy", src = "payload.txt")
+
+rewrite(name = "regular", sibling = "regular", script = "rewrite.sh", src = "payload.txt")
+rewrite(name = "symlink", sibling = "symlink", script = "rewrite.sh", src = "payload.txt")
 
 http_file(
     name = "download",
