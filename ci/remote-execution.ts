@@ -53,8 +53,8 @@ const runnerTemp = expr<string>("runner.temp");
 const rustToolchain = "nightly-2026-04-11";
 
 const nativelinkVersion = "v1.9.0";
-const nativelinkUrl = `https://github.com/TraceMachina/nativelink/releases/download/${nativelinkVersion}/nativelink-1.9.0-x86_64-unknown-linux-musl.tar.gz`;
-const nativelinkSha256 = "8ddf5f4de8c4488e8507c9f7b760a03f67902dbafea7a5bbaaac720e29e0be0f";
+export const nativelinkUrl = `https://github.com/TraceMachina/nativelink/releases/download/${nativelinkVersion}/nativelink-1.9.0-x86_64-unknown-linux-musl.tar.gz`;
+export const nativelinkSha256 = "8ddf5f4de8c4488e8507c9f7b760a03f67902dbafea7a5bbaaac720e29e0be0f";
 const nativelinkArchivePath = format("{0}/nativelink.tar.gz", runnerTemp);
 const nativelinkBinPath = format("{0}/nativelink", runnerTemp);
 
