@@ -66,3 +66,38 @@ Commands: 4 (cached: 0, remote: 3, local: 1)
 ```
 
 `stage1`, `stage2`, and `stage4` run on the server. Their results are also recorded in the client's local cache as output digests.
+
+### Reuse the results from another machine
+
+A second client with an empty local cache gets the same results from the server's action cache. To try it on one client, give it a fresh local cache:
+
+```console
+bsmr kill
+bsmr clean
+export BSMR_LOCAL_CACHE_DIR=$HOME/.bsmr-second-client
+bsmr build //tests:tests
+```
+
+```text
+Commands: 4 (cached: 3, remote: 0, local: 1)
+```
+
+The three cached actions are remote action cache hits. `stage3` is `local_only`, so it runs on the client.
+
+### Restart without the server
+
+Stop NativeLink on the server, then restart the client's daemon and build again:
+
+```console
+bsmr kill
+bsmr build //tests:tests
+```
+
+```text
+Commands: 1 (cached: 1, remote: 0, local: 0)
+```
+
+With the example's cache settings unchanged, the build can succeed without the server if its local state remains available.
+Every action is up to date or a local action cache hit.
+The client must retain the published action entries and all output bytes needed by this build.
+A local action cache hit alone does not guarantee offline reuse: missing bytes still require the server's CAS.
