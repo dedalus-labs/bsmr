@@ -74,10 +74,10 @@ all platforms. An unsupported compiler in verified mode fails explicitly.
 Discovery resolves `rustc` from `PATH` and hashes its runtime files. Overlapping
 commands share one observation. The next command after they finish refreshes it
 before graph or action-cache reuse. Unchanged identity bytes preserve reuse.
-Each command first reads every runtime file's device, inode, size, and modification
-and change times. It hashes the files again only when one of these differs or was
-set within the last two seconds. Every write or replacement updates the change time,
-so compiler and library changes invalidate results without restarting the daemon,
+Each command first compares every runtime file's device, inode, size, modification time,
+and change time. Changed metadata or timestamps within two seconds of the scan force
+content hashing.
+Compiler and library changes invalidate results without restarting the daemon,
 even when size and modification time stay the same. Verified compiles are eligible
 for local cache uploads when their target also enables `verify_inputs`.
 
