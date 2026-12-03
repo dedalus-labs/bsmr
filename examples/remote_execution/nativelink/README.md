@@ -97,4 +97,7 @@ bsmr build //tests:tests
 Commands: 1 (cached: 1, remote: 0, local: 0)
 ```
 
-The build succeeds without the server. Every action is up to date or a local action cache hit, because the client recorded the remote hits locally.
+With the example's cache settings unchanged, the build can succeed without the server if its local state remains available.
+Every action is up to date or a local action cache hit.
+The client must retain the published action entries and all output bytes needed by this build.
+A local action cache hit alone does not guarantee offline reuse: missing bytes still require the server's CAS.

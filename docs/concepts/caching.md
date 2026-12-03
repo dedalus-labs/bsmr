@@ -54,9 +54,10 @@ without removing bytes that are still being published.
 
 Local action results are shared across repositories and worktrees under
 `~/.bsmr/action-v1`. Set `BSMR_LOCAL_CACHE_DIR` to an absolute path
-to relocate it. Every hit validates the complete object closure. An action
-result becomes visible only after all referenced objects are atomically
-published.
+to relocate it. Local execution publishes output bytes before the action result.
+Remote results can be recorded without their output file bytes. A hit requires
+local tree metadata and streams, but can fetch missing output files from a configured remote CAS.
+Without remote CAS access, missing output bytes make the entry a miss.
 
 Bessemer collects orphaned objects and oldest action results when the daemon
 initializes and after commands whose publications exceed the configured byte
@@ -73,21 +74,22 @@ and fails on malformed metadata.
 | --- | --- | --- | --- |
 | `copy` (default) | a copy of the stored object | all | yes |
 | `reflink` | a copy-on-write clone | none | yes |
-| `hardlink` | a hard link to the stored object | none | no |
+| `hardlink` | a read-only hard link | executable copy on first use | no |
 
 `copy` and `reflink` verify the restored file against its digest, and a modified
 output never changes the stored object. `reflink` fails the build on a
 filesystem without cloning.
 
-`hardlink` makes outputs read-only (`0444`, or `0555` for executables, which
-link a separate read-only executable copy of the object). An output shares its
-inode with the cache, so restoring it moves no bytes and skips rehashing. Do not
-make a hard-linked output writable and edit it: that changes the cached object
-for every checkout. The cache and the outputs must be on one filesystem, or the
-build fails; set `BSMR_LOCAL_CACHE_DIR` to a directory on the output filesystem.
+`hardlink` makes outputs read-only (`0444`, or `0555` for executables).
+The first executable restoration copies the object's bytes into a separate read-only executable variant.
+Later restorations reuse that variant while it remains cached. Non-executable outputs link the stored object directly.
+Creating each hard link moves no bytes and skips rehashing, since the output shares the cached inode.
+Do not make a hard-linked output writable and edit it: that changes the cached object for every checkout.
+The cache and outputs must be on one filesystem, or the build fails.
+Set `BSMR_LOCAL_CACHE_DIR` to a directory on the output filesystem.
 
-A remote cache hit enters this cache as output digests, and its bytes arrive
-only when something reads them. See
+Eligible remote results enter this cache as output digests.
+Local writes and the action's local upload policy must allow publication. Output file bytes arrive only when needed. See
 [how the local and remote caches combine](../users/remote_execution.md#how-the-local-and-remote-caches-combine).
 
 Processes sharing the local cache coordinate misses through 4096 process-lock
