@@ -138,6 +138,8 @@ impl LocalActionCache {
         digest.to_file_digest(digest_config)?;
         let path = self.blob_path(digest);
         closure.paths.insert(path.clone());
+        // A hard-linked restoration's executable copy lives exactly as long as its object.
+        closure.paths.insert(self.executable_blob_path(digest));
         closure.complete &= validate_blob_path(&path, digest.size)?;
         Ok(())
     }
