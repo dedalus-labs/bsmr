@@ -104,8 +104,9 @@ Adding or removing `[bsmr_re_client]` does not change action digests, so locally
 stay valid across the change. With the remote removed, a local entry whose output bytes were
 never downloaded is a miss and the action runs again, because nothing else can supply its bytes.
 
-When the remote action cache returns an entry whose blobs the server has evicted from its CAS,
-the build fails with a not-found error naming the missing digest.
+An action-cache entry can outlive its blobs in the remote CAS.
+If Bessemer needs an evicted blob and cannot reuse it locally, the download fails with a not-found error.
+An output file that the build never materializes does not trigger that download.
 
 ### Verify blobs on the server
 

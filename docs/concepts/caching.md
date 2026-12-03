@@ -76,13 +76,16 @@ and fails on malformed metadata.
 
 | Value | Output | Bytes moved | Output writable |
 | --- | --- | --- | --- |
-| `copy` (default) | a copy of the stored object | all | yes |
+| `copy` (default) | a copy of the stored object | all | depends on stored permissions |
 | `reflink` | a copy-on-write clone | none | yes |
 | `hardlink` | a read-only hard link | executable copy on first use | no |
 
 `copy` and `reflink` verify the restored file against its digest, and a modified
 output never changes the stored object. `reflink` fails the build on a
 filesystem without cloning.
+
+`copy` preserves the stored object's permissions. Objects made read-only by `hardlink` remain read-only when later restored with `copy`.
+The copied output has its own inode, so changing its permissions or bytes does not change the cached object.
 
 `hardlink` makes outputs read-only (`0444`, or `0555` for executables).
 The first executable restoration copies the object's bytes into a separate read-only executable variant.
