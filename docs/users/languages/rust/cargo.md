@@ -179,8 +179,9 @@ Generic `rustc-link-arg` directives reach the package's compiler actions through
 the existing argument file. Rustc applies them when linking and ignores them for
 `rlib` compilation. Target-specific linker directives remain unsupported.
 
-Cargo's `target.<triple>.linker` and `target.'cfg(...)'.linker` select the driver.
-`-C link-arg=...` passes arguments unchanged. For example:
+Cargo's `target.<triple>.linker` and `target.'cfg(...)'.linker` select the driver,
+and `-C link-arg=-fuse-ld=<backend>` selects a backend from the pinned linker table
+(see [Linkers](toolchains.md#linkers)). For example:
 
 ```toml title=".cargo/config.toml"
 [target.'cfg(target_os = "linux")']
@@ -188,16 +189,11 @@ linker = "clang"
 rustflags = ["-C", "link-arg=-fuse-ld=wild"]
 ```
 
-Configured linking requires the verified namespace runtime. Include the driver,
-linker and their libraries in that pinned runtime. Its content digest enters
-action identity. BSMR preserves `RUSTC_LINKER` for build scripts and uses the
-existing native C++ toolchain for linking. A missing driver or linker fails.
-There is no linker-name allowlist or automatic replacement.
-
-Experimental linkers use the same explicit configuration and do not change the
-default. The [mold Mach-O port](https://github.com/rui314/mold/tree/main/macho) accepts
-Clang's `--ld-path` selection. Native macOS configured-linker execution remains
-unqualified, as does macOS package-code isolation.
+Bessemer links that package with the driver and the pinned wild archive, which
+is an input of every link action. Neither needs the namespace runtime. A backend
+outside the table fails when the package loads. A driver named by a path, or any
+other `link-arg`, runs code Bessemer cannot declare and still requires the
+verified namespace runtime. BSMR preserves `RUSTC_LINKER` for build scripts.
 
 Cross compilation remains unsupported. Project compiler flags otherwise support
 cfg values, lints, and scalar optimization settings.

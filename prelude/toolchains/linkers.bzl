@@ -117,6 +117,17 @@ def pinned_linkers():
             fail("linker `{}` cannot link `{}`; it links {}".format(backend, kind, LINKERS[backend].formats))
         native.alias(name = "linker_" + kind, actual = ":linker_" + backend, visibility = ["PUBLIC"])
 
+def pinned_linker_label(package: str, backend: str) -> str:
+    """Names the pinned backend a Cargo `-C link-arg=-fuse-ld=<backend>` selects.
+
+    Args:
+        package: The package that called `pinned_linkers()`.
+        backend: The backend Cargo's configuration names.
+    """
+    if backend not in LINKERS:
+        fail("Cargo configures `-fuse-ld={}`, which names no pinned linker; choose one of {}".format(backend, sorted(LINKERS)))
+    return "{}:linker_{}".format(package, backend)
+
 def default_pinned_linker(package: str = ""):
     """Selects the link kind of the target being built: ELF on Linux, Mach-O on macOS.
 

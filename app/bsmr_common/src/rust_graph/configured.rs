@@ -5,12 +5,15 @@
 
 //! Maps configured Cargo units to native rules without resolving features again.
 
+#[path = "linking.rs"]
+mod linking;
 #[path = "scripts.rs"]
 mod scripts;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use linking::Linking;
 use serde_json::to_string as json;
 
 use super::RustGraphError;
@@ -75,12 +78,11 @@ pub(super) fn render(
     };
     let mut rules = sources.rules;
     rules.push_str("load(\"@prelude//toolchains:cxx.bzl\", \"system_cxx_toolchain\")\n");
+    rules.push_str("load(\"@prelude//toolchains:linkers.bzl\", \"default_pinned_linker\", \"pinned_linker_label\")\n");
     for (index, unit) in graph.units.iter().enumerate() {
-        if let Some(linker) = &unit.linker {
-            rules.push_str(&format!(
-                "system_cxx_toolchain(name = \"linker_{index}\", linker = {})\n",
-                json(linker)?,
-            ));
+        let linking = Linking::of(unit);
+        if linking.is_configured() {
+            rules.push_str(&linking.toolchain(index, checkout_root)?);
         }
         rules.push_str(&renderer.unit(unit, index)?);
     }
@@ -331,7 +333,7 @@ impl Unit {
             flags.push("--cfg=test".into());
         }
         flags.extend(self.package_lint_flags.iter().cloned());
-        flags.extend(self.rustflags.iter().cloned());
+        flags.extend(Linking::of(self).flags.into_iter().map(str::to_owned));
         let declared = self
             .declared_features
             .iter()
@@ -357,7 +359,7 @@ impl Unit {
             ""
         }
         .to_owned();
-        if self.linker.is_some() {
+        if Linking::of(self).is_configured() {
             output.push_str(&format!(", _cxx_toolchain = \":linker_{index}\""));
         }
         if rule == "rust_library" {
@@ -369,16 +371,11 @@ impl Unit {
         Ok(output)
     }
 
-    /// Whether this unit executes package code or uses a configured linker.
+    /// Whether this unit executes package code or links with something undeclared.
     fn needs_isolation(&self) -> bool {
         self.target.kind == ["proc-macro"]
             || self.target.kind == ["custom-build"]
-            || self.linker.is_some()
-            || self.rustflags.iter().any(|flag| {
-                ["link-arg=", "-Clink-arg=", "--codegen=link-arg="]
-                    .iter()
-                    .any(|prefix| flag.starts_with(prefix))
-            })
+            || Linking::of(self).needs_isolation()
     }
 
     /// Admit only compiler modes whose execution requirements are represented natively.
@@ -580,22 +577,29 @@ mod tests {
     #[test]
     fn configured_linking_requires_declared_tools() {
         let mut graph: serde_json::Value = serde_json::from_slice(GRAPH).unwrap();
-        graph["units"][0]["rustflags"] =
-            serde_json::json!(["-C", "link-arg=-fuse-ld=experimental"]);
-        for linker in [
-            serde_json::json!("experimental-driver"),
-            serde_json::Value::Null,
+        graph["units"][0]["rustflags"] = serde_json::json!(["-C", "link-arg=-fuse-ld=wild"]);
+        graph["units"][0]["linker"] = serde_json::json!("clang");
+        let pinned = render(
+            &serde_json::to_vec(&graph).unwrap(),
+            Path::new("/workspace"),
+            "root//:rust",
+            CodeExecution::CompilerOnly,
+        )
+        .unwrap();
+        assert!(pinned.contains("pinned_linker = pinned_linker_label(\"root//\", \"wild\")"));
+        assert!(!pinned.contains("-fuse-ld"));
+        for (linker, rustflags) in [
+            (serde_json::json!("tools/ld.sh"), serde_json::json!([])),
+            (
+                serde_json::Value::Null,
+                serde_json::json!(["-C", "link-arg=-Wl,--undefined-version"]),
+            ),
         ] {
             graph["units"][0]["linker"] = linker;
+            graph["units"][0]["rustflags"] = rustflags;
             let bytes = serde_json::to_vec(&graph).unwrap();
-            let render = |execution| {
-                render(
-                    &bytes,
-                    Path::new("/workspace"),
-                    "root//:rust",
-                    execution,
-                )
-            };
+            let render =
+                |execution| render(&bytes, Path::new("/workspace"), "root//:rust", execution);
             assert!(render(CodeExecution::CompilerOnly).is_err());
             assert!(render(CodeExecution::DeclaredInputs).is_ok());
         }
