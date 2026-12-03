@@ -1002,37 +1002,41 @@ fn collect_state_in_background(
     max_bytes: u64,
     digest_config: DigestConfig,
 ) {
-    tokio::spawn(async move {
-        let collected = blocking_executor
-            .execute_io_inline(|| {
-                if let Some(collection) =
-                    local_action_cache.collect_if_recorded_over_budget(max_bytes, digest_config)?
-                {
+    let span = tracing::Span::current();
+    tokio::spawn(
+        async move {
+            let collected = blocking_executor
+                .execute_io_inline(|| {
+                    if let Some(collection) = local_action_cache
+                        .collect_if_recorded_over_budget(max_bytes, digest_config)?
+                    {
+                        tracing::info!(
+                            removed_action_results = collection.removed_action_results,
+                            removed_blobs = collection.removed_blobs,
+                            removed_bytes = collection.removed_bytes,
+                            remaining_bytes = collection.remaining_bytes,
+                            "collected local action cache"
+                        );
+                    } else {
+                        tracing::info!("local action cache is within its budget");
+                    }
+                    let report = bsmr_common::state_gc::collect_state_root(fs.root())?;
                     tracing::info!(
-                        removed_action_results = collection.removed_action_results,
-                        removed_blobs = collection.removed_blobs,
-                        removed_bytes = collection.removed_bytes,
-                        remaining_bytes = collection.remaining_bytes,
-                        "collected local action cache"
+                        removed_checkouts = report.removed_checkouts,
+                        removed_http_blobs = report.removed_http_blobs,
+                        reclaimed_bytes = report.reclaimed_bytes,
+                        "collected user state root"
                     );
-                } else {
-                    tracing::info!("local action cache is within its budget");
-                }
-                let report = bsmr_common::state_gc::collect_state_root(fs.root())?;
-                tracing::info!(
-                    removed_checkouts = report.removed_checkouts,
-                    removed_http_blobs = report.removed_http_blobs,
-                    reclaimed_bytes = report.reclaimed_bytes,
-                    "collected user state root"
-                );
-                Ok(())
-            })
-            .await;
-        if let Err(error) = collected {
-            tracing::error!("Background state collection failed: {error:#}");
-            *failure
-                .lock()
-                .expect("maintenance failure lock is never poisoned") = Some(error);
+                    Ok(())
+                })
+                .await;
+            if let Err(error) = collected {
+                tracing::error!("Background state collection failed: {error:#}");
+                *failure
+                    .lock()
+                    .expect("maintenance failure lock is never poisoned") = Some(error);
+            }
         }
-    });
+        .instrument(span),
+    );
 }
