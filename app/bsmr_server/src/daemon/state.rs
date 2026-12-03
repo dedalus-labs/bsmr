@@ -1005,13 +1005,6 @@ fn collect_state_in_background(
     tokio::spawn(async move {
         let collected = blocking_executor
             .execute_io_inline(|| {
-                let report = bsmr_common::state_gc::collect_state_root(fs.root())?;
-                tracing::info!(
-                    removed_checkouts = report.removed_checkouts,
-                    removed_http_blobs = report.removed_http_blobs,
-                    reclaimed_bytes = report.reclaimed_bytes,
-                    "collected user state root"
-                );
                 if let Some(collection) =
                     local_action_cache.collect_if_recorded_over_budget(max_bytes, digest_config)?
                 {
@@ -1022,7 +1015,16 @@ fn collect_state_in_background(
                         remaining_bytes = collection.remaining_bytes,
                         "collected local action cache"
                     );
+                } else {
+                    tracing::info!("local action cache is within its budget");
                 }
+                let report = bsmr_common::state_gc::collect_state_root(fs.root())?;
+                tracing::info!(
+                    removed_checkouts = report.removed_checkouts,
+                    removed_http_blobs = report.removed_http_blobs,
+                    reclaimed_bytes = report.reclaimed_bytes,
+                    "collected user state root"
+                );
                 Ok(())
             })
             .await;
