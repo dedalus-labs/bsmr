@@ -227,9 +227,9 @@ def test_incremental_restoration_preserves_siblings(project: Project, sibling: s
     project.env["BSMR_LOCAL_CACHE_MATERIALIZATION"] = "hardlink"
     target = f"root//:{sibling}"
     payload = (project.root / "payload.txt").read_bytes()
-    project.build(target)
+    project.build(target, "-c", "test.incremental=false")
     project.run("clean")
-    output = project.build(target)
+    output = project.build(target, "-c", "test.incremental=false")
     assert project.last_executor() == "Cache"
     assert (output / "file").stat().st_nlink > 1
     cache = project.home / ".bsmr" / "action-v1" / "cas"

@@ -17,12 +17,13 @@ def _rewrite_impl(ctx: AnalysisContext) -> list[Provider]:
     ctx.actions.run(
         ["sh", ctx.attrs.script, output.as_output(), ctx.attrs.src, ctx.attrs.sibling],
         category = "rewrite",
-        no_outputs_cleanup = True,
+        no_outputs_cleanup = ctx.attrs.incremental,
         allow_local_cache_upload = True,
     )
     return [DefaultInfo(default_output = output)]
 
 rewrite = rule(impl = _rewrite_impl, attrs = {
+    "incremental": attrs.bool(default = read_config("test", "incremental", "true") == "true"),
     "script": attrs.source(),
     "src": attrs.source(),
     "sibling": attrs.string(),
