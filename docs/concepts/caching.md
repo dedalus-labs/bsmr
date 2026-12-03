@@ -81,7 +81,9 @@ filesystem and logs it:
 | ext4 | Read-only hard links to the stored object |
 | Any other, or a different filesystem from the cache | Writable copies |
 
-Writing to a clone or a copy never changes the stored object. A hard-linked
+Outputs of `copy_file` and other copy actions use the same method; a hard link is used only
+when the source is a build output and the copy keeps its mode. Writing to a clone or a copy
+never changes the stored object. A hard-linked
 output shares the stored object's inode, so it is read-only, and restoring it
 moves no bytes. Before an action marked `no_outputs_cleanup` rewrites its
 outputs in place, Bessemer replaces each linked output with a private writable

@@ -253,6 +253,19 @@ where
                     CopiedFileMode::HardLinkReadOnly => {
                         hard_link_read_only_file(&src, dest)?;
                     }
+                    CopiedFileMode::Clone {
+                        executable_bit_override,
+                    } => {
+                        reflink_copy::reflink(src.as_path(), dest.as_path())
+                            .map_err(|error| {
+                                bsmr_fs::error::IoError::new_with_path("clone", &src, error)
+                            })
+                            .categorize_internal()?;
+                        if let Some(executable_bit_override) = executable_bit_override {
+                            fs_util::set_executable(&dest, executable_bit_override)
+                                .categorize_internal()?;
+                        }
+                    }
                 }
             }
             Ok(())
