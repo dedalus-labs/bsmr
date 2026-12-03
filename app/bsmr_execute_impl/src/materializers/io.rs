@@ -256,11 +256,13 @@ where
                     CopiedFileMode::Clone {
                         executable_bit_override,
                     } => {
-                        reflink_copy::reflink(src.as_path(), dest.as_path())
-                            .map_err(|error| {
-                                bsmr_fs::error::IoError::new_with_path("clone", &src, error)
-                            })
-                            .categorize_internal()?;
+                        replace_file(dest, |temporary| {
+                            reflink_copy::reflink(src.as_path(), temporary)
+                        })
+                        .map_err(|error| {
+                            bsmr_fs::error::IoError::new_with_path("clone", &src, error)
+                        })
+                        .categorize_internal()?;
                         if let Some(executable_bit_override) = executable_bit_override {
                             fs_util::set_executable(&dest, executable_bit_override)
                                 .categorize_internal()?;
@@ -297,6 +299,25 @@ where
             Ok(())
         }
     }
+}
+
+/// Creates a file beside `dest` with `create`, then renames it over `dest`.
+///
+/// Links and clones refuse an existing destination, while a byte copy replaces it, so this keeps
+/// every materialization mode free to overwrite a stale output.
+fn replace_file(
+    dest: &AbsNormPath,
+    create: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut temporary = dest.as_path().as_os_str().to_owned();
+    temporary.push(".bsmr-place");
+    let temporary = std::path::PathBuf::from(temporary);
+    match std::fs::remove_file(&temporary) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    create(&temporary)?;
+    std::fs::rename(&temporary, dest.as_path())
 }
 
 /// Hard-links a regular file onto the same filesystem after clearing its write permissions.
@@ -350,7 +371,16 @@ fn hard_link_read_only_file(src: &AbsNormPath, dest: &AbsNormPath) -> bsmr_error
         }
     }
 
-    fs_util::hard_link(src, dest).map_err(|err| classify_hard_link_error(err, src, dest))
+    replace_file(dest, |temporary| {
+        std::fs::hard_link(src.as_path(), temporary)
+    })
+    .map_err(|error| {
+        classify_hard_link_error(
+            bsmr_fs::error::IoError::new_with_path("hard_link", dest, error),
+            src,
+            dest,
+        )
+    })
 }
 
 /// Maps cross-device and unsupported hard-link I/O failures into typed errors.
