@@ -43,6 +43,8 @@ use bsmr_execute::directory::ActionSharedDirectory;
 use bsmr_execute::execute::blocking::BlockingExecutor;
 use bsmr_execute::execute::blocking::IoRequest;
 use bsmr_execute::execute::clean_output_paths::cleanup_path;
+use bsmr_execute::execute::local_cache::LocalActionCache;
+use bsmr_execute::execute::local_cache::parallel_cache_io;
 use bsmr_execute::materialize::http::http_download;
 use bsmr_execute::materialize::materializer::CasNotFoundError;
 use bsmr_execute::materialize::materializer::WriteRequest;
@@ -96,6 +98,8 @@ pub struct DefaultIoHandler {
     /// Executor for blocking IO operations
     io_executor: Arc<dyn BlockingExecutor>,
     http_client: HttpClient,
+    /// Receives the bytes of every CAS download, so later local action cache hits find them.
+    local_cache: Arc<LocalActionCache>,
 }
 
 struct MaterializationStat {
@@ -164,6 +168,7 @@ impl DefaultIoHandler {
         re_client_manager: Arc<ReConnectionManager>,
         io_executor: Arc<dyn BlockingExecutor>,
         http_client: HttpClient,
+        local_cache: Arc<LocalActionCache>,
     ) -> Self {
         Self {
             fs,
@@ -172,6 +177,7 @@ impl DefaultIoHandler {
             re_client_manager,
             io_executor,
             http_client,
+            local_cache,
         }
     }
     /// Materializes an `entry` at `path`, using the materialization `method`
@@ -200,6 +206,7 @@ impl DefaultIoHandler {
         match method.as_ref() {
             ArtifactMaterializationMethod::CasDownload { info } => {
                 let mut files = Vec::new();
+                let mut downloaded = Vec::new();
 
                 {
                     let mut walk = unordered_entry_walk(entry.as_ref().map_dir(Directory::as_ref));
@@ -210,11 +217,9 @@ impl DefaultIoHandler {
                             let digest = maybe_tombstone_digest(f.digest.data())?.to_re();
 
                             tracing::trace!(name = %name, digest = %digest, "push download");
-                            let name = self
-                                .fs
-                                .resolve(&name)
-                                .as_maybe_relativized_str()?
-                                .to_owned();
+                            let absolute = self.fs.resolve(&name);
+                            downloaded.push((f.digest.dupe(), absolute.clone().into_path_buf()));
+                            let name = absolute.as_maybe_relativized_str()?.to_owned();
 
                             files.push(NamedDigestWithPermissions {
                                 named_digest: NamedDigest {
@@ -253,6 +258,17 @@ impl DefaultIoHandler {
                             format!("Error materializing files declared by action: {info}")
                         })),
                     })?;
+
+                let cache = self.local_cache.dupe();
+                let digest_config = self.digest_config;
+                self.io_executor
+                    .execute_io_inline(|| {
+                        let publication = cache.begin_publication()?;
+                        parallel_cache_io(&downloaded, |(digest, source)| {
+                            publication.publish_file(digest, source, digest_config)
+                        })
+                    })
+                    .await?;
             }
             ArtifactMaterializationMethod::LocalCache {
                 cache,

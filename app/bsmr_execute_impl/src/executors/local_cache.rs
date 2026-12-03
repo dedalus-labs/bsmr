@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use bsmr_common::file_ops::metadata::FileMetadata;
 use bsmr_common::file_ops::metadata::TrackedFileDigest;
 use bsmr_core::content_hash::ContentBasedPathHash;
+use bsmr_core::execution_types::executor_config::RemoteExecutorUseCase;
 use bsmr_core::fs::artifact_path_resolver::ArtifactFs;
 use bsmr_directory::directory::directory::Directory;
 use bsmr_directory::directory::directory_iterator::DirectoryIterator;
@@ -42,17 +43,20 @@ use bsmr_execute::execute::local_cache::LocalActionReservation;
 use bsmr_execute::execute::local_cache::LocalActionResult;
 use bsmr_execute::execute::local_cache::LocalCachePublication;
 use bsmr_execute::execute::local_cache::LocalDigest;
+use bsmr_execute::execute::local_cache::LocalOutputBlobs;
 use bsmr_execute::execute::local_cache::LocalOutputDirectory;
 use bsmr_execute::execute::local_cache::LocalOutputFile;
 use bsmr_execute::execute::local_cache::parallel_cache_io;
 use bsmr_execute::execute::manager::CommandExecutionManager;
 use bsmr_execute::execute::manager::CommandExecutionManagerExt;
 use bsmr_execute::execute::output::CommandStdStreams;
+use bsmr_execute::execute::output::StdStreamPair;
 use bsmr_execute::execute::prepared::PreparedCommand;
 use bsmr_execute::execute::prepared::PreparedCommandOptionalExecutor;
 use bsmr_execute::execute::request::CommandExecutionOutput;
 use bsmr_execute::execute::result::CommandExecutionMetadata;
 use bsmr_execute::execute::result::CommandExecutionResult;
+use bsmr_execute::materialize::materializer::CasDownloadInfo;
 use bsmr_execute::materialize::materializer::DeclareArtifactPayload;
 use bsmr_execute::materialize::materializer::DeclareMatchOutcome;
 use bsmr_execute::materialize::materializer::Materializer;
@@ -75,6 +79,8 @@ pub struct LocalActionCacheChecker {
     pub incremental_db_state: Arc<crate::sqlite::incremental_state_db::IncrementalDbState>,
     pub blocking_executor: Arc<dyn BlockingExecutor>,
     pub cache: Arc<LocalActionCache>,
+    /// The remote CAS that supplies output bytes this cache never stored, if the executor has one.
+    pub remote_cas: Option<RemoteExecutorUseCase>,
 }
 
 #[async_trait]
@@ -86,6 +92,10 @@ impl PreparedCommandOptionalExecutor for LocalActionCacheChecker {
         _cancellations: &CancellationContext,
     ) -> ControlFlow<CommandExecutionResult, CommandExecutionManager> {
         let action = command.prepared_action.action_and_blobs.action.dupe();
+        let output_blobs = match self.remote_cas {
+            Some(_) => LocalOutputBlobs::Optional,
+            None => LocalOutputBlobs::Required,
+        };
         let (result, pin) = match executor_stage_async(
             bsmr_data::CacheQuery {
                 action_digest: action.to_string(),
@@ -95,7 +105,7 @@ impl PreparedCommandOptionalExecutor for LocalActionCacheChecker {
                 loop {
                     if let Some(reservation) = self
                         .blocking_executor
-                        .execute_io_inline(|| self.cache.try_reserve_action(&action))
+                        .execute_io_inline(|| self.cache.try_reserve_action(&action, output_blobs))
                         .await?
                     {
                         break bsmr_error::Ok(reservation);
@@ -125,6 +135,7 @@ impl PreparedCommandOptionalExecutor for LocalActionCacheChecker {
                 &self.artifact_fs,
                 self.materializer.as_ref(),
                 self.cache.dupe(),
+                self.remote_cas,
                 pin,
                 command,
                 result,
@@ -224,7 +235,6 @@ impl UploadCache for LayeredCacheUploader {
 /// Publishes successful command results to the user-level disk cache.
 pub struct LocalActionCacheUploader {
     pub artifact_fs: ArtifactFs,
-    pub materializer: Arc<dyn Materializer>,
     pub blocking_executor: Arc<dyn BlockingExecutor>,
     pub cache: Arc<LocalActionCache>,
 }
@@ -282,24 +292,6 @@ impl UploadCache for LocalActionCacheUploader {
                 dep_file_cache_upload_key: None,
             });
         }
-        if result.has_remote_outputs() {
-            // Publication copies output bytes from disk, and remote outputs are declared lazily.
-            let paths = result
-                .outputs
-                .iter()
-                .map(|(requested, value)| {
-                    let content_hash = requested
-                        .has_content_based_path()
-                        .then(|| value.content_based_path_hash());
-                    Ok(requested
-                        .as_ref()
-                        .resolve(&self.artifact_fs, content_hash.as_ref())?
-                        .path()
-                        .to_owned())
-                })
-                .collect::<bsmr_error::Result<Vec<_>>>()?;
-            self.materializer.ensure_materialized(paths).await?;
-        }
         let streams = result.report.std_streams.clone().into_bytes().await?;
         self.blocking_executor
             .execute_io_inline(|| {
@@ -307,9 +299,10 @@ impl UploadCache for LocalActionCacheUploader {
                     &self.artifact_fs,
                     &self.cache,
                     info.digest_config,
+                    // Remote outputs stay deferred; their bytes reach the cache once materialized.
+                    result.was_locally_executed(),
                     &result.outputs,
-                    &streams.stdout,
-                    &streams.stderr,
+                    &streams,
                     &action.action,
                 )
             })
@@ -327,6 +320,7 @@ async fn restore_result(
     artifact_fs: &ArtifactFs,
     materializer: &dyn Materializer,
     cache: Arc<LocalActionCache>,
+    remote_cas: Option<RemoteExecutorUseCase>,
     pin: Arc<LocalActionPin>,
     command: &PreparedCommand<'_, '_>,
     result: LocalActionResult,
@@ -427,9 +421,32 @@ async fn restore_result(
                 .collect(),
         )
         .await?;
+    let mut stored = Vec::with_capacity(declarations.len());
+    let mut deferred = Vec::new();
+    for declaration in declarations {
+        if has_artifact_blobs(&cache, &declaration.artifact)? {
+            stored.push(declaration);
+        } else {
+            deferred.push(declaration);
+        }
+    }
     materializer
-        .declare_local_cache_many(cache.dupe(), pin.dupe(), digest_config, declarations)
+        .declare_local_cache_many(cache.dupe(), pin.dupe(), digest_config, stored)
         .await?;
+    if !deferred.is_empty() {
+        let re_use_case = remote_cas.ok_or_else(|| {
+            bsmr_error::bsmr_error!(
+                bsmr_error::ErrorTag::MaterializationError,
+                "Local cache output blobs disappeared after lookup"
+            )
+        })?;
+        materializer
+            .declare_cas_many(
+                Arc::new(CasDownloadInfo::new_declared(re_use_case)),
+                deferred,
+            )
+            .await?;
+    }
 
     let stdout = read_stream(&cache, &result.stdout, digest_config)?;
     let stderr = read_stream(&cache, &result.stderr, digest_config)?;
@@ -439,6 +456,22 @@ async fn restore_result(
         CommandStdStreams::Local { stdout, stderr },
         freshness,
     ))
+}
+
+/// Reports whether every file of one output is stored in the local CAS.
+fn has_artifact_blobs(
+    cache: &LocalActionCache,
+    artifact: &ArtifactValue,
+) -> bsmr_error::Result<bool> {
+    let mut walk = unordered_entry_walk(artifact.entry().as_ref().map_dir(Directory::as_ref));
+    while let Some((_, entry)) = walk.next() {
+        if let DirectoryEntry::Leaf(ActionDirectoryMember::File(file)) = entry
+            && !cache.has_blob(&LocalDigest::from_file(&file.digest))?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn validate_output_paths(
@@ -502,9 +535,9 @@ fn publish_result(
     artifact_fs: &ArtifactFs,
     cache: &LocalActionCache,
     digest_config: DigestConfig,
+    copy_output_files: bool,
     outputs: &BsmrIndexMap<CommandExecutionOutput, ArtifactValue>,
-    stdout: &[u8],
-    stderr: &[u8],
+    streams: &StdStreamPair<Vec<u8>>,
     action: &bsmr_execute::execute::action_digest::ActionDigest,
 ) -> bsmr_error::Result<()> {
     let mut manifest = LocalActionResult::default();
@@ -566,14 +599,16 @@ fn publish_result(
         }
     }
     let publication = cache.begin_publication()?;
-    parallel_cache_io(&files, |(digest, source)| {
-        publication.publish_file(digest, source, digest_config)
-    })?;
+    if copy_output_files {
+        parallel_cache_io(&files, |(digest, source)| {
+            publication.publish_file(digest, source, digest_config)
+        })?;
+    }
     for (digest, bytes) in trees {
         publication.publish_bytes(&digest, &bytes, digest_config)?;
     }
-    manifest.stdout = publish_stream(&publication, stdout, digest_config)?;
-    manifest.stderr = publish_stream(&publication, stderr, digest_config)?;
+    manifest.stdout = publish_stream(&publication, &streams.stdout, digest_config)?;
+    manifest.stderr = publish_stream(&publication, &streams.stderr, digest_config)?;
     publication.finish(action, &manifest)
 }
 

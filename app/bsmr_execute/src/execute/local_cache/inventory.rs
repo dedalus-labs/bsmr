@@ -113,13 +113,10 @@ impl LocalActionCache {
             paths: HashSet::new(),
             complete: true,
         };
-        for digest in result
-            .output_files
-            .iter()
-            .map(|file| &file.digest)
-            .chain(result.stdout.iter())
-            .chain(result.stderr.iter())
-        {
+        for file in &result.output_files {
+            self.add_output_blob(&file.digest, digest_config, &mut closure)?;
+        }
+        for digest in result.stdout.iter().chain(result.stderr.iter()) {
             self.add_blob(digest, digest_config, &mut closure)?;
         }
         for directory in &result.output_directories {
@@ -139,6 +136,19 @@ impl LocalActionCache {
         let path = self.blob_path(digest);
         closure.paths.insert(path.clone());
         closure.complete &= validate_blob_path(&path, digest.size)?;
+        Ok(())
+    }
+
+    /// Adds one output file reference. Output bytes are stored only once materialized, so a
+    /// missing output blob keeps the result usable.
+    fn add_output_blob(
+        &self,
+        digest: &LocalDigest,
+        digest_config: DigestConfig,
+        closure: &mut ResultClosure,
+    ) -> bsmr_error::Result<()> {
+        digest.to_file_digest(digest_config)?;
+        closure.paths.insert(self.blob_path(digest));
         Ok(())
     }
 
@@ -172,7 +182,7 @@ impl LocalActionCache {
                 .digest
                 .as_ref()
                 .ok_or(LocalCacheError::MissingFileDigest)?;
-            self.add_blob(
+            self.add_output_blob(
                 &LocalDigest {
                     algorithm: digest.algorithm.clone(),
                     hash: file.hash.clone(),

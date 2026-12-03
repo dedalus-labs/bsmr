@@ -231,7 +231,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 .map_err(Clone::clone),
         );
 
-        let local_cache_new = || -> bsmr_error::Result<(
+        let local_cache_new = |remote_cas: Option<RemoteExecutorUseCase>| -> bsmr_error::Result<(
             Arc<dyn PreparedCommandOptionalExecutor>,
             Arc<dyn bsmr_execute::execute::cache_uploader::UploadCache>,
         )> {
@@ -245,6 +245,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                     incremental_db_state: self.incremental_db_state.dupe(),
                     blocking_executor: self.blocking_executor.dupe(),
                     cache: cache.dupe(),
+                    remote_cas,
                 })
             };
             let uploader: Arc<dyn bsmr_execute::execute::cache_uploader::UploadCache> =
@@ -253,11 +254,10 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 } else {
                     Arc::new(LocalActionCacheUploader {
                         artifact_fs: artifact_fs.clone(),
-                        materializer: self.materializer.dupe(),
                         blocking_executor: self.blocking_executor.dupe(),
                         cache,
                     })
-            };
+                };
             Ok((checker, uploader))
         };
 
@@ -267,7 +267,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
             }
             let (action_cache_checker, cache_uploader) = match &self.backend {
                 LocalExecutionBackend::Namespace(_) | LocalExecutionBackend::Seatbelt(_) => {
-                    local_cache_new()?
+                    local_cache_new(None)?
                 }
                 LocalExecutionBackend::Firecracker(_) => (
                     Arc::new(NoOpCommandOptionalExecutor {})
@@ -327,7 +327,7 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 if self.strategy.ban_local() {
                     None
                 } else {
-                    let (action_cache_checker, cache_uploader) = local_cache_new()?;
+                    let (action_cache_checker, cache_uploader) = local_cache_new(None)?;
                     Some(CommandExecutorResponse {
                         executor: Arc::new(local_executor_new(local)),
                         platform: Default::default(),
@@ -479,7 +479,10 @@ impl HasCommandExecutor for CommandExecutorFactory {
                         _ => None,
                     };
 
-                let (local_cache_checker, local_cache_uploader) = local_cache_new()?;
+                let (local_cache_checker, local_cache_uploader) = local_cache_new(Some(
+                    self.re_use_case_override
+                        .unwrap_or(remote_options.re_use_case),
+                ))?;
                 let (action_cache_checker, remote_dep_file_cache_checker) =
                     if self.paranoid.is_some() {
                         (

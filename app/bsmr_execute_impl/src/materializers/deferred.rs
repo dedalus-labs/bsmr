@@ -684,6 +684,7 @@ impl DeferredMaterializerAccessor<DefaultIoHandler> {
         sqlite_state: Option<MaterializerState>,
         http_client: HttpClient,
         daemon_dispatcher: EventDispatcher,
+        local_cache: Arc<LocalActionCache>,
     ) -> bsmr_error::Result<Self> {
         let (high_priority_sender, high_priority_receiver) = mpsc::unbounded_channel();
         let (low_priority_sender, low_priority_receiver) = mpsc::unbounded_channel();
@@ -722,6 +723,7 @@ impl DeferredMaterializerAccessor<DefaultIoHandler> {
             re_client_manager,
             io_executor,
             http_client,
+            local_cache,
         ));
 
         let command_processor = {
