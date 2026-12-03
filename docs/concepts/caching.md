@@ -58,10 +58,13 @@ to relocate it. Every hit validates the complete object closure. An action
 result becomes visible only after all referenced objects are atomically
 published.
 
-After the daemon starts serving, Bessemer collects orphaned objects and oldest
-action results in the background when the stored files exceed the configured
-byte budget or an interrupted write remains. It also collects after commands
-whose publications exceed the budget. The default budget is ten percent of
+Collection records the cache size it leaves in `action-v1/usage`, and every
+command adds the bytes it published. After the daemon starts serving, Bessemer
+reads that record in the background and collects orphaned objects, interrupted
+writes and oldest action results when it exceeds the configured byte budget or
+no collection has recorded a size yet. It also collects after commands whose
+publications push the record past the budget. A failed background collection is
+reported as a warning on the next command. The default budget is ten percent of
 the backing disk, rounded down to 5 GiB and clamped between 10 and 100 GiB. Set
 `BSMR_LOCAL_CACHE_MAX_BYTES` to an exact byte count to override it. Collection
 locks the cache against concurrent reads and publications, removes action roots
