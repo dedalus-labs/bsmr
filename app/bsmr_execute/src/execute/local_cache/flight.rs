@@ -20,6 +20,15 @@ use super::io_error;
 use crate::execute::action_digest::ActionDigest;
 
 /// Returns a published result or ownership of the missing action.
+/// Whether a hit needs its output bytes in this cache.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LocalOutputBlobs {
+    /// Every output blob must be present, because nothing else can supply the bytes.
+    Required,
+    /// Missing output blobs are fetched from a remote CAS when something materializes them.
+    Optional,
+}
+
 pub enum LocalActionReservation {
     Hit {
         result: LocalActionResult,
@@ -45,13 +54,23 @@ impl LocalActionCache {
     pub fn try_reserve_action(
         &self,
         action: &ActionDigest,
+        output_blobs: LocalOutputBlobs,
     ) -> bsmr_error::Result<Option<LocalActionReservation>> {
         let Some(lease) = self.try_reserve_flight(action)? else {
             return Ok(None);
         };
         let _lock = CacheLock::shared(&self.root)?;
         let pin = self.pin_action_unlocked(action)?;
-        let reservation = match (self.action_result_unlocked(action)?, pin) {
+        let result = match self.action_result_unlocked(action)? {
+            Some(result)
+                if output_blobs == LocalOutputBlobs::Required
+                    && !self.has_output_blobs(&result)? =>
+            {
+                None
+            }
+            result => result,
+        };
+        let reservation = match (result, pin) {
             (Some(result), Some(pin)) => LocalActionReservation::Hit { result, pin },
             (None, _) => LocalActionReservation::Lease(lease),
             (Some(_), None) => {
@@ -153,6 +172,7 @@ mod tests {
     use super::LocalActionCache;
     use super::LocalActionReservation;
     use super::LocalActionResult;
+    use super::LocalOutputBlobs;
     use crate::digest_config::DigestConfig;
     use crate::execute::action_digest::ActionDigest;
 
@@ -164,17 +184,21 @@ mod tests {
             b"action",
             DigestConfig::testing_default().cas_digest_config(),
         );
-        let owner = cache.try_reserve_action(&action)?;
+        let owner = cache.try_reserve_action(&action, LocalOutputBlobs::Required)?;
         assert!(matches!(owner, Some(LocalActionReservation::Lease(_))));
-        assert!(cache.try_reserve_action(&action)?.is_none());
+        assert!(
+            cache
+                .try_reserve_action(&action, LocalOutputBlobs::Required)?
+                .is_none()
+        );
         drop(owner);
-        let next = cache.try_reserve_action(&action)?;
+        let next = cache.try_reserve_action(&action, LocalOutputBlobs::Required)?;
         assert!(matches!(next, Some(LocalActionReservation::Lease(_))));
         cache.publish_action_result(&action, &LocalActionResult::default())?;
         drop(next);
-        let hit = cache.try_reserve_action(&action)?;
+        let hit = cache.try_reserve_action(&action, LocalOutputBlobs::Required)?;
         assert!(matches!(hit, Some(LocalActionReservation::Hit { .. })));
-        let concurrent_hit = cache.try_reserve_action(&action)?;
+        let concurrent_hit = cache.try_reserve_action(&action, LocalOutputBlobs::Required)?;
         assert!(matches!(
             concurrent_hit,
             Some(LocalActionReservation::Hit { .. })
@@ -182,7 +206,7 @@ mod tests {
         drop(hit);
         drop(concurrent_hit);
         assert!(matches!(
-            cache.try_reserve_action(&action)?,
+            cache.try_reserve_action(&action, LocalOutputBlobs::Required)?,
             Some(LocalActionReservation::Hit { .. })
         ));
         Ok(())

@@ -570,6 +570,7 @@ impl DaemonState {
                 materializer_state,
                 http_client.dupe(),
                 daemon_dispatcher.dupe(),
+                local_action_cache.dupe(),
             )?;
 
             tracing::info!("Creating memory tracker...");
@@ -741,6 +742,7 @@ impl DaemonState {
         materializer_state: Option<MaterializerState>,
         http_client: HttpClient,
         daemon_dispatcher: EventDispatcher,
+        local_action_cache: Arc<LocalActionCache>,
     ) -> bsmr_error::Result<Arc<dyn Materializer>> {
         match materializations {
             MaterializationMethod::Deferred | MaterializationMethod::DeferredSkipFinalArtifacts => {
@@ -755,6 +757,7 @@ impl DaemonState {
                     materializer_state,
                     http_client,
                     daemon_dispatcher,
+                    local_action_cache,
                 )?))
             }
         }

@@ -43,6 +43,7 @@ mod lock;
 pub use flight::LocalActionLease;
 pub use flight::LocalActionPin;
 pub use flight::LocalActionReservation;
+pub use flight::LocalOutputBlobs;
 pub use inventory::LocalCacheCollection;
 pub use inventory::LocalCacheInventory;
 use lock::CacheLock;
@@ -317,7 +318,8 @@ impl LocalActionCache {
         Ok(LocalCachePolicy { max_bytes })
     }
 
-    /// Returns an action result only when every referenced CAS object exists.
+    /// Returns an action result when its trees and streams exist. Output file blobs are present
+    /// only for outputs that were materialized, so callers ask `has_blob` for each output.
     pub fn action_result(
         &self,
         action: &ActionDigest,
@@ -341,7 +343,7 @@ impl LocalActionCache {
                 path: path.clone(),
                 source,
             })?;
-        if self.has_complete_closure(&result)? {
+        if self.has_required_blobs(&result)? {
             touch(&path)?;
             Ok(Some(result))
         } else {
@@ -585,15 +587,55 @@ impl LocalActionCache {
         })
     }
 
-    fn has_complete_closure(&self, result: &LocalActionResult) -> bsmr_error::Result<bool> {
-        for digest in result
-            .output_files
-            .iter()
-            .map(|file| &file.digest)
-            .chain(result.stdout.iter())
-            .chain(result.stderr.iter())
-        {
-            if !validate_blob_path(&self.blob_path(digest), digest.size)? {
+    /// Reports whether one blob is present in the CAS.
+    pub fn has_blob(&self, digest: &LocalDigest) -> bsmr_error::Result<bool> {
+        validate_blob_path(&self.blob_path(digest), digest.size)
+    }
+
+    /// Reports whether every output file blob, including files inside output trees, is present.
+    pub(super) fn has_output_blobs(&self, result: &LocalActionResult) -> bsmr_error::Result<bool> {
+        for file in &result.output_files {
+            if !self.has_blob(&file.digest)? {
+                return Ok(false);
+            }
+        }
+        for directory in &result.output_directories {
+            let digest = &directory.tree_digest;
+            let Some(tree_bytes) = self.read_blob_unverified(digest)? else {
+                return Ok(false);
+            };
+            let tree = remote_execution::Tree::decode(tree_bytes.as_slice()).map_err(|source| {
+                LocalCacheError::DecodeTree {
+                    path: self.blob_path(digest),
+                    source,
+                }
+            })?;
+            for file in tree
+                .root
+                .iter()
+                .chain(tree.children.iter())
+                .flat_map(|directory| &directory.files)
+            {
+                let file = file
+                    .digest
+                    .as_ref()
+                    .ok_or(LocalCacheError::MissingFileDigest)?;
+                let file = LocalDigest {
+                    algorithm: digest.algorithm.clone(),
+                    hash: file.hash.clone(),
+                    size: file.size_bytes,
+                };
+                if !self.has_blob(&file)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn has_required_blobs(&self, result: &LocalActionResult) -> bsmr_error::Result<bool> {
+        for digest in result.stdout.iter().chain(result.stderr.iter()) {
+            if !self.has_blob(digest)? {
                 return Ok(false);
             }
         }
@@ -610,26 +652,6 @@ impl LocalActionCache {
             })?;
             if tree.root.is_none() {
                 return Err(LocalCacheError::MissingTreeRoot.into());
-            }
-            for file in tree
-                .root
-                .iter()
-                .chain(tree.children.iter())
-                .flat_map(|directory| &directory.files)
-            {
-                let digest = file
-                    .digest
-                    .as_ref()
-                    .ok_or(LocalCacheError::MissingFileDigest)?;
-                let digest = LocalDigest {
-                    algorithm: directory.tree_digest.algorithm.clone(),
-                    hash: digest.hash.clone(),
-                    size: digest.size_bytes,
-                };
-                if !validate_blob_path(&self.blob_path(&digest), digest.size)? {
-                    tracing::debug!(digest = ?digest, "local cache tree references a missing blob");
-                    return Ok(false);
-                }
             }
         }
         Ok(true)
@@ -1028,8 +1050,8 @@ mod tests {
             cache.inventory(digest_config)?,
             LocalCacheInventory {
                 action_results: 3,
-                complete_actions: 2,
-                incomplete_actions: 1,
+                complete_actions: 3,
+                incomplete_actions: 0,
                 blobs: 2,
                 reachable_blobs: 1,
                 orphan_blobs: 1,
@@ -1066,7 +1088,7 @@ mod tests {
         cache.publish_bytes(&output, b"cached output", digest_config)?;
         cache.publish_action_result(&action, &result)?;
         let reservation = cache
-            .try_reserve_action(&action)?
+            .try_reserve_action(&action, super::LocalOutputBlobs::Required)?
             .expect("action lock must be available");
         let (hit, pin) = match reservation {
             LocalActionReservation::Hit { result, pin } => (result, pin),
@@ -1254,7 +1276,11 @@ mod tests {
 
     #[test]
     fn invariant_collection_removes_incomplete_action_roots() -> bsmr_error::Result<()> {
-        let (_temporary, cache, digest_config, action, _output, result) = fixture();
+        let (_temporary, cache, digest_config, action, output, result) = fixture();
+        let result = LocalActionResult {
+            stdout: Some(LocalDigest::from_file(&output)),
+            ..result
+        };
         cache.publish_action_result(&action, &result)?;
 
         let collected = cache.collect(u64::MAX, false, digest_config)?;
@@ -1363,12 +1389,13 @@ mod tests {
     }
 
     #[test]
-    fn dangling_action_result_is_a_miss() -> bsmr_error::Result<()> {
-        let (_temporary, cache, _digest_config, action, _output, result) = fixture();
+    fn action_result_without_output_blobs_is_a_hit() -> bsmr_error::Result<()> {
+        let (_temporary, cache, _digest_config, action, output, result) = fixture();
 
         cache.publish_action_result(&action, &result)?;
 
-        assert!(cache.action_result(&action)?.is_none());
+        assert_eq!(cache.action_result(&action)?, Some(result));
+        assert!(!cache.has_blob(&LocalDigest::from_file(&output))?);
         Ok(())
     }
 
@@ -1421,7 +1448,7 @@ mod tests {
     }
 
     #[test]
-    fn directory_result_requires_its_complete_tree_closure() -> bsmr_error::Result<()> {
+    fn directory_result_requires_its_tree_but_not_its_files() -> bsmr_error::Result<()> {
         let (_temporary, cache, digest_config, action, _output, _result) = fixture();
         let file =
             TrackedFileDigest::from_content(b"nested output", digest_config.cas_digest_config());
@@ -1450,7 +1477,7 @@ mod tests {
         cache.publish_bytes(&tree_digest, &tree_bytes, digest_config)?;
         cache.publish_action_result(&action, &result)?;
 
-        assert_eq!(cache.action_result(&action)?, Some(result));
+        assert_eq!(cache.action_result(&action)?, Some(result.clone()));
 
         let poison =
             TrackedFileDigest::from_content(b"poison output", digest_config.cas_digest_config());
@@ -1476,6 +1503,10 @@ mod tests {
         fs::write(&tree_path, tree_bytes)?;
 
         fs::remove_file(cache.blob_path(&LocalDigest::from_file(&file)))?;
+        assert_eq!(cache.action_result(&action)?, Some(result));
+        assert!(!cache.has_blob(&LocalDigest::from_file(&file))?);
+
+        fs::remove_file(&tree_path)?;
         assert!(cache.action_result(&action)?.is_none());
         Ok(())
     }
