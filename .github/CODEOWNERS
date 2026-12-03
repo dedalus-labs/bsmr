@@ -1,4 +1,6 @@
-# Add ownership only when Dedalus maintains the entire directory.
+# Every change needs a maintainer's review. Later lines narrow ownership for paths
+# a maintainer owns directly; the last matching line wins.
+* @windsornguyen
 /.github/ @windsornguyen
 /ci/ @windsornguyen
 /app/bsmr/ @windsornguyen

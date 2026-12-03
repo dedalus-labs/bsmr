@@ -134,7 +134,9 @@ impl ConstraintUnsatisfiedReason {
             ConstraintUnsatisfiedReason::SqliteIdentity => {
                 bsmr_data::DaemonWasStartedReason::ConstraintMismatchSqliteIdentity
             }
-            ConstraintUnsatisfiedReason::Draining => bsmr_data::DaemonWasStartedReason::DaemonDraining,
+            ConstraintUnsatisfiedReason::Draining => {
+                bsmr_data::DaemonWasStartedReason::DaemonDraining
+            }
         }
     }
 }

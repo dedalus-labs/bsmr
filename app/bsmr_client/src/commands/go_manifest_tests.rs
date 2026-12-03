@@ -15,6 +15,7 @@ use crate::commands::go_graph::GoGraph;
 use crate::commands::go_manifest::GoManifestError;
 use crate::commands::go_manifest::SyncMode;
 use crate::commands::go_manifest::render_manifest;
+use crate::commands::go_manifest::render_manifests;
 use crate::commands::go_manifest::sync_manifests;
 
 /// Builds SDK metadata rooted at the provided temporary repository.
@@ -130,12 +131,9 @@ fn synchronizes_into_state_root_without_touching_project_tree() {
     // A clean tree with no prior state-root sync passes `--check`.
     let clean = sync_manifests(
         state.path(),
-        "root",
         "",
-        &graph,
-        &[],
-        false,
-        GoTarget::LinuxAmd64,
+        &render_manifests("root", &graph, &[], false, GoTarget::LinuxAmd64)
+            .expect("rendered manifests"),
         None,
         SyncMode::Check,
     )
@@ -144,12 +142,9 @@ fn synchronizes_into_state_root_without_touching_project_tree() {
 
     let first = sync_manifests(
         state.path(),
-        "root",
         "",
-        &graph,
-        &[],
-        false,
-        GoTarget::LinuxAmd64,
+        &render_manifests("root", &graph, &[], false, GoTarget::LinuxAmd64)
+            .expect("rendered manifests"),
         None,
         SyncMode::Write,
     )
@@ -162,12 +157,9 @@ fn synchronizes_into_state_root_without_touching_project_tree() {
 
     let checked = sync_manifests(
         state.path(),
-        "root",
         "",
-        &graph,
-        &[],
-        false,
-        GoTarget::LinuxAmd64,
+        &render_manifests("root", &graph, &[], false, GoTarget::LinuxAmd64)
+            .expect("rendered manifests"),
         None,
         SyncMode::Check,
     )
@@ -186,12 +178,15 @@ fn rejects_corrupt_manifest_index() {
 
     let error = sync_manifests(
         state.path(),
-        "root",
         "",
-        &graph(root.path()),
-        &[],
-        false,
-        GoTarget::LinuxAmd64,
+        &render_manifests(
+            "root",
+            &graph(root.path()),
+            &[],
+            false,
+            GoTarget::LinuxAmd64,
+        )
+        .expect("rendered manifests"),
         None,
         SyncMode::Write,
     )
@@ -213,12 +208,9 @@ fn invariant_empty_graph_retires_owned_manifests() {
     let sync = |graph: &GoGraph, mode| {
         sync_manifests(
             state.path(),
-            "root",
             "",
-            graph,
-            &[],
-            false,
-            GoTarget::LinuxAmd64,
+            &render_manifests("root", graph, &[], false, GoTarget::LinuxAmd64)
+                .expect("rendered manifests"),
             None,
             mode,
         )
@@ -265,36 +257,27 @@ fn synchronization_check_binds_the_selected_target() {
     let graph = graph(root.path());
     sync_manifests(
         state.path(),
-        "root",
         "",
-        &graph,
-        &[],
-        false,
-        GoTarget::LinuxArm64,
+        &render_manifests("root", &graph, &[], false, GoTarget::LinuxArm64)
+            .expect("rendered manifests"),
         None,
         SyncMode::Write,
     )
     .expect("arm64 synchronization");
     sync_manifests(
         state.path(),
-        "root",
         "",
-        &graph,
-        &[],
-        false,
-        GoTarget::LinuxArm64,
+        &render_manifests("root", &graph, &[], false, GoTarget::LinuxArm64)
+            .expect("rendered manifests"),
         None,
         SyncMode::Check,
     )
     .expect("same target is current");
     let error = sync_manifests(
         state.path(),
-        "root",
         "",
-        &graph,
-        &[],
-        false,
-        GoTarget::LinuxAmd64,
+        &render_manifests("root", &graph, &[], false, GoTarget::LinuxAmd64)
+            .expect("rendered manifests"),
         None,
         SyncMode::Check,
     )

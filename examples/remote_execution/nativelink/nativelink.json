@@ -26,6 +26,18 @@
           "noop": {}
         }
       }
+    },
+    {
+      "name": "CAS_VERIFIED_STORE",
+      "verify": {
+        "backend": {
+          "ref_store": {
+            "name": "CAS_MAIN_STORE"
+          }
+        },
+        "verify_size": true,
+        "verify_hash": true
+      }
     }
   ],
   "schedulers": [
@@ -73,7 +85,7 @@
         "cas": [
           {
             "instance_name": "main",
-            "cas_store": "CAS_MAIN_STORE"
+            "cas_store": "CAS_VERIFIED_STORE"
           }
         ],
         "ac": [
@@ -99,7 +111,7 @@
         ],
         "bytestream": {
           "cas_stores": {
-            "main": "CAS_MAIN_STORE"
+            "main": "CAS_VERIFIED_STORE"
           }
         }
       }

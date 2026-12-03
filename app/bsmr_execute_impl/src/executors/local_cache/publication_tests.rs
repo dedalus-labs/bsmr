@@ -97,9 +97,12 @@ fn publication_reads_finalized_outputs_with_command_paths() -> bsmr_error::Resul
                 &artifact_fs,
                 &cache,
                 digest_config,
+                true,
                 &outputs,
-                b"",
-                b"",
+                &StdStreamPair {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                },
                 &action,
             )?;
             let manifest = cache.action_result(&action)?.expect("published result");

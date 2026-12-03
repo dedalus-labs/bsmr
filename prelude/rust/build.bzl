@@ -723,6 +723,7 @@ def rust_compile(
             linker = compile_ctx.linker_with_pre_args
 
         rustc_cmd.add(cmd_args(linker, format = "-Clinker={}"))
+        rustc_cmd.add(compile_ctx.cxx_toolchain_info.linker_info.rustc_linker_flags)
 
     if toolchain_info.rust_target_path != None:
         emit_op.env["RUST_TARGET_PATH"] = toolchain_info.rust_target_path[DefaultInfo].default_outputs[0]

@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "bsmr"
-version = "0.0.18"
+version = "0.0.19"
 dependencies = [
  "bsmr_action_impl",
  "bsmr_analysis",

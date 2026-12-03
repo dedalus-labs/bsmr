@@ -13,6 +13,7 @@
 //! frontend-owned manifests.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
@@ -29,18 +30,28 @@ use bsmr_common::config::key::BsmrconfigKeyRef;
 use bsmr_common::go_manifests::go_manifests_directory;
 use bsmr_common::go_manifests::module_index_path;
 use bsmr_common::go_manifests::resolve_pattern_dir;
+use bsmr_common::go_manifests::shared_graph_path;
+use bsmr_common::go_modules::go_proxy_from_toolchain;
+use bsmr_common::go_modules::graph_digest;
 use bsmr_common::go_modules::inputs_fingerprint;
+use bsmr_common::go_modules::trees_digest;
+use bsmr_common::native_toolchains::enclosing_go_module;
 use bsmr_common::native_toolchains::go_sdk_metadata_directory;
 use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
+use bsmr_fs::paths::file_name::FileName;
 
 use crate::commands::go_graph::ExternalModuleContext;
 use crate::commands::go_graph::GoGraph;
+use crate::commands::go_manifest::SharedGraph;
 use crate::commands::go_manifest::SyncMode;
 use crate::commands::go_manifest::SyncReport;
 use crate::commands::go_manifest::index_matches_inputs;
+use crate::commands::go_manifest::load_shared_graph;
 use crate::commands::go_manifest::refuse_in_tree_manifests;
+use crate::commands::go_manifest::render_manifests;
+use crate::commands::go_manifest::store_shared_graph;
 use crate::commands::go_manifest::sync_manifests;
 use crate::commands::go_mod_cache;
 use crate::commands::go_toolchain;
@@ -217,7 +228,10 @@ async fn configure_toolchain(
     } else {
         let lock =
             go_toolchain::select_metadata(&go_sdk_metadata_directory()?, pinned.version()).await?;
-        go_toolchain::sdk_go(&materialize_sdk_archive(&module_dir, &[])?, &lock)?;
+        go_toolchain::sdk_go(
+            &materialize_sdk_archive(&module_dir, &[], ctx.isolation())?,
+            &lock,
+        )?;
         lock
     };
     bsmr_client_ctx::println!(
@@ -261,8 +275,35 @@ async fn sync_module(
     if cgo && target != host_target {
         return Err(GoCommandError::CrossCgoTarget.into());
     }
-    let sdk = materialize_sdk_archive(&root, config_args)?;
+    let sdk = materialize_sdk_archive(&root, config_args, ctx.isolation())?;
     let go = go_toolchain::sdk_go(&sdk, &lock)?;
+    let (cell_name, cell_root, module_rel) = module_cell_context(&root, project_root)?;
+    let scope = root
+        .strip_prefix(&cell_root)
+        .map_err(|_| GoCommandError::Io {
+            operation: "resolve module path within cell root",
+            path: root.clone(),
+            message: format!("not inside {}", cell_root.display()),
+        })?
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    let state_dir = go_manifests_directory(project_root.root())?;
+    let fingerprint = inputs_fingerprint(&root)?;
+    let settings = graph_settings(&go, lock.version(), &cell_name, &scope, tags, cgo, target)?;
+    let shared = shared_graph_path(&graph_digest(&root, &settings, &buildfile)?)?;
+    if mode == SyncMode::Write
+        && let Some(graph) = load_shared_graph(&shared)?
+        && reached_digest(&cell_root, &graph.reached, &buildfile)? == graph.reached_digest
+    {
+        let report = sync_manifests(
+            state_dir.as_path(),
+            &module_rel,
+            &graph.manifests,
+            Some(&fingerprint),
+            mode,
+        )?;
+        return Ok((graph.packages, report));
+    }
     let mut patterns = discover_patterns(&root)?;
     // Tool directives are part of the module's graph, so their packages are roots even
     // when they live only in the vendor tree or external modules that directory discovery skips.
@@ -301,16 +342,6 @@ async fn sync_module(
             &gomodcache,
         )?
     };
-    let (cell_name, cell_root, module_rel) = module_cell_context(&root, project_root)?;
-    let scope = root
-        .strip_prefix(&cell_root)
-        .map_err(|_| GoCommandError::Io {
-            operation: "resolve module path within cell root",
-            path: root.clone(),
-            message: format!("not inside {}", cell_root.display()),
-        })?
-        .to_string_lossy()
-        .replace(std::path::MAIN_SEPARATOR, "/");
     let ext_ctx = verified.as_ref().map(|c| ExternalModuleContext {
         module_scope: &scope,
         go_sum: &c.go_sum,
@@ -318,20 +349,83 @@ async fn sync_module(
     });
     let graph = GoGraph::from_go_list_with_modules(&output, &cell_root, "", ext_ctx.as_ref())?;
     refuse_in_tree_manifests(&cell_root, &buildfile, &graph)?;
-    let state_dir = go_manifests_directory(project_root.root())?;
-    let fingerprint = inputs_fingerprint(&root)?;
+    let rendered = render_manifests(&cell_name, &graph, tags, cgo, target)?;
     let report = sync_manifests(
         state_dir.as_path(),
-        &cell_name,
         &module_rel,
-        &graph,
-        tags,
-        cgo,
-        target,
+        &rendered,
         Some(&fingerprint),
         mode,
     )?;
+    if mode == SyncMode::Write
+        && let Some(reached) = reached_modules(&graph, &cell_root, Path::new(&scope))
+    {
+        let reached_digest = reached_digest(&cell_root, &reached, &buildfile)?;
+        store_shared_graph(
+            &shared,
+            &SharedGraph {
+                reached,
+                reached_digest,
+                packages: graph.total_packages(),
+                manifests: rendered,
+            },
+        )?;
+    }
     Ok((graph.total_packages(), report))
+}
+
+/// Returns the cell-relative roots of the other modules whose packages the graph reaches.
+///
+/// Returns `None` when a reached package belongs to no module below the cell root: its sources
+/// cannot be named among the shared graph's inputs, so the graph is not shared.
+fn reached_modules(graph: &GoGraph, cell_root: &Path, module: &Path) -> Option<Vec<PathBuf>> {
+    let mut reached = BTreeSet::new();
+    for package in graph.packages() {
+        let directory = package.relative_dir();
+        if directory.starts_with(module) {
+            continue;
+        }
+        let root = enclosing_go_module(&cell_root.join(directory), cell_root)?;
+        let relative = root
+            .strip_prefix(cell_root)
+            .expect("enclosing_go_module returns a directory at or below its stop directory");
+        reached.insert(relative.to_owned());
+    }
+    Some(reached.into_iter().collect())
+}
+
+/// Digests the reached module trees as they are in this checkout.
+fn reached_digest(
+    cell_root: &Path,
+    reached: &[PathBuf],
+    buildfile: &str,
+) -> bsmr_error::Result<String> {
+    let roots = reached
+        .iter()
+        .map(|relative| cell_root.join(relative))
+        .collect::<Vec<_>>();
+    Ok(trees_digest(&roots, buildfile)?)
+}
+
+/// Names every synchronization choice that shapes a module's manifests besides its files.
+///
+/// Module proxies appear in rendered archive URLs, so they are part of the graph's identity.
+fn graph_settings(
+    go: &Path,
+    go_version: &str,
+    cell_name: &str,
+    scope: &str,
+    tags: &[String],
+    cgo: bool,
+    target: GoTarget,
+) -> bsmr_error::Result<String> {
+    let proxies = go_proxy_from_toolchain(go)?;
+    Ok(format!(
+        "go={go_version}\ncell={cell_name}\nscope={scope}\ntags={}\ncgo={cgo}\ntarget={}\nproxies={}",
+        tags.join(","),
+        target.constraints().join(","),
+        proxies.join(","),
+    ))
 }
 
 /// Synchronizes the SDK graph into frontend-owned build manifests in the state root.
@@ -646,14 +740,20 @@ fn run_go_list(
 /// Materializes the locked official archive, which the build verifies against the lock.
 ///
 /// The child build runs in the module, whose `go.mod` pin selects the SDK, with the parent
-/// command's `config_args`, so it resolves the same daemon startup config and reuses the daemon
-/// the parent is connected to.
-fn materialize_sdk_archive(root: &Path, config_args: &[String]) -> Result<PathBuf, GoCommandError> {
+/// command's `isolation` and `config_args`, so it resolves the same daemon startup config and
+/// reuses the daemon the parent is connected to.
+fn materialize_sdk_archive(
+    root: &Path,
+    config_args: &[String],
+    isolation: &FileName,
+) -> Result<PathBuf, GoCommandError> {
     let executable =
         std::env::current_exe().map_err(|error| GoCommandError::CurrentExecutable {
             message: error.to_string(),
         })?;
     let output = Command::new(&executable)
+        .arg("--isolation-dir")
+        .arg(isolation.as_str())
         .args([
             "build",
             "toolchains//:go_sdk_archive",

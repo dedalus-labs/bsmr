@@ -113,13 +113,10 @@ impl LocalActionCache {
             paths: HashSet::new(),
             complete: true,
         };
-        for digest in result
-            .output_files
-            .iter()
-            .map(|file| &file.digest)
-            .chain(result.stdout.iter())
-            .chain(result.stderr.iter())
-        {
+        for file in &result.output_files {
+            self.add_output_blob(&file.digest, digest_config, &mut closure)?;
+        }
+        for digest in result.stdout.iter().chain(result.stderr.iter()) {
             self.add_blob(digest, digest_config, &mut closure)?;
         }
         for directory in &result.output_directories {
@@ -138,7 +135,22 @@ impl LocalActionCache {
         digest.to_file_digest(digest_config)?;
         let path = self.blob_path(digest);
         closure.paths.insert(path.clone());
+        // A hard-linked restoration's executable copy lives exactly as long as its object.
+        closure.paths.insert(self.executable_blob_path(digest));
         closure.complete &= validate_blob_path(&path, digest.size)?;
+        Ok(())
+    }
+
+    /// Adds one output file reference. Output bytes are stored only once materialized, so a
+    /// missing output blob keeps the result usable.
+    fn add_output_blob(
+        &self,
+        digest: &LocalDigest,
+        digest_config: DigestConfig,
+        closure: &mut ResultClosure,
+    ) -> bsmr_error::Result<()> {
+        digest.to_file_digest(digest_config)?;
+        closure.paths.insert(self.blob_path(digest));
         Ok(())
     }
 
@@ -172,7 +184,7 @@ impl LocalActionCache {
                 .digest
                 .as_ref()
                 .ok_or(LocalCacheError::MissingFileDigest)?;
-            self.add_blob(
+            self.add_output_blob(
                 &LocalDigest {
                     algorithm: digest.algorithm.clone(),
                     hash: file.hash.clone(),
@@ -184,6 +196,15 @@ impl LocalActionCache {
         }
         Ok(())
     }
+}
+
+/// Sums the sizes of the action results and objects stored under `root`.
+pub(super) fn stored_bytes(root: &Path) -> bsmr_error::Result<u64> {
+    Ok(cache_entries(&root.join("ac"))?
+        .into_iter()
+        .chain(cache_entries(&root.join("cas"))?)
+        .map(|entry| entry.bytes)
+        .sum())
 }
 
 /// Lists immutable cache entries while excluding interrupted temporary writes.

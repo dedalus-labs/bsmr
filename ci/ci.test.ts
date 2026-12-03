@@ -162,6 +162,8 @@ test("Rust affected paths fail closed", () => {
 	assert.equal(rustAffected(["README.md", ".github/CODEOWNERS"]), false);
 	assert.equal(rustAffected(["docs/users/getting_started.md", "mkdocs.yml"]), false);
 	assert.equal(rustAffected([".agents/skills/release/SKILL.md"]), false);
+	assert.equal(rustAffected(["VOUCHED.td", ".github/ISSUE_TEMPLATE/vouch_request.yml"]), false);
+	assert.equal(rustAffected(["VOUCHED.td", "app/bsmr/src/main.rs"]), true);
 	assert.equal(rustAffected(["docs/mkdocs.yml", "app/.agents/notes.md"]), true);
 	assert.equal(rustAffected(["Cargo.lock"]), true);
 	assert.equal(rustAffected(["app/bsmr/src/main.rs"]), true);

@@ -181,29 +181,6 @@ fn probe_host_bwrap() -> bsmr_error::Result<HostRuntime> {
         }
     }
 
-    // Bind verified alternative linkers on PATH read-only under /bsmr-host-tools without exposing HOME.
-    let mut host_tools = false;
-    if let Some(path_env) = std::env::var_os("PATH") {
-        let dirs: Vec<PathBuf> = std::env::split_paths(&path_env).collect();
-        for tool in ["ld.wild", "wild", "ld.mold", "mold", "ld.lld"] {
-            if let Some(found) = dirs.iter().map(|d| d.join(tool)).find(|p| p.is_file()) {
-                let canonical = fs::canonicalize(&found)?;
-                if !canonical.starts_with("/usr/") && !canonical.starts_with("/bin/") {
-                    if !host_tools {
-                        mounts.extend(["--dir", "/bsmr-host-tools"].map(OsString::from));
-                        host_tools = true;
-                    }
-                    mounts.extend([
-                        "--ro-bind".into(),
-                        canonical.clone().into(),
-                        format!("/bsmr-host-tools/{tool}").into(),
-                    ]);
-                    hasher.update(tool.as_bytes());
-                    hasher.update(&fs::read(&canonical)?);
-                }
-            }
-        }
-    }
     let digest = hasher.finalize().raw_digest().to_string();
 
     let mut base = [
@@ -424,7 +401,7 @@ impl NamespaceExecutor {
         }
         let default_path = match &self.runtime {
             NamespaceRuntime::Pinned(_) => "/usr/bin:/bin",
-            NamespaceRuntime::Host(_) => "/bsmr-host-tools:/usr/local/bin:/usr/bin:/bin",
+            NamespaceRuntime::Host(_) => "/usr/local/bin:/usr/bin:/bin",
         };
         for (name, value) in [
             ("PATH", default_path),

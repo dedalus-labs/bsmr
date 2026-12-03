@@ -181,6 +181,11 @@ fn prepare_uri(uri: Uri, tls: bool) -> anyhow::Result<Uri> {
     Ok(Uri::from_parts(parts)?)
 }
 
+/// Flow-control window for one HTTP/2 stream, such as one ByteStream read.
+const STREAM_WINDOW_BYTES: u32 = 16 << 20;
+/// Flow-control window shared by every stream on one connection.
+const CONNECTION_WINDOW_BYTES: u32 = 64 << 20;
+
 /// Create a configured endpoint for the given address. The endpoint can be
 /// reused to create multiple channels without re-processing TLS config.
 fn create_endpoint(
@@ -205,6 +210,12 @@ fn create_endpoint(
             config.grpc_keepalive_timeout_secs.unwrap_or(10),
         ))
         .keep_alive_while_idle(config.grpc_keepalive_while_idle.unwrap_or(true));
+
+    // A stream moves at most one flow-control window per round trip. hyper's 2 MiB default caps a
+    // cache download near 100 MB/s at 20 ms; 16 MiB keeps that ceiling above 100 MB/s to 160 ms.
+    endpoint = endpoint
+        .initial_stream_window_size(STREAM_WINDOW_BYTES)
+        .initial_connection_window_size(CONNECTION_WINDOW_BYTES);
 
     Ok(endpoint)
 }

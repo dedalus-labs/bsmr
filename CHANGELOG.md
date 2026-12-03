@@ -9,6 +9,30 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.19](https://github.com/dedalus-labs/bsmr/compare/v0.0.18...v0.0.19) (2026-12-03)
+
+
+### Features
+
+* **cache:** restore local cache hits as read-only hard links ([#630](https://github.com/dedalus-labs/bsmr/issues/630)) ([597a029](https://github.com/dedalus-labs/bsmr/commit/597a02974bb442ee2f1f1a89e68c35ac1a13c49a))
+* **rust:** link Cargo's -fuse-ld choice with the pinned linker ([#625](https://github.com/dedalus-labs/bsmr/issues/625)) ([73ce503](https://github.com/dedalus-labs/bsmr/commit/73ce503fe81ec58f53a75abf07bd003dbdbbf439))
+* **toolchains:** pin one linker per kind of link ([#622](https://github.com/dedalus-labs/bsmr/issues/622)) ([9b88969](https://github.com/dedalus-labs/bsmr/commit/9b8896909ab232704ea4f20983ec3fe601765d2f))
+
+
+### Bug Fixes
+
+* **cache:** layer the local action cache under remote-enabled executors ([#613](https://github.com/dedalus-labs/bsmr/issues/613)) ([0587ef7](https://github.com/dedalus-labs/bsmr/commit/0587ef767c3061fbbc56c14ff008090864bc5862))
+* **cache:** record remote results in the local action cache without their bytes ([#623](https://github.com/dedalus-labs/bsmr/issues/623)) ([ee808cb](https://github.com/dedalus-labs/bsmr/commit/ee808cb80c3e3ef270f536387a95479ded929424))
+* **go:** build the SDK archive on the invoking command's daemon ([#631](https://github.com/dedalus-labs/bsmr/issues/631)) ([5671d13](https://github.com/dedalus-labs/bsmr/commit/5671d1342d0929ef591c9eb90d5b13f60160b912))
+* **re:** size HTTP/2 windows for remote cache downloads ([#645](https://github.com/dedalus-labs/bsmr/issues/645)) ([d5bfed1](https://github.com/dedalus-labs/bsmr/commit/d5bfed1bccb1260153c946926f490c1df824c57f))
+* **re:** upload outputs from their content-hash path ([#621](https://github.com/dedalus-labs/bsmr/issues/621)) ([1f42aab](https://github.com/dedalus-labs/bsmr/commit/1f42aab4a4262c6d67157e2bf1097509e5734020))
+
+
+### Performance Improvements
+
+* **daemon:** collect shared state after the daemon starts serving ([#636](https://github.com/dedalus-labs/bsmr/issues/636)) ([810fe5d](https://github.com/dedalus-labs/bsmr/commit/810fe5da82324efd2fcfb3dad40626b191a23f2b))
+* **go:** share synchronized module graphs across checkouts ([#617](https://github.com/dedalus-labs/bsmr/issues/617)) ([9d851a9](https://github.com/dedalus-labs/bsmr/commit/9d851a9d40b217a92374d485342fa6113aa18ec0))
+
 ## [0.0.18](https://github.com/dedalus-labs/bsmr/compare/v0.0.17...v0.0.18) (2026-12-02)
 
 

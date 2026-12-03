@@ -20,6 +20,8 @@ use std::path::PathBuf;
 use bsmr_common::go_manifests::bump_stamp;
 use bsmr_common::go_manifests::manifest_path;
 use bsmr_common::go_manifests::module_index_path;
+use serde::Deserialize;
+use serde::Serialize;
 
 use crate::commands::go::GoTarget;
 use crate::commands::go_graph::ExternalGoModule;
@@ -36,6 +38,22 @@ pub(crate) enum SyncMode {
     Write,
     /// Report drift without mutating manifests or the ownership index.
     Check,
+}
+
+/// Rendered manifest contents keyed by their path relative to the state root.
+pub(crate) type RenderedManifests = BTreeMap<PathBuf, String>;
+
+/// One module graph's rendered manifests, shared by every checkout of the same module content.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct SharedGraph {
+    /// Cell-relative roots of the other repository modules whose packages the graph reaches,
+    /// such as local `replace` targets. Their content is outside the graph's key.
+    pub(crate) reached: Vec<PathBuf>,
+    /// Digest of the `reached` module trees when the graph was rendered.
+    pub(crate) reached_digest: String,
+    /// Counts the graph's repo-local and external packages, which synchronization reports.
+    pub(crate) packages: usize,
+    pub(crate) manifests: RenderedManifests,
 }
 
 /// Counts material changes made by one synchronization.
@@ -80,6 +98,10 @@ pub(crate) enum GoManifestError {
     Stale(String),
     #[error("generated Go manifest index contains unsafe path `{0}`")]
     UnsafeIndexPath(String),
+    #[error(
+        "shared Go graph `{path:?}` is unreadable: {message}; delete it and run the command again"
+    )]
+    SharedGraph { path: PathBuf, message: String },
 }
 
 /// Renders one repository-local package as ordinary Bessemer Go rules.
@@ -130,17 +152,15 @@ pub(crate) fn refuse_in_tree_manifests(
 /// Synchronizes all generated manifests and their per-module index inside `state_dir`.
 pub(crate) fn sync_manifests(
     state_dir: &Path,
-    cell_name: &str,
     module_rel: &str,
-    graph: &GoGraph,
-    build_tags: &[String],
-    cgo_enabled: bool,
-    target: GoTarget,
+    rendered: &RenderedManifests,
     inputs_fingerprint: Option<&str>,
     mode: SyncMode,
 ) -> Result<SyncReport, GoManifestError> {
-    let expected =
-        expected_manifests(state_dir, cell_name, graph, build_tags, cgo_enabled, target)?;
+    let expected = rendered
+        .iter()
+        .map(|(relative, content)| (state_dir.join(relative), content.clone()))
+        .collect::<BTreeMap<_, _>>();
     let index_path = module_index_path(state_dir, module_rel);
     if mode == SyncMode::Check && !index_path.exists() {
         return Ok(SyncReport {
@@ -154,7 +174,7 @@ pub(crate) fn sync_manifests(
         .cloned()
         .collect::<BTreeSet<_>>();
     if mode == SyncMode::Check {
-        return check_manifests(state_dir, cell_name, &expected, &previous, &stale);
+        return check_manifests(state_dir, &expected, &previous, &stale);
     }
     let written = write_changed(&expected)?;
     let removed = remove_stale(&stale)?;
@@ -177,25 +197,24 @@ pub(crate) fn index_matches_inputs(
         && lines.next() == Some(format!("{INPUTS_PREFIX}{fingerprint}").as_str()))
 }
 
-/// Renders every package and keys it by its state-root manifest path.
-fn expected_manifests(
-    state_dir: &Path,
+/// Renders every package and keys it by its manifest path relative to the state root.
+pub(crate) fn render_manifests(
     cell_name: &str,
     graph: &GoGraph,
     build_tags: &[String],
     cgo_enabled: bool,
     target: GoTarget,
-) -> Result<BTreeMap<PathBuf, String>, GoManifestError> {
+) -> Result<RenderedManifests, GoManifestError> {
     let mut expected = BTreeMap::new();
     for package in graph.packages() {
-        let path = manifest_path(state_dir, cell_name, package.relative_dir());
+        let path = manifest_path(Path::new(""), cell_name, package.relative_dir());
         expected.insert(
             path,
             render_manifest(package, build_tags, cgo_enabled, target)?,
         );
     }
     for module in graph.external_modules() {
-        let path = manifest_path(state_dir, cell_name, &module.relative_dir);
+        let path = manifest_path(Path::new(""), cell_name, &module.relative_dir);
         expected.insert(
             path,
             render_external_module_manifest(module, build_tags, cgo_enabled, target)?,
@@ -256,15 +275,18 @@ fn render_external_module_manifest(
 /// Validates previously synced state-root manifests without mutating disk.
 fn check_manifests(
     state_dir: &Path,
-    cell_name: &str,
     expected: &BTreeMap<PathBuf, String>,
     previous: &BTreeSet<PathBuf>,
     stale: &BTreeSet<PathBuf>,
 ) -> Result<SyncReport, GoManifestError> {
-    let cell_prefix = state_dir.join("manifests").join(cell_name);
+    // Every manifest lives at `manifests/<cell>/<package>/`, so drift names the package path.
+    let manifests = state_dir.join("manifests");
     let display = |path: &Path| {
-        path.strip_prefix(&cell_prefix)
+        path.strip_prefix(&manifests)
             .unwrap_or(path)
+            .components()
+            .skip(1)
+            .collect::<PathBuf>()
             .display()
             .to_string()
     };
@@ -334,17 +356,50 @@ fn read_index(path: &Path, state_dir: &Path) -> Result<BTreeSet<PathBuf>, GoMani
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(|line| {
             let rel = PathBuf::from(line);
-            if rel.is_absolute()
-                || rel
-                    .components()
-                    .any(|part| matches!(part, std::path::Component::ParentDir))
-            {
-                Err(GoManifestError::UnsafeIndexPath(line.to_owned()))
-            } else {
-                Ok(state_dir.join(rel))
-            }
+            require_state_relative(&rel)?;
+            Ok(state_dir.join(rel))
         })
         .collect()
+}
+
+/// Fails unless `path` stays inside the state root it is joined to.
+fn require_state_relative(path: &Path) -> Result<(), GoManifestError> {
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(GoManifestError::UnsafeIndexPath(path.display().to_string()));
+    }
+    Ok(())
+}
+
+/// Reads the graph another checkout rendered for identical module content, if one exists.
+pub(crate) fn load_shared_graph(path: &Path) -> Result<Option<SharedGraph>, GoManifestError> {
+    let Some(content) = read_optional(path)? else {
+        return Ok(None);
+    };
+    let graph: SharedGraph =
+        serde_json::from_str(&content).map_err(|error| GoManifestError::SharedGraph {
+            path: path.to_owned(),
+            message: error.to_string(),
+        })?;
+    for relative in graph.manifests.keys().chain(&graph.reached) {
+        require_state_relative(relative)?;
+    }
+    Ok(Some(graph))
+}
+
+/// Publishes a rendered graph for every checkout of the same module content.
+pub(crate) fn store_shared_graph(path: &Path, graph: &SharedGraph) -> Result<(), GoManifestError> {
+    let parent = path.parent().ok_or_else(|| GoManifestError::Write {
+        path: path.to_owned(),
+        message: "shared graph path has no parent".to_owned(),
+    })?;
+    fs::create_dir_all(parent).map_err(|error| write_error(path, error))?;
+    let bytes =
+        serde_json::to_vec(graph).map_err(|error| GoManifestError::Serialize(error.to_string()))?;
+    atomic_write(path, &bytes)
 }
 
 /// Writes the state-root-relative ownership index in sorted order.

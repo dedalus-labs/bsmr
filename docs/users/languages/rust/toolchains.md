@@ -129,25 +129,47 @@ logic to Rust rules. Compatibility, panic strategy, standard-library support,
 and target coverage remain properties of the selected backend and compiler
 version.
 
-## Experimental Linkers
+## Linkers
 
-Rust linking uses the configured C++ linker toolchain. Alternative linkers can
-therefore be evaluated without changing Rust rules. [Wild](https://github.com/davidlattimore/wild)
-is a potential experimental Linux linker backend:
+Native Rust and C++ toolchains link with one pinned linker, chosen from the kind of link the
+target needs. The linker binary is a verified release archive, so it is an input of every link
+action and a different linker never reuses a cached binary. Bessemer never looks for a linker
+on `PATH`.
 
-```python
-load("@prelude//toolchains:cxx.bzl", "system_cxx_toolchain")
+| Kind | Default | Also available |
+| --- | --- | --- |
+| `linux_elf` | mold 3.0.0 | wild 0.11.0, lld 23.1.7 |
+| `linux_elf_scripted` | lld 23.1.7 | |
+| `linux_wasm` | wasm-ld 23.1.7 | |
+| `macos_macho` | Apple ld from the Xcode SDK | |
 
-system_cxx_toolchain(
-    name = "cxx",
-    linker = "wild",
-    visibility = ["PUBLIC"],
-)
+Override a kind in `.bsmr`:
+
+```ini
+[linker]
+linux_elf = wild
 ```
 
-Wild is not a default or correctness-equivalent linker in Bessemer. In an
-AArch64 Linux evaluation against mold 2.41.0 on Dedalus `dm-host-agent`, Wild
-0.10.0 produced a smaller binary and lower median link latency, but Wild's own
-`linker-diff` correctness comparison did not pass. Projects that opt in must pin
-the Wild binary, run workload-specific correctness tests, and fail if it is
-unavailable; Bessemer does not fall back to another linker.
+An unknown backend, or a backend that cannot link that kind, fails when the toolchains load, with an
+error that names both.
+
+### Why these defaults
+
+The `bsmr` binary itself, linked from identical inputs on 128-core x86_64 Linux, with the output
+deleted before each run, median of 9:
+
+| Linker | Link time | Output size |
+| --- | --- | --- |
+| wild 0.11.0 | 156 ms | 478 MiB |
+| mold 3.0.0 | 320 ms | 708 MiB |
+| lld 23.1.7 | 1,247 ms | 488 MiB |
+
+Wild is fastest, but Wild's own `linker-diff` comparison against lld and mold fails on the same
+link: 1.33 million relocation differences, including 75 thread-local `R_X86_64_TPOFF32`
+relocations and 26 missing debug-info units. mold is therefore the default and wild stays
+available by override. mold's larger output is a larger symbol and string table. Its `.text`
+section matches lld's within 0.1%.
+
+`linux_elf_scripted` exists because mold 3.0 rejects `OUTPUT_ARCH` and `SECTIONS` and wild 0.11
+rejects `AT(ADDR(...))` and the `elf_i386` emulation, all of which the Linux kernel's linker
+scripts use. lld links and boots the kernel, with a final `vmlinux` link 24% faster than GNU ld.

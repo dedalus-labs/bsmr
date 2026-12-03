@@ -60,6 +60,8 @@ LinkerInfo = provider(
         "link_ordering": provider_field(typing.Any, default = None),  # LinkOrdering
         "linker": provider_field(typing.Any, default = None),
         "linker_flags": provider_field(typing.Any, default = None),
+        # rustc flags that keep rustc from replacing the pinned linker with its own.
+        "rustc_linker_flags": provider_field(list[str], default = []),
         "executable_linker_flags": provider_field(typing.Any, default = []),
         "binary_linker_flags": provider_field(typing.Any, default = []),
         "link_metadata_flag": provider_field(str | None, default = None),

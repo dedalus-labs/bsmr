@@ -15,6 +15,7 @@ use std::process::Command;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use serde::Deserialize;
 use sha2::Digest;
 use sha2::Sha256;
@@ -409,6 +410,85 @@ pub fn inputs_fingerprint(root: &Path) -> Result<String, GoModuleError> {
         }
     }
     Ok(hex::encode(hasher.finalize()))
+}
+
+/// File extensions whose contents `go list` reads for package clauses, imports and build
+/// constraints. Every other file reaches the graph only by name, through `//go:embed`.
+const GO_SOURCE_EXTENSIONS: &[&str] = &[
+    "go", "c", "cc", "cpp", "cxx", "m", "s", "S", "sx", "h", "hh", "hpp", "hxx", "f", "F", "for",
+    "f90", "swig", "swigcxx",
+];
+
+/// Computes a digest of everything that determines a module's package graph, independent of
+/// the directory the module is checked out in.
+///
+/// `settings` names the synchronization choices that also shape the graph. Build files named
+/// `buildfile` are hashed by content because a generated one left in the tree fails
+/// synchronization. Nested modules stay in the digest because workspaces and local
+/// replacements can use them. Go never embeds from `.git`, and Bessemer output trees are not
+/// sources, so both are skipped.
+pub fn graph_digest(root: &Path, settings: &str, buildfile: &str) -> Result<String, GoModuleError> {
+    let mut hasher = Sha256::new();
+    hasher.update(settings.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(inputs_fingerprint(root)?.as_bytes());
+    hash_tree(&mut hasher, root, buildfile)?;
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Computes a digest of the module trees under `roots`, hashed as [`graph_digest`] hashes one.
+pub fn trees_digest(roots: &[PathBuf], buildfile: &str) -> Result<String, GoModuleError> {
+    let mut hasher = Sha256::new();
+    for root in roots {
+        hash_tree(&mut hasher, root, buildfile)?;
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Hashes every entry's name and type in depth-first order, plus the contents of sources and
+/// build files. Each directory's entries are closed by a marker, so the nesting is unambiguous.
+fn hash_tree(hasher: &mut Sha256, directory: &Path, buildfile: &str) -> Result<(), GoModuleError> {
+    let mut entries = fs::read_dir(directory)
+        .and_then(|entries| entries.collect::<std::io::Result<Vec<_>>>())
+        .map_err(|error| io_err("read Go module directory", directory, error))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let file_type = entry
+            .file_type()
+            .map_err(|error| io_err("inspect Go module entry", &path, error))?;
+        let name = entry.file_name();
+        if file_type.is_dir() && (name == ".git" || name == BSMR_OUTPUT_ROOT) {
+            continue;
+        }
+        hasher.update(name.as_encoded_bytes());
+        hasher.update([0u8]);
+        if file_type.is_dir() {
+            hasher.update(b"d");
+            hash_tree(hasher, &path, buildfile)?;
+        } else if file_type.is_symlink() {
+            let target = fs::read_link(&path)
+                .map_err(|error| io_err("read Go module symlink", &path, error))?;
+            hasher.update(b"l");
+            hasher.update(target.as_os_str().as_encoded_bytes());
+            hasher.update([0u8]);
+        } else if name == buildfile
+            || path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| GO_SOURCE_EXTENSIONS.contains(&extension))
+        {
+            let bytes =
+                fs::read(&path).map_err(|error| io_err("read Go module input", &path, error))?;
+            hasher.update(b"s");
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(&bytes);
+        } else {
+            hasher.update(b"f");
+        }
+    }
+    hasher.update([0xffu8]);
+    Ok(())
 }
 
 /// Converts a `file://` Go proxy URL to its local filesystem path.

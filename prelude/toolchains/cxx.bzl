@@ -35,6 +35,7 @@ load("@prelude//decls:common.bzl", "bsmr")
 load("@prelude//linking:link_info.bzl", "LinkOrdering", "LinkStyle")
 load("@prelude//linking:lto.bzl", "LtoMode")
 load("@prelude//os_lookup:defs.bzl", "Os", "OsLookup")
+load("@prelude//toolchains:linkers.bzl", "PinnedLinkerInfo")
 
 CxxToolsInfo = provider(
     fields = {
@@ -105,14 +106,26 @@ def _system_cxx_toolchain_impl(ctx: AnalysisContext):
 def _cxx_tools_info_toolchain_impl(ctx: AnalysisContext):
     return _cxx_toolchain_from_cxx_tools_info(ctx, ctx.attrs.cxx_tools_info[CxxToolsInfo])
 
-def default_linker_flags(os: Os, linker: typing.Any) -> list[str]:
-    """Returns platform defaults that apply to the selected linker driver."""
+# The object format a pinned linker must produce for each target OS.
+_LINK_FORMATS = {"linux": "elf", "macos": "macho"}
+
+# Targets where rustc links through its bundled rust-lld, which outranks a `-B` linker.
+_RUST_LLD_TARGETS = [("linux", "x86_64")]
+
+def default_linker_flags(os: Os, linker: typing.Any, pinned: PinnedLinkerInfo | None = None) -> list[typing.Any]:
+    """Returns the flags that make the selected linker driver run the pinned linker."""
+    if pinned:
+        format = _LINK_FORMATS.get(os.value)
+        if format not in pinned.formats:
+            fail("linker `{}` cannot link {} for {}; it links {}".format(pinned.backend, format, os.value, pinned.formats))
+        return [] if pinned.directory == None else [cmd_args(pinned.directory, format = "-B{}")]
     return ["-fuse-ld=lld"] if os == Os("linux") and linker in ["clang", "clang++"] else []
 
 def _cxx_toolchain_from_cxx_tools_info(ctx: AnalysisContext, cxx_tools_info: CxxToolsInfo, target_name = "x86_64"):
     os = ctx.attrs._target_os_type[OsLookup].os
     archiver_supports_argfiles = os != Os("macos")
-    additional_linker_flags = default_linker_flags(os, cxx_tools_info.linker)
+    pinned = ctx.attrs.pinned_linker[PinnedLinkerInfo] if ctx.attrs.pinned_linker else None
+    additional_linker_flags = default_linker_flags(os, cxx_tools_info.linker, pinned)
 
     linker_type = cxx_tools_info.linker_type
     if os == Os("windows"):
@@ -163,6 +176,7 @@ def _cxx_toolchain_from_cxx_tools_info(ctx: AnalysisContext, cxx_tools_info: Cxx
             linker_info = LinkerInfo(
                 linker = _run_info(cxx_tools_info.linker),
                 linker_flags = additional_linker_flags + ctx.attrs.link_flags,
+                rustc_linker_flags = ["-Clinker-features=-lld"] if pinned and pinned.directory and (os.value, ctx.attrs._target_os_type[OsLookup].cpu) in _RUST_LLD_TARGETS else [],
                 post_linker_flags = ctx.attrs.post_link_flags,
                 archiver = _run_info(cxx_tools_info.archiver),
                 archiver_type = cxx_tools_info.archiver_type,
@@ -266,6 +280,7 @@ system_cxx_toolchain = rule(
         "link_flags": attrs.list(attrs.arg(), default = []),
         "link_ordering": attrs.option(attrs.enum(LinkOrdering.values()), default = None),
         "link_style": attrs.string(default = "shared"),
+        "pinned_linker": attrs.option(attrs.exec_dep(providers = [PinnedLinkerInfo]), default = None),
         "linker": attrs.option(attrs.string(), default = None),
         "post_link_flags": attrs.list(attrs.arg(), default = []),
         "rc_compiler": attrs.option(attrs.string(), default = None),
@@ -304,6 +319,7 @@ cxx_tools_info_toolchain = rule(
             The default value of the `link_style` attribute for rules that use this toolchain.
             """,
         ),
+        "pinned_linker": attrs.option(attrs.exec_dep(providers = [PinnedLinkerInfo]), default = None),
         "post_link_flags": attrs.list(attrs.arg(), default = []),
         "rc_flags": attrs.list(attrs.arg(), default = []),
         "supports_content_based_paths": attrs.bool(default = False),

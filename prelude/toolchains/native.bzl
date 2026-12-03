@@ -9,6 +9,7 @@ load("@prelude//:prelude.bzl", "native")
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load("@prelude//toolchains:cxx.bzl", "system_cxx_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
+load("@prelude//toolchains:linkers.bzl", "default_pinned_linker", "pinned_linkers")
 load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain", "system_python_toolchain", "system_python_wheel_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
 load("@prelude//toolchains:rust.bzl", "system_rust_toolchain")
@@ -19,7 +20,8 @@ load("@prelude//toolchains/go:system_go_toolchain.bzl", "system_go_toolchain")
 def native_tools(python_bootstrap: bool = True):
     """Declare the local bootstrap tools used by native frontends and custom recipes."""
     cxx = {"compiler": "gcc", "cxx_compiler": "g++", "compiler_type": "gcc", "linker": "g++"} if host_info().os.is_linux else {}
-    system_cxx_toolchain(name = "cxx", visibility = ["PUBLIC"], **cxx)
+    pinned_linkers()
+    system_cxx_toolchain(name = "cxx", pinned_linker = default_pinned_linker(), visibility = ["PUBLIC"], **cxx)
     if python_bootstrap:
         system_python_bootstrap_toolchain(name = "python_bootstrap", visibility = ["PUBLIC"])
     system_genrule_toolchain(name = "genrule", visibility = ["PUBLIC"])

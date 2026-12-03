@@ -281,3 +281,36 @@ def test_rejected_requests_and_workspace_pin(project: Project, tmp_path: Path) -
     finally:
         oci.succeed("kill")
     assert res.returncode != 0 and "is missing or invalid" in res.stderr
+
+
+def test_identical_module_content_shares_one_graph(
+    project: Project, tmp_path: Path
+) -> None:
+    """A second checkout of identical module content reuses the first checkout's graph.
+
+    Witness: the shared graph's package count is rewritten after the first sync, and the copy
+    reports that count, so it read the shared graph instead of listing packages. A new package
+    in the copy changes the content, so the copy lists packages again.
+    """
+    project.pin(directive="toolchain go1.26.1")
+    shutil.copyfile(
+        Path(__file__).parents[1] / "fixtures/go-action/main.go",
+        project.root / "main.go",
+    )
+    project.succeed("go", "toolchain")
+    assert "Go graph: 1 packages" in project.succeed("go", "sync")
+    [shared] = (project.home / ".bsmr/go-graphs").iterdir()
+    graph = json.loads(shared.read_text())
+    shared.write_text(json.dumps({**graph, "packages": 7}))
+    copy = Project(root=tmp_path / "copy", home=project.home, cache=project.cache)
+    shutil.copytree(
+        project.root, copy.root, ignore=shutil.ignore_patterns("bsmr-out")
+    )
+    try:
+        assert "Go graph: 7 packages" in copy.succeed("go", "sync")
+        (copy.root / "lib").mkdir()
+        (copy.root / "lib/lib.go").write_text("package lib\n")
+        assert "Go graph: 2 packages" in copy.succeed("go", "sync")
+        assert len(list((project.home / ".bsmr/go-graphs").iterdir())) == 2
+    finally:
+        copy.succeed("kill")
