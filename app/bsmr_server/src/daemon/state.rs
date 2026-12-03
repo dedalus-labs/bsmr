@@ -86,6 +86,9 @@ use bsmr_server_ctx::concurrency::ConcurrencyHandler;
 use bsmr_server_ctx::ctx::LockedPreviousCommandData;
 use bsmr_wrapper_common::invocation_id::TraceId;
 use dupe::Dupe;
+use futures::FutureExt;
+use futures::future::BoxFuture;
+use futures::future::Shared;
 use gazebo::prelude::*;
 use gazebo::variants::VariantName;
 use host_sharing::NamedSemaphores;
@@ -225,6 +228,14 @@ pub struct DaemonStateData {
 
     /// Configured byte budget for the machine-wide local action cache.
     pub local_action_cache_max_bytes: u64,
+
+    /// The last background maintenance failure, reported on the next command's console.
+    #[allocative(skip)]
+    pub maintenance_failure: Arc<std::sync::Mutex<Option<bsmr_error::Error>>>,
+
+    /// Completes when the background maintenance started with the daemon has finished.
+    #[allocative(skip)]
+    pub maintenance: Shared<BoxFuture<'static, ()>>,
 
     /// Active digest configuration used when collecting local cache closures.
     #[allocative(skip)]
@@ -490,32 +501,17 @@ impl DaemonState {
                     ),
                     (blocking_executor.dupe() as Arc<dyn BlockingExecutor>).execute_io_inline(
                         || {
-                            // Using `execute_io_inline` is just out of convenience.
-                            // It doesn't really matter what's used here since there's no IO-heavy
-                            // operations on daemon startup
+                            // Only this daemon's own state is prepared here. Collection walks
+                            // every checkout and the shared caches, so it runs after startup.
                             delete_unknown_disk_state(&cache_dir_path, &valid_cache_dirs)?;
-                            let report = bsmr_common::state_gc::maintain_state_root(
+                            let report = bsmr_common::state_gc::prepare_state_root(
                                 fs.root(),
                                 &tmp_dir_path,
                             )?;
                             tracing::info!(
                                 removed_tmp_entries = report.removed_tmp_entries,
-                                removed_checkouts = report.removed_checkouts,
-                                removed_http_blobs = report.removed_http_blobs,
                                 reclaimed_bytes = report.reclaimed_bytes,
-                                "maintained user state root"
-                            );
-                            let cache_collection = local_action_cache.collect(
-                                local_action_cache_max_bytes,
-                                false,
-                                digest_config,
-                            )?;
-                            tracing::info!(
-                                removed_action_results = cache_collection.removed_action_results,
-                                removed_blobs = cache_collection.removed_blobs,
-                                removed_bytes = cache_collection.removed_bytes,
-                                remaining_bytes = cache_collection.remaining_bytes,
-                                "collected local action cache"
+                                "prepared user state root"
                             );
                             Ok(())
                         },
@@ -693,6 +689,16 @@ impl DaemonState {
             // about (potentially kicking off an initial crawl).
             // disable the eager spawn for watchman until we fix dice commit to avoid a panic TODO(bobyf)
             // tokio::task::spawn(watchman_query.sync());
+            let maintenance_failure = Arc::new(std::sync::Mutex::new(None));
+            let maintenance = collect_state_in_background(
+                maintenance_failure.dupe(),
+                fs.dupe(),
+                blocking_executor.dupe(),
+                local_action_cache.dupe(),
+                local_action_cache_max_bytes,
+                digest_config,
+            );
+
             Ok(Arc::new(DaemonStateData {
                 dice_manager: ConcurrencyHandler::new(dice),
                 file_watcher,
@@ -722,6 +728,8 @@ impl DaemonState {
                 named_semaphores_for_run_actions: Arc::new(NamedSemaphores::new()),
                 local_action_cache,
                 local_action_cache_max_bytes,
+                maintenance_failure,
+                maintenance,
                 digest_config,
                 bsmrconfig_metadata: parse_bsmrconfig_metadata(root_config),
             }))
@@ -903,6 +911,70 @@ async fn http_client_from_startup_config(
     }
 
     Ok(builder)
+}
+
+/// Collects the shared state root and the local action cache once the daemon is serving.
+///
+/// A failure does not fail startup, since collection only reclaims space. It is kept in
+/// `failure` and reported on the next command's console. The returned future completes when
+/// the work has finished, which `bsmr debug await-maintenance` waits on.
+fn collect_state_in_background(
+    failure: Arc<std::sync::Mutex<Option<bsmr_error::Error>>>,
+    fs: ProjectRoot,
+    blocking_executor: Arc<dyn BlockingExecutor>,
+    local_action_cache: Arc<LocalActionCache>,
+    max_bytes: u64,
+    digest_config: DigestConfig,
+) -> Shared<BoxFuture<'static, ()>> {
+    let span = tracing::Span::current();
+    let task = tokio::spawn(
+        async move {
+            let collected = blocking_executor
+                .execute_io_inline(|| {
+                    if let Some(collection) = local_action_cache
+                        .collect_if_recorded_over_budget(max_bytes, digest_config)?
+                    {
+                        tracing::info!(
+                            removed_action_results = collection.removed_action_results,
+                            removed_blobs = collection.removed_blobs,
+                            removed_bytes = collection.removed_bytes,
+                            remaining_bytes = collection.remaining_bytes,
+                            "collected local action cache"
+                        );
+                    } else {
+                        tracing::info!("local action cache is within its budget");
+                        let removed = local_action_cache.remove_interrupted_writes()?;
+                        tracing::info!(
+                            removed_interrupted_writes = removed,
+                            "swept local action cache"
+                        );
+                    }
+                    let report = bsmr_common::state_gc::collect_state_root(fs.root())?;
+                    tracing::info!(
+                        removed_checkouts = report.removed_checkouts,
+                        removed_http_blobs = report.removed_http_blobs,
+                        reclaimed_bytes = report.reclaimed_bytes,
+                        "collected user state root"
+                    );
+                    Ok(())
+                })
+                .await;
+            if let Err(error) = collected {
+                tracing::error!("Background state collection failed: {error:#}");
+                *failure
+                    .lock()
+                    .expect("maintenance failure lock is never poisoned") = Some(error);
+            }
+        }
+        .instrument(span),
+    );
+    async move {
+        if let Err(error) = task.await {
+            tracing::error!("Background state collection task ended abnormally: {error}");
+        }
+    }
+    .boxed()
+    .shared()
 }
 
 #[cfg(test)]

@@ -39,6 +39,7 @@ use crate::execute::action_digest::ActionDigest;
 mod flight;
 mod inventory;
 mod lock;
+mod usage;
 
 pub use flight::LocalActionLease;
 pub use flight::LocalActionPin;
@@ -120,6 +121,11 @@ enum LocalCacheError {
     MissingTreeRoot,
     #[error("Local cache output tree contains a file without a digest")]
     MissingFileDigest,
+    #[error(
+        "Local cache usage record '{}' is not a byte count; delete it and the next collection recounts the cache",
+        _0.display()
+    )]
+    Usage(PathBuf),
 }
 
 /// A content digest persisted in the local action-result format.
@@ -208,6 +214,8 @@ pub struct LocalActionCache {
     estimated_bytes: AtomicU64,
     #[allocative(skip)]
     dirty: AtomicBool,
+    #[allocative(skip)]
+    unrecorded_bytes: AtomicU64,
 }
 
 /// Holds the shared cache lock across one complete CAS and action-root publication.
@@ -283,6 +291,7 @@ impl LocalActionCache {
             materialization,
             estimated_bytes: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
+            unrecorded_bytes: AtomicU64::new(0),
         })
     }
 
@@ -704,7 +713,16 @@ impl LocalActionCache {
     /// Records bytes written by this process since the last collection pass.
     fn record_published_bytes(&self, bytes: u64) {
         self.estimated_bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.unrecorded_bytes.fetch_add(bytes, Ordering::Relaxed);
         self.dirty.store(true, Ordering::Relaxed);
+    }
+
+    /// Starts this process's estimate from the cache-wide record.
+    pub(super) fn seed_estimated_bytes(&self, recorded_bytes: u64) {
+        self.estimated_bytes.store(
+            recorded_bytes.saturating_add(self.unrecorded_bytes.load(Ordering::Relaxed)),
+            Ordering::Relaxed,
+        );
     }
 
     /// Resets estimated usage to the exact post-collection cache size.

@@ -24,6 +24,7 @@ use bsmr_log_common::chrome_trace::ChromeTraceCommand;
 
 use crate::allocative::AllocativeCommand;
 use crate::allocator_stats::AllocatorStatsCommand;
+use crate::await_maintenance::AwaitMaintenanceCommand;
 use crate::crash::CrashCommand;
 use crate::daemon_dir::DaemonDirCommand;
 use crate::dice_dump::DiceDumpCommand;
@@ -44,6 +45,7 @@ use crate::trace_io::TraceIoCommand;
 
 mod allocative;
 mod allocator_stats;
+mod await_maintenance;
 mod crash;
 mod daemon_dir;
 mod dice_dump;
@@ -78,6 +80,8 @@ pub enum DebugCommand {
     ChromeTrace(ChromeTraceCommand),
     /// Flushes all dep files known to Bessemer.
     FlushDepFiles(FlushDepFilesCommand),
+    /// Waits for the daemon's startup cache and state-root maintenance to finish.
+    AwaitMaintenance(AwaitMaintenanceCommand),
     /// Flush PGO profile data from the daemon to disk.
     FlushPgoProfile(FlushPgoProfileCommand),
     /// Forces materialization of a path, even on the deferred materializer
@@ -119,6 +123,7 @@ impl DebugCommand {
             DebugCommand::InternalVersion(cmd) => cmd.exec(matches, ctx),
             DebugCommand::ChromeTrace(cmd) => ctx.exec(cmd, matches, events_ctx),
             DebugCommand::FlushDepFiles(cmd) => ctx.exec(cmd, matches, events_ctx),
+            DebugCommand::AwaitMaintenance(cmd) => ctx.exec(cmd, matches, events_ctx),
             DebugCommand::FlushPgoProfile(cmd) => ctx.exec(cmd, matches, events_ctx),
             DebugCommand::Materialize(cmd) => ctx.exec(cmd, matches, events_ctx),
             DebugCommand::DaemonDir(cmd) => cmd.exec(matches, ctx),

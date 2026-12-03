@@ -59,9 +59,13 @@ Remote results can be recorded without their output file bytes. A hit requires
 local tree metadata and streams, but can fetch missing output files from a configured remote CAS.
 Without remote CAS access, missing output bytes make the entry a miss.
 
-Bessemer collects orphaned objects and oldest action results when the daemon
-initializes and after commands whose publications exceed the configured byte
-budget. The default budget is ten percent of
+Collection records the cache size it leaves in `action-v1/usage`, and every
+command adds the bytes it published. After the daemon starts serving, Bessemer
+reads that record in the background and collects orphaned objects, interrupted
+writes and oldest action results when it exceeds the configured byte budget or
+no collection has recorded a size yet. It also collects after commands whose
+publications push the record past the budget. A failed background collection is
+reported as a warning on the next command. The default budget is ten percent of
 the backing disk, rounded down to 5 GiB and clamped between 10 and 100 GiB. Set
 `BSMR_LOCAL_CACHE_MAX_BYTES` to an exact byte count to override it. Collection
 locks the cache against concurrent reads and publications, removes action roots

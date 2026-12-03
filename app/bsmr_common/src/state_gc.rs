@@ -42,7 +42,7 @@ const MAINTENANCE_LOCK_FILE: &str = ".maintenance.lock";
 /// Minimum age before an unattributed checkout directory can be evicted by budget.
 const RECENT_CHECKOUT_GRACE: Duration = Duration::from_secs(60);
 
-/// Summary of state-root maintenance performed during daemon startup.
+/// Summary of state-root maintenance performed for one daemon.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StateMaintenanceReport {
     /// Leftover entries removed from the current checkout's `tmp/` directory.
@@ -55,12 +55,11 @@ pub struct StateMaintenanceReport {
     pub reclaimed_bytes: u64,
 }
 
-/// Maintains `~/.bsmr` during daemon startup without blocking concurrent daemons.
+/// Prepares `~/.bsmr` for a starting daemon.
 ///
-/// Sweeps leftover entries in `current_tmp_dir`, records `project_root` for the active
-/// checkout, removes checkouts whose project roots no longer exist, and enforces byte budgets on inactive checkouts and
-/// `~/.bsmr/http-v1`.
-pub fn maintain_state_root(
+/// Sweeps leftover entries in `current_tmp_dir`, which only this daemon uses, and records
+/// `project_root` for the active checkout so budget collection never evicts it.
+pub fn prepare_state_root(
     project_root: &AbsNormPath,
     current_tmp_dir: &AbsNormPath,
 ) -> bsmr_error::Result<StateMaintenanceReport> {
@@ -71,9 +70,24 @@ pub fn maintain_state_root(
 
     let state_root = home_bsmr_dir()?.as_path();
     fs::create_dir_all(state_root)?;
+    record_checkout_root(
+        state_root,
+        &project_state_key(project_root),
+        project_root.as_path(),
+    )?;
+    Ok(report)
+}
 
+/// Enforces the inactive-checkout and `~/.bsmr/http-v1` budgets without blocking concurrent
+/// daemons, and removes checkouts whose project roots no longer exist.
+///
+/// It walks every checkout's state, so the daemon runs it after it starts serving.
+pub fn collect_state_root(
+    project_root: &AbsNormPath,
+) -> bsmr_error::Result<StateMaintenanceReport> {
+    let mut report = StateMaintenanceReport::default();
+    let state_root = home_bsmr_dir()?.as_path();
     let current_key = project_state_key(project_root);
-    record_checkout_root(state_root, &current_key, project_root.as_path())?;
 
     let lock_path = state_root.join(MAINTENANCE_LOCK_FILE);
     let lock_file = fs::OpenOptions::new()

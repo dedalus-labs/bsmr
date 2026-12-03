@@ -973,6 +973,8 @@ message FlushDepFilesRequest {
   bool retain_locally_produced_dep_files = 1;
 }
 
+message AwaitMaintenanceRequest {}
+
 enum HydrationSubcommand {
   PAGE_OUT = 0;
   PAGE_IN = 1;
@@ -1049,6 +1051,7 @@ service DaemonApi {
   rpc Status(StatusRequest) returns (CommandResult);
   rpc Ping(PingRequest) returns (CommandResult);
   rpc FlushDepFiles(FlushDepFilesRequest) returns (CommandResult);
+  rpc AwaitMaintenance(AwaitMaintenanceRequest) returns (CommandResult);
   // All streaming request types should have a ClientContext.
   rpc Build(BuildRequest) returns (stream MultiCommandProgress);
   rpc Bxl(BxlRequest) returns (stream MultiCommandProgress);
