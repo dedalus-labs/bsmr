@@ -1908,6 +1908,7 @@ async fn materialize_build_outputs(
     request: &CommandExecutionRequest,
 ) -> bsmr_error::Result<Vec<ProjectRelativePathBuf>> {
     let mut paths = vec![];
+    let mut rewritten_in_place = vec![];
     let path_map = get_incremental_path_map(incremental_db_state, request.run_action_key());
     for output in request.outputs() {
         match output {
@@ -1920,7 +1921,9 @@ async fn materialize_build_outputs(
                         }
                     }
                 } else {
-                    paths.push(artifact_fs.resolve_build(path, None)?);
+                    let resolved = artifact_fs.resolve_build(path, None)?;
+                    rewritten_in_place.push(resolved.clone());
+                    paths.push(resolved);
                 }
             }
             CommandExecutionOutputRef::TestPath { .. } => {}
@@ -1928,8 +1931,43 @@ async fn materialize_build_outputs(
     }
 
     materializer.ensure_materialized(paths.clone()).await?;
+    for path in &rewritten_in_place {
+        unshare_recursive(&artifact_fs.fs().resolve(path))?;
+    }
 
     Ok(paths)
+}
+
+/// Gives every file under `path` its own writable inode before an action rewrites it in place.
+///
+/// A restored cache hit may link an output to the stored object, and writing through that link
+/// would change the stored bytes for every other user of the object.
+fn unshare_recursive(path: &bsmr_fs::paths::abs_norm_path::AbsNormPath) -> bsmr_error::Result<()> {
+    let meta = match fs_util::symlink_metadata_if_exists(path)? {
+        Some(meta) => meta,
+        None => return Ok(()),
+    };
+    if meta.file_type().is_dir() {
+        for entry in fs_util::read_dir(path).categorize_internal()? {
+            unshare_recursive(&entry?.path())?;
+        }
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.file_type().is_file() && meta.nlink() > 1 {
+            let mut private = path.as_path().as_os_str().to_owned();
+            private.push(".unshare");
+            std::fs::copy(path.as_path(), &private)
+                .and_then(|_| std::fs::rename(&private, path.as_path()))
+                .map_err(|error| {
+                    bsmr_fs::error::IoError::new_with_path("unshare output", path, error)
+                })
+                .categorize_internal()?;
+        }
+    }
+    make_owner_writable_recursive(path)
 }
 
 /// Invalidates declared output paths, cleans them when `request.outputs_cleanup` is enabled,
