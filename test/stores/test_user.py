@@ -168,6 +168,40 @@ def test_action_store(project: Project) -> None:
     assert project.last_executor() == "Cache"
 
 
+@pytest.mark.parametrize(
+    ("name", "seed"),
+    [("incremental", False), ("incremental", True), ("generated", False), ("uncached", False)],
+)
+def test_genrule_cache(project: Project, name: str, seed: bool) -> None:
+    """Invariant: incremental output history is not a reusable declared-input result.
+
+    Witness: A, B, restart, A must append ABA, not restore the first A result.
+    Ordinary generation still caches, explicit opt-out does not, and DICE reuse remains.
+    """
+    target = f"root//:{name}"
+    source = project.root / "payload.txt"
+    source.write_text("A")
+    if seed:
+        assert project.build(target, "-c", "test.incremental=false").read_text() == "A"
+        project.run("kill")
+    initial = "AA" if seed else "A"
+    assert project.build(target).read_text() == initial
+    assert project.last_executor() == "Local"
+    assert project.build(target).read_text() == initial
+    assert not project.run("log", "what-ran", "--format", "json").stdout.strip()
+    source.write_text("B")
+    assert project.build(target).read_text() == (initial + "B" if name == "incremental" else "B")
+    assert project.last_executor() == "Local"
+    project.run("kill")
+    source.write_text("A")
+    assert project.build(target).read_text() == (initial + "BA" if name == "incremental" else "A")
+    assert project.last_executor() == ("Cache" if name == "generated" else "Local")
+    assert len(project.action_manifests()) == (2 if name == "generated" else int(seed))
+    project.run("clean")
+    assert project.build(target).read_text() == "A"
+    assert project.last_executor() == ("Cache" if name == "generated" else "Local")
+
+
 def test_action_store_enforces_lru_budget_after_builds(project: Project) -> None:
     """An over-budget build evicts the least-recently-used action and rebuilds cleanly."""
     payload_a = b"a" * PAYLOAD_BYTES

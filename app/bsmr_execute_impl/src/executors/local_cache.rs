@@ -70,13 +70,10 @@ use dupe::Dupe;
 use prost::Message;
 use remote_execution::TActionResult2;
 
-use crate::incremental_actions_helper::save_content_based_incremental_state;
-
 /// Checks the user-level disk cache before invoking a local command.
 pub struct LocalActionCacheChecker {
     pub artifact_fs: ArtifactFs,
     pub materializer: Arc<dyn Materializer>,
-    pub incremental_db_state: Arc<crate::sqlite::incremental_state_db::IncrementalDbState>,
     pub blocking_executor: Arc<dyn BlockingExecutor>,
     pub cache: Arc<LocalActionCache>,
     /// The remote CAS that supplies output bytes this cache never stored, if the executor has one.
@@ -91,6 +88,9 @@ impl PreparedCommandOptionalExecutor for LocalActionCacheChecker {
         manager: CommandExecutionManager,
         _cancellations: &CancellationContext,
     ) -> ControlFlow<CommandExecutionResult, CommandExecutionManager> {
+        if !command.request.outputs_cleanup {
+            return ControlFlow::Continue(manager);
+        }
         let action = command.prepared_action.action_and_blobs.action.dupe();
         let output_blobs = match self.remote_cas {
             Some(_) => LocalOutputBlobs::Optional,
@@ -161,16 +161,6 @@ impl PreparedCommandOptionalExecutor for LocalActionCacheChecker {
             streams,
             CommandExecutionMetadata::empty(start.end_now()),
         );
-        if let Some(run_action_key) = command.request.run_action_key()
-            && !command.request.outputs_cleanup
-        {
-            save_content_based_incremental_state(
-                run_action_key.clone(),
-                &self.incremental_db_state,
-                &self.artifact_fs,
-                &result,
-            );
-        }
         tracing::info!(action = %action, "restored action from the local disk cache");
         result.cache_upload_result = bsmr_data::UploadResult::NotAttempted;
         ControlFlow::Break(result)

@@ -1,6 +1,25 @@
 load(":rules.bzl", "copy")
+load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
+
+system_genrule_toolchain(name = "genrule")
 
 copy(name = "copy", src = "payload.txt")
+
+[
+    genrule(
+        name = name,
+        srcs = ["payload.txt"],
+        out = "generated.txt",
+        cmd = 'cat "$SRCDIR/payload.txt" >> "$OUT"',
+        no_outputs_cleanup = incremental and read_config("test", "incremental", "true") == "true",
+        cacheable = cacheable,
+    )
+    for name, incremental, cacheable in [
+        ("incremental", True, None),
+        ("generated", False, None),
+        ("uncached", False, False),
+    ]
+]
 
 http_file(
     name = "download",
