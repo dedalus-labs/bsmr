@@ -28,76 +28,11 @@ bsmr build //tests:tests
 
 `stage1`, `stage2`, and `stage4` execute remotely on NativeLink, while `stage3` executes locally to test downloading and re-uploading artifacts.
 
-Run `bsmr log what-ran --format json` after each build to inspect remote execution (`"executor":"Re"`) and cache hits (`"executor":"Cache"`).
-
-## Share one server across machines
-
-One Linux machine runs NativeLink as the shared cache and worker. Other machines point their `.bsmr` at it. NativeLink's REAPI endpoint is plaintext and unauthenticated, so expose it only on a private network or VPN.
-
-### Start the server
-
-On the Linux machine, from this directory:
+To verify remote action cache hits, clear the checkout state and build again:
 
 ```console
-sed 's/127.0.0.1:50051/0.0.0.0:50051/' nativelink.json > remote.json
-nativelink remote.json
-```
-
-The server is ready when it logs `Ready, listening on 0.0.0.0:50051`. The worker API stays on `127.0.0.1:50061`.
-
-### Point a client at it
-
-On the client, set `address` in this directory's `.bsmr` to the server's address on your private network:
-
-```ini
-[bsmr_re_client]
-address = grpc://192.0.2.10:50051
-instance_name = main
-```
-
-Build:
-
-```console
-bsmr build //tests:tests
-```
-
-```text
-Commands: 4 (cached: 0, remote: 3, local: 1)
-```
-
-`stage1`, `stage2`, and `stage4` run on the server. Their results are also recorded in the client's local cache as output digests.
-
-### Reuse the results from another machine
-
-A second client with an empty local cache gets the same results from the server's action cache. To try it on one client, give it a fresh local cache:
-
-```console
-bsmr kill
 bsmr clean
-export BSMR_LOCAL_CACHE_DIR=$HOME/.bsmr-second-client
 bsmr build //tests:tests
 ```
 
-```text
-Commands: 4 (cached: 3, remote: 0, local: 1)
-```
-
-The three cached actions are remote action cache hits. `stage3` is `local_only`, so it runs on the client.
-
-### Restart without the server
-
-Stop NativeLink on the server, then restart the client's daemon and build again:
-
-```console
-bsmr kill
-bsmr build //tests:tests
-```
-
-```text
-Commands: 1 (cached: 1, remote: 0, local: 0)
-```
-
-With the example's cache settings unchanged, the build can succeed without the server if its local state remains available.
-Every action is up to date or a local action cache hit.
-The client must retain the published action entries and all output bytes needed by this build.
-A local action cache hit alone does not guarantee offline reuse: missing bytes still require the server's CAS.
+Run `bsmr log what-ran --format json` after each build to inspect remote execution (`"executor":"Re"`) and remote cache hits (`"executor":"Cache"`).
