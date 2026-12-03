@@ -43,6 +43,30 @@ impl ActionRecord {
 }
 
 impl LocalActionCache {
+    /// Collects only when file sizes show the cache over `max_bytes` or holding interrupted
+    /// writes, so an under-budget cache is never locked against the builds it serves.
+    pub fn collect_if_over_disk_budget(
+        &self,
+        max_bytes: u64,
+        digest_config: DigestConfig,
+    ) -> bsmr_error::Result<Option<LocalCacheCollection>> {
+        let (stored_bytes, interrupted) = {
+            let _lock = self.shared_lock()?;
+            let stored_bytes = cache_entries(&self.root.join("ac"))?
+                .into_iter()
+                .chain(cache_entries(&self.root.join("cas"))?)
+                .map(|entry| entry.bytes)
+                .sum::<u64>();
+            let interrupted = !temporary_entries(&self.root.join("ac"))?.is_empty()
+                || !temporary_entries(&self.root.join("cas"))?.is_empty();
+            (stored_bytes, interrupted)
+        };
+        if stored_bytes <= max_bytes && !interrupted {
+            return Ok(None);
+        }
+        Ok(Some(self.collect(max_bytes, false, digest_config)?))
+    }
+
     /// Removes unreachable data and then evicts oldest actions to meet `max_bytes`.
     pub fn collect(
         &self,
