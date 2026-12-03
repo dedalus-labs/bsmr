@@ -82,7 +82,10 @@ filesystem and logs it:
 | Any other, or a different filesystem from the cache | Writable copies |
 
 Outputs of `copy_file` and other copy actions use the same method; a hard link is used only
-when the source is a build output and the copy keeps its mode. Writing to a clone or a copy
+when the source is a build output and the copy keeps its mode. Copy actions check every
+source file and destination parent before placement. If their devices differ, the action
+copies bytes without attempting a clone or link. This preflight does not change cache
+restoration, and a failed clone or link is never retried as a copy. Writing to a clone or a copy
 never changes the stored object. A hard-linked
 output shares the stored object's inode, so it is read-only, and restoring it
 moves no bytes. Before an action marked `no_outputs_cleanup` rewrites its

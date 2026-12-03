@@ -405,9 +405,9 @@ export const ci = workflow({
 				...buildEngine(saveRustCache),
 				setupUv,
 				{
-					name: "Verify materializer presence checks",
+					name: "Verify materializer behavior",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
-					run: command({ file: "uv", args: ["run", "--python", "3.12", "--with", "pytest==9.0.2", "pytest", "-q", "test/materializer/test_presence.py"] }),
+					run: command({ file: "uv", args: ["run", "--python", "3.12", "--with", "pytest==9.0.2", "pytest", "-q", "test/materializer/test_presence.py", "test/materializer/test_copy.py"] }),
 				},
 				{
 					name: "Verify shared user stores",

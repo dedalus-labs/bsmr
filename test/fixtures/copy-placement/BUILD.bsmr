@@ -1,0 +1,6 @@
+load(":rules.bzl", "copies")
+
+copies(name = "siblings")
+copies(name = "source", src = "payload.txt")
+copies(name = "clone", src = "payload.txt", executable = True)
+copies(name = "directory", src = "tree")

@@ -301,7 +301,7 @@ where
     }
 }
 
-/// Creates a file beside `dest` with `create`, then renames it over `dest`.
+/// Creates a file in an exclusively reserved sibling directory, then renames it over `dest`.
 ///
 /// Links and clones refuse an existing destination, while a byte copy replaces it, so this keeps
 /// every materialization mode free to overwrite a stale output.
@@ -309,15 +309,14 @@ fn replace_file(
     dest: &AbsNormPath,
     create: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let mut temporary = dest.as_path().as_os_str().to_owned();
-    temporary.push(".bsmr-place");
-    let temporary = std::path::PathBuf::from(temporary);
-    match std::fs::remove_file(&temporary) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
+    let parent = dest
+        .parent()
+        .ok_or_else(|| io::Error::other("placement destination has no parent"))?;
+    let directory = tempfile::tempdir_in(parent)?;
+    let temporary = directory.path().join("file");
     create(&temporary)?;
-    std::fs::rename(&temporary, dest.as_path())
+    std::fs::rename(&temporary, dest.as_path())?;
+    directory.close()
 }
 
 /// Hard-links a regular file onto the same filesystem after clearing its write permissions.
