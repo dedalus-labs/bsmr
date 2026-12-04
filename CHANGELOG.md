@@ -9,6 +9,13 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.21](https://github.com/dedalus-labs/bsmr/compare/v0.0.20...v0.0.21) (2026-12-04)
+
+
+### Features
+
+* **re:** fetch request headers from a credential helper ([#657](https://github.com/dedalus-labs/bsmr/issues/657)) ([d98d72a](https://github.com/dedalus-labs/bsmr/commit/d98d72a5e64a7f81f53bb97563ab72682de71539))
+
 ## [0.0.20](https://github.com/dedalus-labs/bsmr/compare/v0.0.19...v0.0.20) (2026-12-03)
 
 
