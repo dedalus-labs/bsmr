@@ -168,6 +168,10 @@ export const remoteExecution = workflow({
 						args: ["test/remote-execution/verify.ts", "nativelink", "target/debug/bsmr", nativelinkBinPath],
 					}),
 				},
+				{
+					name: "Verify credential helper headers",
+					run: command({ file: "node", args: ["test/remote-execution/credential-helper.ts", "target/debug/bsmr"] }),
+				},
 			],
 		}),
 		buildbarn: job({

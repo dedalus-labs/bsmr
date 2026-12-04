@@ -122,6 +122,7 @@ Configure the REAPI client under `[bsmr_re_client]` in the project root `.bsmr`.
 - `tls_ca_certs`: path to a PEM-encoded CA certificate bundle. Uses system root certificates when unset. Supports `$VAR` substitution.
 - `tls_client_cert`: path to a PEM file containing the client certificate chain and private key for mTLS. Supports `$VAR` substitution.
 - `http_headers`: comma-separated `Header: Value` pairs attached as gRPC metadata on every request. Supports `$VAR` substitution.
+- `credential_helper`: path to a [credential helper](#credential-helpers) that supplies request headers. A relative path resolves against the project root. Setting it together with an `Authorization` entry in `http_headers` is an error.
 - `instance_name`: REAPI `instance_name` sent on execution, action cache, CAS, and capabilities requests.
 - `capabilities`: queries `Capabilities.GetCapabilities` on startup (`true` by default).
 - `override_use_case`: overrides the `remote_execution_use_case` set by execution platforms.
@@ -140,6 +141,26 @@ Configure the REAPI client under `[bsmr_re_client]` in the project root `.bsmr`.
 - `min_connections`: minimum HTTP/2 connections per host in the pool (default `1`).
 - `max_connections`: maximum HTTP/2 connections per host in the pool (default `100`).
 - `max_concurrency_per_connection`: maximum concurrent streams per HTTP/2 connection (default `100`).
+
+### Credential helpers
+
+A credential helper supplies short-lived credentials, such as an OIDC token, that a static `http_headers` value cannot. Bessemer speaks the [credential helper protocol](https://github.com/EngFlow/credential-helper-spec) that Bazel uses, so existing helpers work unchanged:
+
+```ini
+[bsmr_re_client]
+address = grpcs://cache.example.com
+credential_helper = tools/credential-helper
+```
+
+Before a request to an address, Bessemer runs `<credential_helper> get` with `{"uri": "<address>"}` on standard input. The helper prints the headers to attach and, optionally, when they expire:
+
+```json
+{"headers": {"Authorization": ["Bearer <token>"]}, "expires": "2026-12-03T18:00:00Z"}
+```
+
+Bessemer reuses the headers until 30 seconds before `expires`, then runs the helper again. Without `expires`, it runs the helper before every request. Concurrent requests share one helper run. The helper inherits the daemon's environment.
+
+If the helper exits with a failure status, or prints output that does not match the protocol, the request fails with an error that names the helper and its exit status or the protocol violation. Bessemer never sends the request without the helper's headers.
 
 ### Digest algorithms
 

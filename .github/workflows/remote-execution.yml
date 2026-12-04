@@ -120,6 +120,9 @@ jobs:
         shell: bash
         env:
           HOLLYWOOD_COMMAND_ARG_3: ${{ format('{0}/nativelink', runner.temp) }}
+      - name: Verify credential helper headers
+        run: node test/remote-execution/credential-helper.ts target/debug/bsmr
+        shell: bash
   buildbarn:
     name: REAPI / Buildbarn
     needs: build
