@@ -81,6 +81,19 @@ When `[bsmr_re_client]` configures an endpoint address, `prelude//platforms:defa
 
 You can also set `address` as a shorthand when the same endpoint serves CAS and ActionCache. To disable automatic per-action upload opt-in while keeping remote cache reads, set `[bsmr] default_allow_cache_upload = false`.
 
+### Shared cache on S3
+
+[examples/remote_cache/s3](https://github.com/dedalus-labs/bsmr/tree/main/examples/remote_cache/s3) runs a cache-only NativeLink server with a local disk tier in front of an S3 bucket. Put the client settings in `~/.bsmr/config` to use the cache from every project. A project's own `.bsmr` takes precedence over it:
+
+```ini
+[bsmr_re_client]
+address = grpcs://cache.example.com
+instance_name = main
+http_headers = <header-name>:$BSMR_CACHE_TOKEN
+```
+
+Clients that may read but not publish point at the server's read-only listener and set `[bsmr] default_allow_cache_upload = false`.
+
 ## How the local and remote caches combine
 
 Bessemer keeps a machine-wide local action cache under `~/.bsmr/action-v1` (see

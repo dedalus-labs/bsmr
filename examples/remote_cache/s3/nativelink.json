@@ -1,0 +1,145 @@
+{
+  "stores": [
+    {
+      "name": "CAS_TIERS",
+      "fast_slow": {
+        "fast": {
+          "filesystem": {
+            "content_path": "${NATIVELINK_DATA_DIR}/cas/content",
+            "temp_path": "${NATIVELINK_DATA_DIR}/cas/tmp",
+            "eviction_policy": {
+              "max_bytes": "150gb"
+            }
+          }
+        },
+        "slow": {
+          "experimental_cloud_object_store": {
+            "provider": "aws",
+            "region": "${AWS_REGION}",
+            "bucket": "${BSMR_CACHE_BUCKET}",
+            "key_prefix": "cas/"
+          }
+        }
+      }
+    },
+    {
+      "name": "CAS",
+      "verify": {
+        "backend": {
+          "ref_store": {
+            "name": "CAS_TIERS"
+          }
+        },
+        "verify_size": true,
+        "verify_hash": true
+      }
+    },
+    {
+      "name": "AC_TIERS",
+      "fast_slow": {
+        "fast": {
+          "filesystem": {
+            "content_path": "${NATIVELINK_DATA_DIR}/ac/content",
+            "temp_path": "${NATIVELINK_DATA_DIR}/ac/tmp",
+            "eviction_policy": {
+              "max_bytes": "4gb"
+            }
+          }
+        },
+        "slow": {
+          "experimental_cloud_object_store": {
+            "provider": "aws",
+            "region": "${AWS_REGION}",
+            "bucket": "${BSMR_CACHE_BUCKET}",
+            "key_prefix": "ac/"
+          }
+        }
+      }
+    },
+    {
+      "name": "AC",
+      "completeness_checking": {
+        "backend": {
+          "ref_store": {
+            "name": "AC_TIERS"
+          }
+        },
+        "cas_store": {
+          "ref_store": {
+            "name": "CAS"
+          }
+        }
+      }
+    }
+  ],
+  "servers": [
+    {
+      "name": "read_write",
+      "listener": {
+        "http": {
+          "socket_address": "0.0.0.0:50051"
+        }
+      },
+      "services": {
+        "cas": [
+          {
+            "instance_name": "main",
+            "cas_store": "CAS"
+          }
+        ],
+        "ac": [
+          {
+            "instance_name": "main",
+            "ac_store": "AC",
+            "read_only": false
+          }
+        ],
+        "capabilities": [
+          {
+            "instance_name": "main"
+          }
+        ],
+        "bytestream": [
+          {
+            "instance_name": "main",
+            "cas_store": "CAS"
+          }
+        ]
+      }
+    },
+    {
+      "name": "read_only",
+      "listener": {
+        "http": {
+          "socket_address": "0.0.0.0:50052"
+        }
+      },
+      "services": {
+        "cas": [
+          {
+            "instance_name": "main",
+            "cas_store": "CAS"
+          }
+        ],
+        "ac": [
+          {
+            "instance_name": "main",
+            "ac_store": "AC",
+            "read_only": true
+          }
+        ],
+        "capabilities": [
+          {
+            "instance_name": "main"
+          }
+        ],
+        "bytestream": [
+          {
+            "instance_name": "main",
+            "cas_store": "CAS"
+          }
+        ]
+      }
+    }
+  ]
+}
