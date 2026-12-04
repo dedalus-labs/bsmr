@@ -265,25 +265,8 @@ impl BsmrOssReConfiguration {
         })?;
         let addresses = [&cas_address, &engine_address, &action_cache_address];
         let tls = resolve_tls(addresses.into_iter().flatten(), configured_tls)?;
-        let http_headers: Vec<HttpHeader> = bsmr_config
-            .parse_list(BsmrconfigKeyRef {
-                section: BSMR_RE_CLIENT_CFG_SECTION,
-                property: "http_headers",
-            })?
-            .unwrap_or_default(); // Empty list is as good None.
-        let credential_helper: Option<String> = bsmr_config.parse(BsmrconfigKeyRef {
-            section: BSMR_RE_CLIENT_CFG_SECTION,
-            property: "credential_helper",
-        })?;
-        if credential_helper.is_some()
-            && http_headers
-                .iter()
-                .any(|header| header.key.eq_ignore_ascii_case("authorization"))
-        {
-            return Err(AuthorizationConflict.into());
-        }
 
-        Ok(Self {
+        let config = Self {
             cas_address,
             engine_address,
             action_cache_address,
@@ -296,8 +279,16 @@ impl BsmrOssReConfiguration {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "tls_client_cert",
             })?,
-            http_headers,
-            credential_helper,
+            http_headers: bsmr_config
+                .parse_list(BsmrconfigKeyRef {
+                    section: BSMR_RE_CLIENT_CFG_SECTION,
+                    property: "http_headers",
+                })?
+                .unwrap_or_default(), // Empty list is as good None.
+            credential_helper: bsmr_config.parse(BsmrconfigKeyRef {
+                section: BSMR_RE_CLIENT_CFG_SECTION,
+                property: "credential_helper",
+            })?,
             capabilities: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "capabilities",
@@ -354,6 +345,11 @@ impl BsmrOssReConfiguration {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "max_concurrency_per_connection",
             })?,
-        })
+        };
+        let authorization = |header: &HttpHeader| header.key.eq_ignore_ascii_case("authorization");
+        if config.credential_helper.is_some() && config.http_headers.iter().any(authorization) {
+            return Err(AuthorizationConflict.into());
+        }
+        Ok(config)
     }
 }
