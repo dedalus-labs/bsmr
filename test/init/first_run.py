@@ -57,7 +57,7 @@ class Project:
         assert git.returncode == 0, git.stdout + git.stderr
         entries = {line[3:] for line in git.stdout.splitlines() if line}
         assert entries == expected, f"unexpected files in tree: {entries} != {expected}"
-        assert (self.root / ".bsmr").read_text() == ""
+        assert (self.root / ".bsmr").read_text() == "[project]\n  root = .\n"
 
 
 def run_binary(path: Path) -> str:
