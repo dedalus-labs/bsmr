@@ -41,6 +41,7 @@ mod sources;
 mod toolchain;
 mod units;
 
+pub use error::DeferredRustImport;
 pub use error::RustGraphError;
 use error::unsupported;
 pub use toolchain::InstalledRustToolchains;

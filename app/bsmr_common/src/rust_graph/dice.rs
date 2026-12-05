@@ -17,6 +17,7 @@ use bsmr_core::cells::name::CellName;
 use bsmr_core::cells::paths::CellRelativePathBuf;
 use bsmr_core::package::PackageLabel;
 use bsmr_core::package::package_relative_path::PackageRelativePath;
+use bsmr_error::BsmrErrorContext;
 use dice::DiceComputations;
 use dice::Key;
 use dice::OkPagableValueSerialize;
@@ -352,21 +353,21 @@ async fn ensure_toolchain(
     }
 }
 
-/// Cached Cargo workspace resolution, or the missing pinned toolchain channel that prevented it.
+/// Cached Cargo workspace resolution, or the reason native Rust import was deferred.
 #[derive(Debug, Eq, PartialEq, allocative::Allocative, Pagable)]
 enum RustGraph {
     /// Resolved workspace catalog with generated rules and directory target selections.
     Catalog(catalog::Catalog),
-    /// The pinned Rust release in `rust-toolchain.toml` is not installed in rustup.
-    MissingToolchain(String),
+    /// Native Rust import was skipped under `Lazy` so non-Rust targets in the package load.
+    Deferred(super::DeferredRustImport),
 }
 
-/// Lowered native Cargo rules for a package, or the missing toolchain that skipped them.
+/// Lowered native Cargo rules for a package, or the reason native Rust import was skipped.
 pub enum RustBuildFile {
     /// Starlark rules for this package's Cargo targets.
     Rules(String),
-    /// Native Rust import was skipped because the pinned toolchain channel is not installed.
-    MissingToolchain(String),
+    /// Native Rust import was skipped under `Lazy` so non-Rust targets in the package load.
+    Deferred(super::DeferredRustImport),
 }
 
 #[derive(
@@ -398,10 +399,17 @@ impl Key for RustGraphKey {
         let toolchain = match self.2 {
             RustToolchainPolicy::Lazy => {
                 let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
-                match captured.resolve_toolchain(&self.1)? {
-                    ResolvedToolchain::Installed(toolchain) => toolchain,
-                    ResolvedToolchain::Missing { channel, .. } => {
-                        return Ok(Arc::new(RustGraph::MissingToolchain(channel)));
+                match captured.resolve_toolchain(&self.1) {
+                    Ok(ResolvedToolchain::Installed(toolchain)) => toolchain,
+                    Ok(ResolvedToolchain::Missing { channel, .. }) => {
+                        return Ok(Arc::new(RustGraph::Deferred(
+                            super::DeferredRustImport::MissingToolchain(channel),
+                        )));
+                    }
+                    Err(error) => {
+                        return Ok(Arc::new(RustGraph::Deferred(
+                            super::DeferredRustImport::Resolution(format!("{error:#}")),
+                        )));
                     }
                 }
             }
@@ -411,7 +419,15 @@ impl Key for RustGraphKey {
         let root = snapshot.path().canonicalize()?;
         captured.materialize(&root)?;
         let workspace_root = join_rel(&root, &self.1);
-        let metadata = resolve(&toolchain, &workspace_root, &self.1).await?;
+        let metadata = match resolve(&toolchain, &workspace_root, &self.1).await {
+            Ok(metadata) => metadata,
+            Err(error) if self.2 == RustToolchainPolicy::Lazy => {
+                return Ok(Arc::new(RustGraph::Deferred(
+                    super::DeferredRustImport::Resolution(format!("{error:#}")),
+                )));
+            }
+            Err(error) => return Err(error),
+        };
         let mut catalog =
             catalog::render(&metadata, &workspace_root, &root, &self.1, self.0.as_str())?;
         catalog
@@ -534,9 +550,7 @@ pub async fn build_file(
             };
             Ok(RustBuildFile::Rules(rules))
         }
-        RustGraph::MissingToolchain(channel) => {
-            Ok(RustBuildFile::MissingToolchain(channel.clone()))
-        }
+        RustGraph::Deferred(deferred) => Ok(RustBuildFile::Deferred(deferred.clone())),
     }
 }
 
@@ -582,11 +596,12 @@ pub async fn directory(
             workspace_rel,
             RustToolchainPolicy::Acquire,
         ))
-        .await??;
+        .await?
+        .with_bsmr_error_context(|| format!("Error loading targets for `{path}`"))?;
     let catalog = match graph.as_ref() {
         RustGraph::Catalog(catalog) => catalog,
-        RustGraph::MissingToolchain(channel) => {
-            return Err(super::RustGraphError::MissingToolchain(channel.clone()).into());
+        RustGraph::Deferred(deferred) => {
+            return Err(deferred.clone().into_error());
         }
     };
     let labels = catalog

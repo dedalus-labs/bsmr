@@ -116,10 +116,21 @@ impl PnpmLock {
         specifier: &str,
         target: &CellRelativePathBuf,
     ) -> bool {
+        self.workspace_link(importer, section, dependency, specifier)
+            .is_some_and(|root| root == target.as_str())
+    }
+
+    /// Returns the workspace-relative target path when one importer dependency is frozen to a local `link:`.
+    pub(super) fn workspace_link(
+        &self,
+        importer: &CellRelativePathBuf,
+        section: DependencySection,
+        dependency: &str,
+        specifier: &str,
+    ) -> Option<String> {
         self.resolution(importer, section, dependency, specifier)
             .and_then(|version| version.strip_prefix("link:"))
             .and_then(|link| resolve_link(importer, link))
-            .is_some_and(|root| root == target.as_str())
     }
 
     /// Returns whether one importer dependency is frozen to the registry.
