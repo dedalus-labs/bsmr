@@ -800,12 +800,13 @@ pub(super) fn parse_sdk_output(stdout: &[u8]) -> Result<PathBuf, GoCommandError>
         .ok_or(GoCommandError::SdkOutput)
 }
 
-/// Discovers recursive module roots without traversing Bessemer output trees.
+/// Discovers recursive module roots without traversing Bessemer output trees or nested modules.
 pub(super) fn discover_patterns(root: &Path) -> Result<Vec<String>, GoCommandError> {
     let mut patterns = Vec::new();
     if contains_go_source(root)? {
         patterns.push(".".to_owned());
     }
+    let workspace = is_manifest_file(&root.join("go.work"), "inspect workspace manifest")?;
     let entries = fs::read_dir(root).map_err(|error| GoCommandError::Io {
         operation: "read synchronization root",
         path: root.to_owned(),
@@ -827,13 +828,32 @@ pub(super) fn discover_patterns(root: &Path) -> Result<Vec<String>, GoCommandErr
         let name = name
             .to_str()
             .ok_or_else(|| GoCommandError::NonUtf8Entry(entry.path()))?;
-        if file_type.is_dir() && !ignored_root_directory(name) {
-            directories.push(name.to_owned());
+        if !file_type.is_dir() || ignored_root_directory(name) {
+            continue;
         }
+        // In single-module mode, a child directory with its own go.mod is a separate module
+        // boundary; passing `./<dir>/...` makes `go list` fail instead of skipping it.
+        if !workspace && is_manifest_file(&entry.path().join("go.mod"), "inspect nested module")? {
+            continue;
+        }
+        directories.push(name.to_owned());
     }
     directories.sort();
     patterns.extend(directories.into_iter().map(|name| format!("./{name}/...")));
     Ok(patterns)
+}
+
+/// Reports whether `path` exists as a regular file, failing on unexpected I/O errors.
+fn is_manifest_file(path: &Path, operation: &'static str) -> Result<bool, GoCommandError> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(GoCommandError::Io {
+            operation,
+            path: path.to_owned(),
+            message: error.to_string(),
+        }),
+    }
 }
 
 /// Reports whether the module root itself contains a Go source file.
