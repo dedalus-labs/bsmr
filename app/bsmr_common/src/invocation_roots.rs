@@ -342,20 +342,21 @@ mod tests {
     ) -> T {
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = std::thread::spawn(move || {
-            let _ = tx.send(f());
+            tx.send(f()).expect("the receiver outlives the worker");
         });
         match rx.recv_timeout(std::time::Duration::from_secs(2)) {
             Ok(result) => {
-                let _ = handle.join();
+                handle.join().expect("the worker finished");
                 result
             }
             Err(_) => {
-                let _ = nix::fcntl::open(
+                // Opening and closing the write end releases the reader blocked in open.
+                drop(nix::fcntl::open(
                     fifo.as_path(),
                     nix::fcntl::OFlag::O_WRONLY | nix::fcntl::OFlag::O_NONBLOCK,
                     nix::sys::stat::Mode::empty(),
-                );
-                let _ = handle.join();
+                ));
+                drop(handle.join());
                 panic!(
                     "discovery hung attempting to open FIFO `{}`",
                     fifo.as_path().display()
