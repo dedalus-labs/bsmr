@@ -67,6 +67,10 @@ def _source(ctx: AnalysisContext) -> list[Provider]:
             # A file outside every package belongs to this one only on its path: ancestors
             # hold the workspace manifests and Cargo configuration Cargo reads.
             sources[path] = source
+    if ctx.attrs.package_sources != None:
+        prefix = package + "/" if package else ""
+        for name, source in ctx.attrs.package_sources[CheckoutSources].files.items():
+            sources[prefix + name] = source
     for path in ctx.attrs.sources.get(package or ".", []):
         if path not in declared:
             fail("extra source {} is not a declared workspace file".format(path))
@@ -83,7 +87,7 @@ def _source(ctx: AnalysisContext) -> list[Provider]:
     unavailable = [
         path
         for path in ctx.attrs.checkout[CheckoutSources].unavailable
-        if _on_package_path(path, package)
+        if _on_package_path(path, package) and not (ctx.attrs.package_sources != None and path == package)
     ]
     scoped = CheckoutSources(files = sources, unavailable = unavailable, git = git)
     return [
@@ -103,6 +107,7 @@ cargo_source = rule(
         "checkout": attrs.dep(providers = [CheckoutSources]),
         "package": attrs.string(),
         "boundaries": attrs.list(attrs.string(), doc = "Cargo-declared package paths relative to the workspace."),
+        "package_sources": attrs.option(attrs.dep(providers = [CheckoutSources]), default = None, doc = "Package source files when the crate directory defines an explicit build file."),
         "sources": attrs.default_only(attrs.dict(
             attrs.string(),
             attrs.list(attrs.string()),

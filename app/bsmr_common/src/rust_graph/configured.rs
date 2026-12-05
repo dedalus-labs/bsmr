@@ -48,6 +48,7 @@ pub(super) fn render(
     workspace_root: &Path,
     cell_root: &Path,
     toolchain: &str,
+    starlark_sources: &BTreeMap<String, String>,
     execution: CodeExecution,
 ) -> Result<String, RustGraphError> {
     let graph = Graph::parse(bytes)?;
@@ -73,6 +74,7 @@ pub(super) fn render(
         &graph,
         cell_root,
         &format!("{checkout_root}:__bsmr_checkout"),
+        starlark_sources,
     )?;
     let renderer = Renderer {
         graph: &graph,
@@ -516,6 +518,7 @@ mod tests {
             Path::new("/workspace"),
             Path::new("/workspace"),
             "root//:rust",
+            &BTreeMap::new(),
             CodeExecution::CompilerOnly,
         )
         .unwrap();
@@ -533,6 +536,7 @@ mod tests {
                 Path::new("/other"),
                 Path::new("/other"),
                 "root//:rust",
+                &BTreeMap::new(),
                 CodeExecution::CompilerOnly
             )
             .is_err()
@@ -549,6 +553,7 @@ mod tests {
                     Path::new("/workspace"),
                     Path::new("/workspace"),
                     "root//:rust",
+                    &BTreeMap::new(),
                     CodeExecution::CompilerOnly,
                 )
                 .is_err()
@@ -570,6 +575,7 @@ mod tests {
                 Path::new("/workspace"),
                 Path::new("/workspace"),
                 "root//:rust",
+                &BTreeMap::new(),
                 execution,
             )
         };
@@ -596,6 +602,7 @@ mod tests {
             Path::new("/workspace"),
             Path::new("/workspace"),
             "root//:rust",
+            &BTreeMap::new(),
             CodeExecution::CompilerOnly,
         )
         .unwrap();
@@ -617,6 +624,7 @@ mod tests {
                     Path::new("/workspace"),
                     Path::new("/workspace"),
                     "root//:rust",
+                    &BTreeMap::new(),
                     execution,
                 )
             };
