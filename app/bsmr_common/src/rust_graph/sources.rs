@@ -40,6 +40,7 @@ impl<'a> Sources<'a> {
         graph: &'a Graph,
         cell_root: &Path,
         checkout: &str,
+        starlark_sources: &BTreeMap<String, String>,
     ) -> Result<Self, RustGraphError> {
         let boundaries = graph
             .workspace_packages
@@ -65,13 +66,19 @@ impl<'a> Sources<'a> {
                         .source
                         .root
                         .strip_prefix(cell_root)
-                        .map_err(|_| RustGraphError::Outside(unit.source.root.clone()))?;
+                        .map_err(|_| RustGraphError::Outside(unit.source.root.clone()))?
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    let package_sources = match starlark_sources.get(&package) {
+                        Some(target) => format!(", package_sources = {}", json(target)?),
+                        None => String::new(),
+                    };
                     sources.rules.push_str(&format!(
                         "load(\"@prelude//rust:checkout.bzl\", \"cargo_source\")\n\
-                         cargo_source(name = {}, checkout = {}, package = {}, boundaries = {})\n",
+                         cargo_source(name = {}, checkout = {}, package = {}, boundaries = {}{package_sources})\n",
                         json(&name)?,
                         json(checkout)?,
-                        json(&package.to_string_lossy().replace('\\', "/"))?,
+                        json(&package)?,
                         json(&boundaries)?,
                     ));
                     Source {

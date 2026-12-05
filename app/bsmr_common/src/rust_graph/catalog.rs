@@ -47,6 +47,8 @@ struct Package {
     name: String,
     /// Manifest that defines the physical package boundary.
     manifest_path: PathBuf,
+    /// Optional default binary name declared by `[package].default-run`.
+    default_run: Option<String>,
     /// Cargo's discovered targets, including non-entrypoint helper targets.
     targets: Vec<CargoTarget>,
 }
@@ -115,7 +117,7 @@ pub(super) fn render(
             if let Some(entry) = target.entrypoint(&package.name)? {
                 let name = match entry {
                     Target::Lib(_) => "lib",
-                    Target::Bin(_) => &target.name,
+                    Target::Bin(_) | Target::DefaultBin => &target.name,
                     Target::Test(_) => continue,
                 };
                 labels.push(format!("{cell}//{path}:{name}"));
@@ -306,6 +308,7 @@ impl Package {
                         package: label,
                         mode,
                         target: entrypoint,
+                        selection: None,
                     },
                     origin,
                 });
@@ -321,7 +324,11 @@ pub(super) fn sources() -> &'static str {
 }
 
 /// Resolve a descriptor against Cargo's target catalog before planning its dependencies.
-pub fn package_name(bytes: &[u8], root: &Path, entry: &Entry) -> Result<String, RustGraphError> {
+pub fn resolve_entry(
+    bytes: &[u8],
+    root: &Path,
+    entry: &Entry,
+) -> Result<(String, Target), RustGraphError> {
     let metadata: Metadata = serde_json::from_slice(bytes)?;
     let manifest = root
         .join(entry.package.as_cell_path().path().as_str())
@@ -336,6 +343,34 @@ pub fn package_name(bytes: &[u8], root: &Path, entry: &Entry) -> Result<String, 
                 "package absent from Cargo catalog",
             )
         })?;
+    if matches!(entry.target, Target::DefaultBin) {
+        let bins: Vec<&str> = package
+            .targets
+            .iter()
+            .filter(|t| t.kind == ["bin"])
+            .map(|t| t.name.as_str())
+            .collect();
+        let chosen = match (package.default_run.as_deref(), bins.as_slice()) {
+            (Some(name), _) if bins.contains(&name) => name,
+            (_, [single]) => *single,
+            (_, []) => {
+                return Err(unsupported(
+                    &entry.package.to_string(),
+                    "package has no binary target",
+                ));
+            }
+            _ => {
+                return Err(unsupported(
+                    &entry.package.to_string(),
+                    &format!(
+                        "package has multiple binary targets ({}); specify `bin`",
+                        bins.join(", ")
+                    ),
+                ));
+            }
+        };
+        return Ok((package.name.clone(), Target::Bin(chosen.to_owned())));
+    }
     let present = package.targets.iter().any(|target| {
         target.name == entry.target.name()
             && (target.kind == [entry.target.kind()]
@@ -348,7 +383,7 @@ pub fn package_name(bytes: &[u8], root: &Path, entry: &Entry) -> Result<String, 
             "target absent from Cargo catalog",
         ));
     }
-    Ok(package.name.clone())
+    Ok((package.name.clone(), entry.target.clone()))
 }
 
 impl CargoTarget {
