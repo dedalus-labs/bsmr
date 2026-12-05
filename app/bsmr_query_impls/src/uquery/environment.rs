@@ -208,8 +208,7 @@ impl<'c> UqueryEnvironment<'c> {
             .get_interpreter_results(target.pkg())
             .await
             .with_bsmr_error_context(|| format!("Error looking up `{target}`"))?;
-        if package.get_target(target.name()).is_none() && package.missing_rust_toolchain().is_some()
-        {
+        if package.get_target(target.name()).is_none() && package.deferred_rust_import().is_some() {
             package = self
                 .delegate
                 .ctx()
@@ -329,7 +328,7 @@ impl QueryEnvironment for UqueryEnvironment<'_> {
                             };
 
                         let mut owner_targets = collect_owners(&targets);
-                        if owner_targets.is_empty() && targets.missing_rust_toolchain().is_some() {
+                        if owner_targets.is_empty() && targets.deferred_rust_import().is_some() {
                             targets = self
                                 .delegate
                                 .ctx()
@@ -395,7 +394,7 @@ impl QueryEnvironment for UqueryEnvironment<'_> {
                     .ctx()
                     .get_interpreter_results(buildfile.dupe())
                     .await?;
-                if res.missing_rust_toolchain().is_some() {
+                if res.deferred_rust_import().is_some() {
                     self.delegate
                         .ctx()
                         .get_interpreter_results_with_rust(buildfile)
@@ -437,7 +436,7 @@ pub(crate) async fn allbuildfiles<T: QueryTarget>(
             .ctx()
             .get_interpreter_results(package.dupe())
             .await?; // TODO: no longer use eval_build_file, just parse imports directly (will solve async issue too)
-        if eval_result.missing_rust_toolchain().is_some() {
+        if eval_result.deferred_rust_import().is_some() {
             eval_result = delegate
                 .ctx()
                 .get_interpreter_results_with_rust(package)
@@ -656,7 +655,7 @@ async fn top_level_imports_by_build_file(
                     Ok(label) => {
                         let res = delegate.ctx().get_interpreter_results(label.dupe()).await;
                         let res = match res {
-                            Ok(eval_result) if eval_result.missing_rust_toolchain().is_some() => {
+                            Ok(eval_result) if eval_result.deferred_rust_import().is_some() => {
                                 delegate
                                     .ctx()
                                     .get_interpreter_results_with_rust(label)

@@ -163,7 +163,7 @@ impl TargetGraphCalculation for DiceComputations<'_> {
                 .get_interpreter_results(self, target.pkg())
                 .await
                 .with_bsmr_error_context(context)?;
-            if res.get_target(target.name()).is_none() && res.missing_rust_toolchain().is_some() {
+            if res.get_target(target.name()).is_none() && res.deferred_rust_import().is_some() {
                 res = calc
                     .get_interpreter_results_with_rust(self, target.pkg())
                     .await
