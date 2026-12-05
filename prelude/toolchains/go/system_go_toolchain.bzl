@@ -72,6 +72,7 @@ def _system_go_toolchain_impl(ctx):
             go_wrapper = ctx.attrs.go_wrapper[RunInfo],
             linker = RunInfo(go_root.project(tool_prefix + "/link" + suffix)),
             packer = ctx.attrs.tool_pack[RunInfo],
+            vet = RunInfo(go_root.project(tool_prefix + "/vet" + suffix)),
             build_tags = [],
             linker_flags = [],
             assembler_flags = [],

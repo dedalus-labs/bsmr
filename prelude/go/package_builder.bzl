@@ -29,6 +29,7 @@ load(":go_error_handler.bzl", "go_build_error_handler")
 load(":go_list.bzl", "GoListOut", "go_list", "parse_go_list_out")
 load(":packages.bzl", "GoPackageInfo", "GoPkg", "GoStdlib", "GoStdlibDynamicValue", "implicit_imports", "make_compile_importcfg", "merge_pkgs")
 load(":toolchain.bzl", "GoToolchainInfo", "get_toolchain_env_vars")
+load(":vet.bzl", "vet_package")
 
 GoBuildConfig = record(
     compiler_flags = field(list[str], []),
@@ -75,6 +76,8 @@ def declare_package_build(
 
     out_shared_x = actions.declare_output(paths.basename(pkg_import_path) + "_shared.x", has_content_based_path = True)
     out_shared_a = actions.declare_output(paths.basename(pkg_import_path) + "_shared.a", has_content_based_path = True)
+    out_vetx = actions.declare_output(paths.basename(pkg_import_path) + ".vetx", has_content_based_path = True)
+    out_vet = actions.declare_output(paths.basename(pkg_import_path) + ".vet", has_content_based_path = True)
 
     cgo_gen_dir = actions.declare_output(cgo_gen_dir_name, dir = True, has_content_based_path = True)
 
@@ -112,6 +115,8 @@ def declare_package_build(
             out_shared_a = out_shared_a.as_output(),
             out_shared_x = out_shared_x.as_output(),
             out_x = out_x.as_output(),
+            out_vetx = out_vetx.as_output(),
+            out_vet = out_vet.as_output(),
             test_go_files_argsfile = test_go_files_argsfile.as_output(),
         )
     )
@@ -122,6 +127,8 @@ def declare_package_build(
             export_file = out_x,
             export_file_shared = out_shared_x,
             coverage_instrumented = config.coverage_enabled and config.coverage_mode != None,
+            vetx_file = out_vetx,
+            vet_file = out_vet,
         ),
         GoPackageInfo(
             build_out = out_x,
@@ -151,6 +158,8 @@ def _build_package_action_impl(
     out_shared_a: OutputArtifact,
     out_shared_x: OutputArtifact,
     out_x: OutputArtifact,
+    out_vetx: OutputArtifact,
+    out_vet: OutputArtifact,
     test_go_files_argsfile: OutputArtifact,
 ):
     """Compiles one ordinary or external-test package from analyzed sources."""
@@ -195,6 +204,8 @@ def _build_package_action_impl(
 
     actions.copy_file(out_shared_x, result.x_file_shared)
     actions.copy_file(out_shared_a, result.a_file_shared)
+    actions.copy_file(out_vetx, result.vetx_file)
+    actions.copy_file(out_vet, result.vet_file)
 
     return []
 
@@ -221,6 +232,8 @@ _build_package_action = dynamic_actions(
         "out_shared_a": dynattrs.output(),
         "out_shared_x": dynattrs.output(),
         "out_x": dynattrs.output(),
+        "out_vetx": dynattrs.output(),
+        "out_vet": dynattrs.output(),
         "test_go_files_argsfile": dynattrs.output(),
     },
 )
@@ -297,6 +310,8 @@ BuildPackageResult = record(
     a_file_shared = field(Artifact),
     x_file_shared = field(Artifact),
     cgo_gen_dir = field(Artifact),
+    vetx_file = field(Artifact),
+    vet_file = field(Artifact),
 )
 
 # Packages with forward declarations resolved at runtime.
@@ -430,12 +445,50 @@ def build_package(
 
     shared_x, shared_a = build_variant(shared = True)
 
+    vet_imports = go_list.imports | implicit_imports(
+        pkg_name = go_list.pkg_name,
+        pkg_import_path = params.pkg_import_path,
+        standard = params.standard,
+        has_cgo_files = len(go_list.cgo_files) > 0,
+        coverage_enabled = False,
+        coverage_mode = None,
+    )
+    vet_go_files = go_list.go_files + transformed_cgo_files
+    vetx_file = vet_package(
+        actions = actions,
+        go_toolchain = go_toolchain,
+        pkg_import_path = params.pkg_import_path,
+        package_root = params.package_root,
+        go_files = vet_go_files,
+        s_files = s_files,
+        deps = params.deps,
+        imports = vet_imports,
+        import_map = params.import_map,
+        standard = params.standard,
+        vetx_only = True,
+    )
+    vet_file = vetx_file if params.standard else vet_package(
+        actions = actions,
+        go_toolchain = go_toolchain,
+        pkg_import_path = params.pkg_import_path,
+        package_root = params.package_root,
+        go_files = vet_go_files,
+        s_files = s_files,
+        deps = params.deps,
+        imports = vet_imports,
+        import_map = params.import_map,
+        standard = False,
+        vetx_only = False,
+    )
+
     return BuildPackageResult(
         a_file = non_shared_a,
         x_file = non_shared_x,
         a_file_shared = shared_a,
         x_file_shared = shared_x,
         cgo_gen_dir = cgo_gen_dir,
+        vetx_file = vetx_file,
+        vet_file = vet_file,
     )
 
 # Keep in sync with https://github.com/golang/go/blob/go1.26.0/src/cmd/go/internal/test/test.go#L941

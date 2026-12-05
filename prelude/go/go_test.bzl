@@ -34,6 +34,17 @@ load(":link.bzl", "GoBuildMode", "get_inherited_link_pkgs", "link")
 load(":package_builder.bzl", "GoBuildConfig", "GoSourceInputs", "declare_package_build")
 load(":packages.bzl", "go_attr_pkg_name")
 load(":toolchain.bzl", "GoToolchainInfo", "evaluate_cgo_enabled")
+load(":vet.bzl", "vet_enabled")
+
+_SHUFFLE = read_root_config("go", "shuffle", None)
+
+def _shuffle_flags(shuffle: str | None) -> list[str]:
+    """Validates `go.shuffle` and returns the matching Go test runner flag."""
+    if shuffle == None or shuffle == "off":
+        return []
+    if shuffle == "on" or (shuffle != "" and shuffle.isdigit()):
+        return ["-test.shuffle=" + shuffle]
+    fail("go.shuffle must be off, on, or a non-negative integer seed, got {}".format(shuffle))
 
 def _gen_test_main(
     ctx: AnalysisContext,
@@ -171,7 +182,7 @@ def go_test_impl(ctx: AnalysisContext) -> list[Provider]:
     for resource in ctx.attrs.resources:
         copied_resources.append(ctx.actions.copy_file(resource.short_path, resource, has_content_based_path = False))
 
-    run_cmd = cmd_args(bin, hidden = [runtime_files, external_debug_info] + copied_resources)
+    run_cmd = cmd_args(bin, _shuffle_flags(_SHUFFLE), hidden = [runtime_files, external_debug_info] + copied_resources)
 
     # Setup RE executors based on the `remote_execution` param.
     re_executors = get_re_executors_from_props(ctx)
@@ -187,6 +198,7 @@ def go_test_impl(ctx: AnalysisContext) -> list[Provider]:
         cmd_args(test_go_files_argsfile, format = "@{}"),
     )
 
+    vet_info = DefaultInfo(default_output = tests.vet_file)
     return inject_test_run_info(
         ctx,
         ExternalRunnerTestInfo(
@@ -202,8 +214,9 @@ def go_test_impl(ctx: AnalysisContext) -> list[Provider]:
         ),
     ) + [
         DefaultInfo(
-            default_output = bin,
-            other_outputs = [gen_main] + runtime_files + external_debug_info + copied_resources,
+            default_output = tests.vet_file if vet_enabled() else bin,
+            other_outputs = [] if vet_enabled() else [gen_main] + runtime_files + external_debug_info + copied_resources,
+            sub_targets = {"vet": [vet_info]},
         ),
         tests_pkg_info,
     ]

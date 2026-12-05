@@ -48,6 +48,9 @@ GoPkg = record(
     export_file = field(Artifact),
     export_file_shared = field(Artifact),
     coverage_instrumented = field(bool),
+    vetx_file = field(Artifact),
+    vet_file = field(Artifact | None, None),
+    standard = field(bool, False),
 )
 
 GoStdlibDynamicValue = provider(

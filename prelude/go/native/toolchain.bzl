@@ -9,8 +9,10 @@ load("@prelude//:prelude.bzl", "native")
 load("@prelude//go_bootstrap:go_bootstrap.bzl", "GoBootstrapDistrInfo")
 load("@prelude//toolchains/go:go_bootstrap_toolchain.bzl", "go_bootstrap_distr", "go_bootstrap_toolchain")
 load("@prelude//toolchains/go:go_toolchain.bzl", "go_distr", "go_toolchain")
+load("@prelude//utils:bsmrconfig.bzl", "read_bool")
 
 _SDK = ":go_sdk_archive"
+_RACE = read_bool("go", "race", default = False, root_cell = True)
 
 # Go requires absolute cache and root paths, while actions receive project-relative ones.
 _COMPILE_WRAPPER = 'scratch="$(cd "$BSMR_SCRATCH_PATH" && pwd)" && GOROOT="$(cd "$2" && pwd)" GOCACHE="$scratch" TMPDIR="$scratch" exec "$1" build -trimpath -buildvcs=false -o "$3" "$4"'
@@ -95,6 +97,7 @@ def native_go_toolchains(lock: str):
         env_go_os = _target_goos(),
         env_go_experiment = ["none"],
         go_distr = ":go_distr",
+        race = _RACE,
         allow_local_cache_upload = True,
         visibility = ["PUBLIC"],
     )
