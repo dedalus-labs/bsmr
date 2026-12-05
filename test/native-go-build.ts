@@ -137,6 +137,26 @@ async function monorepoMissingRustToolchain() {
 	assert.match(showOutput.stdout, /root\/\/crates\/app:app/);
 }
 
+/** Exclude nested modules from a parent module's native Go import graph. */
+async function nestedModuleBoundary() {
+	const directory = join(root, "nested-module");
+	mkdirSync(join(directory, "cmd/app"), { recursive: true });
+	mkdirSync(join(directory, "tests/cmd/nested"), { recursive: true });
+	workspaces.push(directory);
+	writeFileSync(join(directory, "go.mod"), `module example.com/app\n\ngo 1.26.0\ntoolchain go${version}\n`);
+	writeFileSync(join(directory, "cmd/app/main.go"), 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Print("parent\\n") }\n');
+	writeFileSync(join(directory, "tests/go.mod"), `module example.com/app/tests\n\ngo 1.26.0\ntoolchain go${version}\n`);
+	writeFileSync(join(directory, "tests/cmd/nested/main.go"), 'package main\n\nimport "example.com/app/tests/missing"\n\nfunc main() { _ = missing.Value }\n');
+	const context = { ...options, cwd: directory };
+	await run(executable, ["init"], context);
+	await run(executable, ["build", "cmd/app", "--console", "none"], context);
+	assert.equal((await run(executable, ["run", "//cmd/app:bin", "--console", "none"], context)).stdout, "parent\n");
+	await run(executable, ["build", "//...", "--console", "none"], context);
+	const targets = (await run(executable, ["targets", "//...", "--console", "none"], context)).stdout;
+	assert.ok(targets.includes("root//cmd/app:bin"), targets);
+	assert.ok(!targets.includes("//tests"), targets);
+}
+
 /** Verify native Go `-race`, `-shuffle`, and `go vet` actions and cache behavior. */
 async function testParity() {
 	const directory = join(root, "test-parity");
@@ -194,7 +214,7 @@ async function testParity() {
 	const vetColdActions: Action[] = vetColdLog.stdout.trim().split("\n").map((line) => JSON.parse(line));
 	assert.ok(vetColdActions.some(({ reproducer }) => reproducer.executor === "Local"), vetColdLog.stdout);
 	await clean(directory);
-	const vetWarm = await run(executable, ["build", "//good/...","-c", "go.vet=true", "--console", "simple"], context);
+	const vetWarm = await run(executable, ["build", "//good/...", "-c", "go.vet=true", "--console", "simple"], context);
 	const vetWarmTrace = /Build ID: ([a-f0-9-]+)/.exec(vetWarm.stderr)?.[1];
 	assert.ok(vetWarmTrace, vetWarm.stderr);
 	const vetWarmLog = await run(executable, ["log", "what-ran", "--trace-id", vetWarmTrace, "--format", "json", "--filter-category", "go_vet", "--no-remote"], context);
@@ -436,8 +456,9 @@ build\t${arch === "arm64" ? "GOARM64=v8.0" : "GOAMD64=v1"}
 	assert.ok(!existsSync(join(tools, "vendor/example.com/greeter/cmd/greet/BUILD.bsmr")));
 	await monorepo();
 	await monorepoMissingRustToolchain();
+	await nestedModuleBoundary();
 	await testParity();
-	process.stdout.write(`ok: Go ${version} embeds, target selection, stripping, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots, Go beside uninstalled Rust toolchain, race, shuffle, vet\n`);
+	process.stdout.write(`ok: Go ${version} embeds, target selection, stripping, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots, Go beside uninstalled Rust toolchain, nested module boundaries, race, shuffle, vet\n`);
 } finally {
 	await Promise.all(workspaces.map((directory) => run(executable, ["kill"], { ...options, cwd: directory })));
 	rmSync(root, { recursive: true });
