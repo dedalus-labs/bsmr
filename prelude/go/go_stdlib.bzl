@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -149,6 +155,7 @@ def _declare_stdlib_package_build(
 
     out_a_shared = actions.declare_output(params.pkg_import_path + "_shared.a", has_content_based_path = True)
     out_x_shared = actions.declare_output(params.pkg_import_path + "_shared.x", has_content_based_path = True)
+    out_vetx = actions.declare_output(params.pkg_import_path + ".vetx", has_content_based_path = True)
 
     actions.dynamic_output_new(
         _build_stdlib_package(
@@ -161,6 +168,7 @@ def _declare_stdlib_package_build(
             out_x = out_x.as_output(),
             out_a_shared = out_a_shared.as_output(),
             out_x_shared = out_x_shared.as_output(),
+            out_vetx = out_vetx.as_output(),
         )
     )
 
@@ -170,6 +178,8 @@ def _declare_stdlib_package_build(
         export_file = out_x,
         export_file_shared = out_x_shared,
         coverage_instrumented = params.coverage_enabled and params.coverage_mode != None,
+        vetx_file = out_vetx,
+        standard = True,
     )
 
 def _build_stdlib_package_impl(
@@ -183,6 +193,7 @@ def _build_stdlib_package_impl(
     out_x: OutputArtifact,
     out_a_shared: OutputArtifact,
     out_x_shared: OutputArtifact,
+    out_vetx: OutputArtifact,
 ) -> list[Provider]:
     result = build_package(
         actions = actions,
@@ -196,6 +207,7 @@ def _build_stdlib_package_impl(
     actions.copy_file(out_x, result.x_file)
     actions.copy_file(out_a_shared, result.a_file_shared)
     actions.copy_file(out_x_shared, result.x_file_shared)
+    actions.copy_file(out_vetx, result.vetx_file)
     return []
 
 _build_stdlib_package = dynamic_actions(
@@ -213,6 +225,7 @@ _build_stdlib_package = dynamic_actions(
         "out_x": dynattrs.output(),
         "out_a_shared": dynattrs.output(),
         "out_x_shared": dynattrs.output(),
+        "out_vetx": dynattrs.output(),
     },
 )
 

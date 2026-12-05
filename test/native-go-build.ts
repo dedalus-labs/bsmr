@@ -157,6 +157,86 @@ async function nestedModuleBoundary() {
 	assert.ok(!targets.includes("//tests"), targets);
 }
 
+/** Verify native Go `-race`, `-shuffle`, and `go vet` actions and cache behavior. */
+async function testParity() {
+	const directory = join(root, "test-parity");
+	for (const pkg of ["clean", "racy", "order", "dep", "good", "bad", "badtest"]) {
+		mkdirSync(join(directory, pkg), { recursive: true });
+	}
+	workspaces.push(directory);
+	writeFileSync(join(directory, "go.mod"), `module example.com/parity\n\ngo 1.26.0\ntoolchain go${version}\n`);
+	writeFileSync(join(directory, "clean/clean.go"), "package clean\n\nfunc Value() int { return 1 }\n");
+	writeFileSync(join(directory, "clean/clean_test.go"), 'package clean\n\nimport "testing"\n\nfunc TestCleanOne(t *testing.T) { if Value() != 1 { t.Fail() } }\nfunc TestCleanTwo(t *testing.T) {}\n');
+	writeFileSync(join(directory, "racy/racy.go"), "package racy\n\nfunc Stub() {}\n");
+	writeFileSync(
+		join(directory, "racy/racy_test.go"),
+		'package racy\n\nimport (\n\t"sync"\n\t"testing"\n)\n\nfunc TestDataRace(t *testing.T) {\n\tx := 0\n\tvar wg sync.WaitGroup\n\twg.Add(2)\n\tgo func() { defer wg.Done(); x = 1 }()\n\tgo func() { defer wg.Done(); x = 2 }()\n\twg.Wait()\n\t_ = x\n}\n',
+	);
+	writeFileSync(join(directory, "order/order.go"), "package order\n\nfunc Stub() {}\n");
+	writeFileSync(
+		join(directory, "order/order_test.go"),
+		'package order\n\nimport "testing"\n\nvar initialized bool\n\nfunc TestA(t *testing.T) { initialized = true }\nfunc TestB(t *testing.T) { if !initialized { t.Fatal("ran before TestA") } }\nfunc TestC(t *testing.T) { if !initialized { t.Fatal("ran before TestA") } }\nfunc TestD(t *testing.T) { if !initialized { t.Fatal("ran before TestA") } }\nfunc TestE(t *testing.T) { if !initialized { t.Fatal("ran before TestA") } }\n',
+	);
+	writeFileSync(join(directory, "dep/dep.go"), 'package dep\n\nimport "fmt"\n\nfunc Logf(format string, args ...any) { fmt.Printf(format, args...) }\n');
+	writeFileSync(join(directory, "good/good.go"), 'package good\n\nimport "example.com/parity/dep"\n\nfunc Good() { dep.Logf("%d", 1) }\n');
+	writeFileSync(join(directory, "bad/bad.go"), 'package bad\n\nimport "example.com/parity/dep"\n\nfunc Bad() { dep.Logf("%d", "wrong") }\n');
+	writeFileSync(join(directory, "badtest/badtest.go"), "package badtest\n\nfunc OK() {}\n");
+	writeFileSync(join(directory, "badtest/badtest_test.go"), 'package badtest\n\nimport (\n\t"fmt"\n\t"testing"\n)\n\nfunc TestBadPrintf(t *testing.T) { fmt.Printf("%d", "bad-in-test") }\n');
+	const context = { ...options, cwd: directory };
+	await run(executable, ["init"], context);
+	await run(executable, ["go", "sync"], context);
+	// Race detector catches an unsynchronized write and passes on clean tests.
+	await run(executable, ["test", "//clean:test", "-c", "go.race=true", "--console", "simple"], context);
+	await run(executable, ["test", "//racy:test", "--console", "simple"], context);
+	await assert.rejects(
+		run(executable, ["test", "//racy:test", "-c", "go.race=true", "--console", "simple"], context),
+		(error: Error & { stdout?: string; stderr?: string }) => {
+			assert.match(`${error.stdout ?? ""}\n${error.stderr ?? ""}`, /DATA RACE/);
+			return true;
+		},
+	);
+	await assert.rejects(run(executable, ["test", "//clean:test", "-c", "go.race=invalid"], context), /cannot coerce.*bool/);
+	// Shuffle runs with `on` or an explicit seed, fails order-dependent tests, and rejects bad values.
+	await run(executable, ["test", "//order:test", "-c", "go.shuffle=off", "--console", "simple"], context);
+	const shuffledOn = await run(executable, ["test", "//clean:test", "-c", "go.shuffle=on", "--console", "simple", "--", "--test-arg", "-test.v"], context);
+	assert.match(`${shuffledOn.stdout}\n${shuffledOn.stderr}`, /-test\.shuffle \d+/);
+	const shuffledSeed = await run(executable, ["test", "//clean:test", "-c", "go.shuffle=42", "--console", "simple", "--", "--test-arg", "-test.v"], context);
+	assert.match(`${shuffledSeed.stdout}\n${shuffledSeed.stderr}`, /-test\.shuffle 42/);
+	await assert.rejects(run(executable, ["test", "//order:test", "-c", "go.shuffle=1", "--console", "simple"], context), /ran before TestA/);
+	for (const badShuffle of ["invalid", "-1"]) {
+		await assert.rejects(run(executable, ["test", "//clean:test", "-c", `go.shuffle=${badShuffle}`], context), /go\.shuffle must be off, on, or a non-negative integer seed/);
+	}
+	// `go vet` runs as a cached action, propagates cross-package printf facts, and vets tests.
+	const vetCold = await run(executable, ["build", "//good:lib[vet]", "--console", "simple"], context);
+	const vetColdTrace = /Build ID: ([a-f0-9-]+)/.exec(vetCold.stderr)?.[1];
+	assert.ok(vetColdTrace, vetCold.stderr);
+	const vetColdLog = await run(executable, ["log", "what-ran", "--trace-id", vetColdTrace, "--format", "json", "--filter-category", "go_vet", "--no-remote"], context);
+	const vetColdActions: Action[] = vetColdLog.stdout.trim().split("\n").map((line) => JSON.parse(line));
+	assert.ok(vetColdActions.some(({ reproducer }) => reproducer.executor === "Local"), vetColdLog.stdout);
+	await clean(directory);
+	const vetWarm = await run(executable, ["build", "//good/...", "-c", "go.vet=true", "--console", "simple"], context);
+	const vetWarmTrace = /Build ID: ([a-f0-9-]+)/.exec(vetWarm.stderr)?.[1];
+	assert.ok(vetWarmTrace, vetWarm.stderr);
+	const vetWarmLog = await run(executable, ["log", "what-ran", "--trace-id", vetWarmTrace, "--format", "json", "--filter-category", "go_vet", "--no-remote"], context);
+	const vetWarmActions: Action[] = vetWarmLog.stdout.trim().split("\n").map((line) => JSON.parse(line));
+	assert.ok(vetWarmActions.length > 0 && vetWarmActions.every(({ reproducer }) => reproducer.executor === "Cache"), vetWarmLog.stdout);
+	for (const args of [
+		["build", "//bad:lib[vet]", "--console", "simple"],
+		["build", "//bad/...", "-c", "go.vet=true", "--console", "simple"],
+	]) {
+		await assert.rejects(run(executable, args, context), /dep\.Logf format %d has arg "wrong" of wrong type string/);
+	}
+	for (const args of [
+		["build", "//badtest:test[vet]", "--console", "simple"],
+		["build", "//badtest/...", "-c", "go.vet=true", "--console", "simple"],
+	]) {
+		await assert.rejects(run(executable, args, context), /fmt\.Printf format %d has arg "bad-in-test" of wrong type string/);
+	}
+	writeFileSync(join(directory, "good/good.go"), 'package good\n\nimport "example.com/parity/dep"\n\nfunc Good() { dep.Logf("%d", "edited") }\n');
+	await assert.rejects(run(executable, ["build", "//good:lib[vet]", "--console", "simple"], context), /dep\.Logf format %d has arg "edited" of wrong type string/);
+	await assert.rejects(run(executable, ["build", "//good:lib", "-c", "go.vet=invalid"], context), /cannot coerce.*bool/);
+}
+
 type Action = { identity: string; reproducer: { executor: string } };
 type BuildOptions = Readonly<{ internal?: boolean; target?: "amd64" | "arm64"; strip?: boolean }>;
 
@@ -377,7 +457,8 @@ build\t${arch === "arm64" ? "GOARM64=v8.0" : "GOAMD64=v1"}
 	await monorepo();
 	await monorepoMissingRustToolchain();
 	await nestedModuleBoundary();
-	process.stdout.write(`ok: Go ${version} embeds, target selection, stripping, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots, Go beside uninstalled Rust toolchain, nested module boundaries\n`);
+	await testParity();
+	process.stdout.write(`ok: Go ${version} embeds, target selection, stripping, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots, Go beside uninstalled Rust toolchain, nested module boundaries, race, shuffle, vet\n`);
 } finally {
 	await Promise.all(workspaces.map((directory) => run(executable, ["kill"], { ...options, cwd: directory })));
 	rmSync(root, { recursive: true });

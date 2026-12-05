@@ -32,6 +32,7 @@ load(":link.bzl", "GoBuildMode", "link", "merge_link_modules")
 load(":package_builder.bzl", "GoBuildConfig", "GoSourceInputs", "declare_package_build")
 load(":packages.bzl", "go_attr_pkg_name")
 load(":toolchain.bzl", "evaluate_cgo_enabled")
+load(":vet.bzl", "vet_enabled")
 
 def _binary_build_info(pkg_import_path: str, modules: list[str], deps: list[Dependency]) -> list[str]:
     """Assemble sorted debug.BuildInfo lines from the binary and its linked library modules."""
@@ -105,10 +106,12 @@ def go_binary_impl(ctx: AnalysisContext) -> list[Provider]:
         other_outputs.append(resource.default_output)
         other_outputs.extend(resource.other_outputs)
 
+    vet_info = DefaultInfo(default_output = lib.vet_file)
     return [
         DefaultInfo(
-            default_output = bin,
-            other_outputs = other_outputs,
+            default_output = lib.vet_file if vet_enabled() else bin,
+            other_outputs = [] if vet_enabled() else other_outputs,
+            sub_targets = {"vet": [vet_info]},
         ),
         RunInfo(args = cmd_args(bin, hidden = other_outputs)),
         DistInfo(nondebug_runtime_files = runtime_files),

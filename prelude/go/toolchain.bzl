@@ -24,6 +24,7 @@ GoDistrInfo = provider(
         "tool_cover": provider_field(RunInfo),
         "tool_cgo": provider_field(RunInfo),
         "tool_link": provider_field(RunInfo),
+        "tool_vet": provider_field(RunInfo),
         "version": provider_field(GoVersion | None),
     },
 )
@@ -53,6 +54,7 @@ GoToolchainInfo = provider(
         "linker": provider_field(RunInfo),
         "linker_flags": provider_field(typing.Any, default = []),
         "packer": provider_field(RunInfo),
+        "vet": provider_field(RunInfo),
         "build_tags": provider_field(list[str], default = []),
         "asan": provider_field(bool, default = False),
         "race": provider_field(bool, default = False),

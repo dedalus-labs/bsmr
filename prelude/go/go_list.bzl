@@ -72,7 +72,7 @@ def go_list(
         ["-goos", go_toolchain.env_go_os],
         ["-goarch", go_toolchain.env_go_arch],
         [["-tags", ",".join(all_tags)] if all_tags else []],
-        ["-race"] if go_toolchain.race and cgo_enabled else [],
+        ["-race"] if go_toolchain.race else [],
         ["-asan"] if go_toolchain.asan and cgo_enabled else [],
         ["-cgo"] if cgo_enabled else [],
         ["-tests"] if with_tests else [],
