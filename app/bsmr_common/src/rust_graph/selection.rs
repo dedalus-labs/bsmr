@@ -8,6 +8,7 @@
 use bsmr_core::cells::name::CellName;
 use dice::DiceComputations;
 
+use super::entry::ExplicitSelection;
 use super::entry::Mode;
 use crate::config::dice::HasConfigs;
 use crate::config::key::BsmrconfigKeyRef;
@@ -57,6 +58,16 @@ impl Selection {
             default_features: default_features.unwrap_or(true),
             all_features: all_features.unwrap_or(false),
         })
+    }
+
+    /// Applies target-declared feature and profile overrides on top of workspace defaults.
+    pub fn with_override(self, explicit: &ExplicitSelection) -> Self {
+        Self {
+            profile: explicit.profile.clone().unwrap_or(self.profile),
+            features: explicit.features.clone(),
+            default_features: explicit.default_features,
+            all_features: explicit.all_features,
+        }
     }
 
     /// Return the effective Cargo profile name.
