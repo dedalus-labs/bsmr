@@ -33,15 +33,10 @@ pub async fn render(
         )
         .into());
     }
-    let base = root.cell_relative_path().as_str();
-    let prefix = if base.is_empty() {
-        String::new()
-    } else {
-        format!("{base}/")
-    };
     let mut packages = BTreeMap::new();
     let mut unavailable = Vec::new();
-    let mut pending = VecDeque::from([base.to_owned()]);
+    // Walk the whole root cell so nested workspaces can resolve path dependencies outside their directory.
+    let mut pending = VecDeque::from([String::new()]);
     while let Some(path) = pending.pop_front() {
         let label = PackageLabel::new(
             root.cell_name(),
@@ -57,21 +52,12 @@ pub async fn render(
                 format!("{path}/{nested}")
             });
         }
-        let relative = if base.is_empty() {
-            path.clone()
-        } else if path == base {
-            String::new()
-        } else {
-            path.strip_prefix(&prefix)
-                .expect("descendant package starts with workspace prefix")
-                .to_owned()
-        };
         if !matches!(listing.build_source(), PackageBuildSource::Native) {
-            unavailable.push(relative);
+            unavailable.push(path);
             continue;
         }
         packages.insert(
-            relative,
+            path.clone(),
             format!("{}//{path}:__bsmr_checkout_sources", root.cell_name()),
         );
     }

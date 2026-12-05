@@ -246,7 +246,8 @@ pub struct MissingTargets {
     package: PackageLabel,
     buildfile_path: Arc<BuildFilePath>,
     all_target_nodes: Vec<TargetNode>,
-    missing_rust_toolchain: Option<String>,
+    /// Deferred native Cargo import state when Cargo import was skipped for this package.
+    missing_rust_toolchain: Option<bsmr_common::rust_graph::dice::DeferredRustImport>,
 }
 
 impl MissingTargets {
@@ -265,23 +266,14 @@ impl MissingTargets {
 
     /// Returns all missing target labels (when named) paired with their typed errors.
     pub fn into_all_errors(self) -> Vec<(Option<TargetLabel>, bsmr_error::Error)> {
-        if let Some(channel) = self.missing_rust_toolchain {
+        if let Some(deferred) = self.missing_rust_toolchain {
             if self.missing_targets.is_empty() {
-                return vec![(
-                    None,
-                    bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel).into(),
-                )];
+                return vec![(None, deferred.into_error().into())];
             }
             return self
                 .missing_targets
                 .into_iter()
-                .map(|target| {
-                    (
-                        Some(target),
-                        bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel.clone())
-                            .into(),
-                    )
-                })
+                .map(|target| (Some(target), deferred.clone().into_error().into()))
                 .collect();
         }
         let package = self.package;
@@ -335,9 +327,9 @@ impl MissingTargets {
     /// Warning message emitted when missing targets are skipped.
     pub fn missing_targets_warning(self) -> String {
         if self.missing_targets.is_empty()
-            && let Some(channel) = self.missing_rust_toolchain
+            && let Some(deferred) = self.missing_rust_toolchain
         {
-            return bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel).to_string();
+            return deferred.into_error().to_string();
         }
         Self::gen_missing_target_warning(self.missing_targets)
     }
@@ -353,8 +345,8 @@ pub struct EvaluationResult {
     imports: Vec<ImportPath>,
     super_package: SuperPackage,
     targets: TargetsMap,
-    /// Pinned Rust toolchain channel when native Cargo import was skipped for this package.
-    missing_rust_toolchain: Option<String>,
+    /// Deferred native Cargo import state when Cargo import was skipped for this package.
+    missing_rust_toolchain: Option<bsmr_common::rust_graph::dice::DeferredRustImport>,
     #[pagable(discard = "None")]
     pub starlark_profile: Option<Arc<dyn StarlarkProfileDataAndStatsDyn>>,
     /// Peak allocated bytes on the starlark heap during BUILD.bsmr file evaluation.
@@ -380,14 +372,19 @@ impl EvaluationResult {
         }
     }
 
-    /// Records that native Cargo import was skipped because the pinned toolchain is not installed.
-    pub fn set_missing_rust_toolchain(&mut self, channel: Option<String>) {
-        self.missing_rust_toolchain = channel;
+    /// Records that native Cargo import was deferred for this package.
+    pub fn set_missing_rust_toolchain(
+        &mut self,
+        deferred: Option<bsmr_common::rust_graph::dice::DeferredRustImport>,
+    ) {
+        self.missing_rust_toolchain = deferred;
     }
 
-    /// Returns the pinned Rust toolchain channel if native Cargo import was skipped for this package.
-    pub fn missing_rust_toolchain(&self) -> Option<&str> {
-        self.missing_rust_toolchain.as_deref()
+    /// Returns the deferred native Cargo import state when import was skipped for this package.
+    pub fn missing_rust_toolchain(
+        &self,
+    ) -> Option<&bsmr_common::rust_graph::dice::DeferredRustImport> {
+        self.missing_rust_toolchain.as_ref()
     }
 
     /// Returns whether `spec` requests a wildcard or a target absent from this package while native Rust import was skipped.
@@ -432,9 +429,8 @@ impl EvaluationResult {
         path: &TargetNameRef,
     ) -> bsmr_error::Result<TargetNodeRef<'a>> {
         self.get_target(path).ok_or_else(|| {
-            if let Some(channel) = &self.missing_rust_toolchain {
-                return bsmr_common::rust_graph::RustGraphError::MissingToolchain(channel.clone())
-                    .into();
+            if let Some(deferred) = &self.missing_rust_toolchain {
+                return deferred.clone().into_error().into();
             }
             MissingTargetError::new(
                 path,

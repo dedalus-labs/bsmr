@@ -64,7 +64,7 @@ impl Renderer<'_> {
                 format!("{}[script]", self.sources[unit.package_id.as_str()].root),
                 unit.source
                     .root
-                    .strip_prefix(&self.graph.workspace_root)
+                    .strip_prefix(self.cell_root)
                     .map_err(|_| RustGraphError::Outside(unit.source.root.clone()))?
                     .to_string_lossy()
                     .replace('\\', "/"),

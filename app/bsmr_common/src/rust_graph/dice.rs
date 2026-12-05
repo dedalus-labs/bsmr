@@ -64,6 +64,57 @@ struct RustSnapshot {
     files: BTreeMap<String, String>,
 }
 
+/// Minimal Cargo manifest fields needed to locate the owning workspace root.
+#[derive(serde::Deserialize)]
+struct ManifestHeader {
+    workspace: Option<toml::Value>,
+    package: Option<PackageHeader>,
+}
+
+#[derive(serde::Deserialize)]
+struct PackageHeader {
+    workspace: Option<String>,
+}
+
+/// Returns the snapshot key for a `Cargo.toml` in `dir_rel`.
+fn manifest_key(dir_rel: &str) -> String {
+    if dir_rel.is_empty() {
+        "Cargo.toml".to_owned()
+    } else {
+        format!("{dir_rel}/Cargo.toml")
+    }
+}
+
+/// Normalizes a relative `[package].workspace` path against `package_rel` inside the cell.
+fn resolve_explicit_workspace(package_rel: &str, relative: &str) -> bsmr_error::Result<String> {
+    use std::path::Component;
+
+    let mut parts: Vec<&str> = package_rel
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    for component in Path::new(relative).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if parts.pop().is_none() {
+                    return Err(super::RustGraphError::Outside(PathBuf::from(relative)).into());
+                }
+            }
+            Component::Normal(part) => {
+                let part = part
+                    .to_str()
+                    .ok_or_else(|| super::RustGraphError::Outside(PathBuf::from(relative)))?;
+                parts.push(part);
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(super::RustGraphError::Outside(PathBuf::from(relative)).into());
+            }
+        }
+    }
+    Ok(parts.join("/"))
+}
+
 impl RustSnapshot {
     /// Materializes every tracked Cargo input under a fresh temporary workspace root.
     fn materialize(&self, root: &Path) -> bsmr_error::Result<()> {
@@ -75,22 +126,50 @@ impl RustSnapshot {
         Ok(())
     }
 
-    /// Returns the outermost ancestor directory of `package_rel` containing a `Cargo.toml`.
-    fn workspace_root(&self, package_rel: &str) -> Option<String> {
-        if self.files.contains_key("Cargo.toml") {
-            return Some(String::new());
-        }
-        let mut prefix = String::new();
-        for component in package_rel.split('/').filter(|part| !part.is_empty()) {
-            if !prefix.is_empty() {
-                prefix.push('/');
+    /// Returns whether `workspace_rel` has a captured `Cargo.lock`.
+    fn has_lockfile(&self, workspace_rel: &str) -> bool {
+        let key = if workspace_rel.is_empty() {
+            "Cargo.lock".to_owned()
+        } else {
+            format!("{workspace_rel}/Cargo.lock")
+        };
+        self.files.contains_key(&key)
+    }
+
+    /// Returns the nearest enclosing `[workspace]` for `package_rel`, honoring `[package].workspace`
+    /// and falling back to the nearest standalone `Cargo.toml` when no enclosing `[workspace]` exists.
+    fn workspace_root(&self, package_rel: &str) -> bsmr_error::Result<Option<String>> {
+        if let Some(source) = self.files.get(&manifest_key(package_rel)) {
+            let header: ManifestHeader = toml::from_str(source)?;
+            if header.workspace.is_some() {
+                return Ok(Some(package_rel.to_owned()));
             }
-            prefix.push_str(component);
-            if self.files.contains_key(&format!("{prefix}/Cargo.toml")) {
-                return Some(prefix);
+            if let Some(workspace) = header.package.and_then(|pkg| pkg.workspace) {
+                return Ok(Some(resolve_explicit_workspace(package_rel, &workspace)?));
             }
         }
-        None
+        let mut nearest_manifest = None;
+        let mut current = Some(package_rel);
+        while let Some(rel) = current {
+            if let Some(source) = self.files.get(&manifest_key(rel)) {
+                if nearest_manifest.is_none() {
+                    nearest_manifest = Some(rel.to_owned());
+                }
+                let header: ManifestHeader = toml::from_str(source)?;
+                if header.workspace.is_some() {
+                    return Ok(Some(rel.to_owned()));
+                }
+            }
+            current = if rel.is_empty() {
+                None
+            } else {
+                match rel.rsplit_once('/') {
+                    Some((parent, _)) => Some(parent),
+                    None => Some(""),
+                }
+            };
+        }
+        Ok(nearest_manifest)
     }
 
     /// Reads the nearest `rust-toolchain.toml` from `workspace_rel` up to the cell root.
@@ -141,6 +220,21 @@ fn join_rel(root: &Path, relative: &str) -> PathBuf {
     }
 }
 
+/// Builds the missing-lockfile diagnostic path and generating command for `workspace_rel`.
+fn missing_lockfile(workspace_rel: &str) -> (String, String) {
+    if workspace_rel.is_empty() {
+        (
+            "Cargo.lock".to_owned(),
+            "cargo generate-lockfile".to_owned(),
+        )
+    } else {
+        (
+            format!("{workspace_rel}/Cargo.lock"),
+            format!("cargo generate-lockfile --manifest-path {workspace_rel}/Cargo.toml"),
+        )
+    }
+}
+
 /// Reads a Cargo lockfile and fails with its path and generating command when absent.
 pub(super) fn read_lockfile(
     workspace_root: &Path,
@@ -150,17 +244,7 @@ pub(super) fn read_lockfile(
     match std::fs::read(&lock_path) {
         Ok(bytes) => Ok(bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let (path, command) = if workspace_rel.is_empty() {
-                (
-                    "Cargo.lock".to_owned(),
-                    "cargo generate-lockfile".to_owned(),
-                )
-            } else {
-                (
-                    format!("{workspace_rel}/Cargo.lock"),
-                    format!("cargo generate-lockfile --manifest-path {workspace_rel}/Cargo.toml"),
-                )
-            };
+            let (path, command) = missing_lockfile(workspace_rel);
             Err(super::RustGraphError::MissingLockfile { path, command }.into())
         }
         Err(error) => {
@@ -352,21 +436,47 @@ async fn ensure_toolchain(
     }
 }
 
-/// Cached Cargo workspace resolution, or the missing pinned toolchain channel that prevented it.
+/// Reason native Cargo import was deferred while loading non-Rust targets in a package.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, allocative::Allocative, Pagable)]
+pub enum DeferredRustImport {
+    /// The pinned Rust release in `rust-toolchain.toml` is not installed in rustup.
+    MissingToolchain(String),
+    /// The enclosing Cargo workspace has no `Cargo.lock`.
+    MissingLockfile {
+        /// Workspace-relative lockfile path that was not found.
+        path: String,
+        /// Exact Cargo command that generates the missing lockfile.
+        command: String,
+    },
+}
+
+impl DeferredRustImport {
+    /// Converts this deferred import state into its user-facing typed error.
+    pub fn into_error(self) -> super::RustGraphError {
+        match self {
+            Self::MissingToolchain(channel) => super::RustGraphError::MissingToolchain(channel),
+            Self::MissingLockfile { path, command } => {
+                super::RustGraphError::MissingLockfile { path, command }
+            }
+        }
+    }
+}
+
+/// Cached Cargo workspace resolution, or the deferred prerequisite that prevented it.
 #[derive(Debug, Eq, PartialEq, allocative::Allocative, Pagable)]
 enum RustGraph {
     /// Resolved workspace catalog with generated rules and directory target selections.
     Catalog(catalog::Catalog),
-    /// The pinned Rust release in `rust-toolchain.toml` is not installed in rustup.
-    MissingToolchain(String),
+    /// Native Rust import was deferred until a Rust target is explicitly requested.
+    Deferred(DeferredRustImport),
 }
 
-/// Lowered native Cargo rules for a package, or the missing toolchain that skipped them.
+/// Lowered native Cargo rules for a package, or the deferred prerequisite that skipped them.
 pub enum RustBuildFile {
     /// Starlark rules for this package's Cargo targets.
     Rules(String),
-    /// Native Rust import was skipped because the pinned toolchain channel is not installed.
-    MissingToolchain(String),
+    /// Native Rust import was deferred so non-Rust targets in the package still load.
+    Deferred(DeferredRustImport),
 }
 
 #[derive(
@@ -399,9 +509,19 @@ impl Key for RustGraphKey {
             RustToolchainPolicy::Lazy => {
                 let _installed = ctx.compute(&super::InstalledRustToolchains).await?;
                 match captured.resolve_toolchain(&self.1)? {
-                    ResolvedToolchain::Installed(toolchain) => toolchain,
+                    ResolvedToolchain::Installed(toolchain) => {
+                        if !captured.has_lockfile(&self.1) {
+                            let (path, command) = missing_lockfile(&self.1);
+                            return Ok(Arc::new(RustGraph::Deferred(
+                                DeferredRustImport::MissingLockfile { path, command },
+                            )));
+                        }
+                        toolchain
+                    }
                     ResolvedToolchain::Missing { channel, .. } => {
-                        return Ok(Arc::new(RustGraph::MissingToolchain(channel)));
+                        return Ok(Arc::new(RustGraph::Deferred(
+                            DeferredRustImport::MissingToolchain(channel),
+                        )));
                     }
                 }
             }
@@ -411,7 +531,7 @@ impl Key for RustGraphKey {
         let root = snapshot.path().canonicalize()?;
         captured.materialize(&root)?;
         let workspace_root = join_rel(&root, &self.1);
-        let metadata = resolve(&toolchain, &workspace_root, &self.1).await?;
+        let metadata = resolve(&toolchain, &root, &workspace_root, &self.1).await?;
         let mut catalog =
             catalog::render(&metadata, &workspace_root, &root, &self.1, self.0.as_str())?;
         catalog
@@ -469,11 +589,12 @@ impl RustGraphKey {
 /// Resolve offline without ambient configuration or changes to the captured lockfile.
 async fn resolve(
     toolchain: &RustToolchain,
+    cell_root: &Path,
     workspace_root: &Path,
     workspace_rel: &str,
 ) -> bsmr_error::Result<Vec<u8>> {
     let lock = read_lockfile(workspace_root, workspace_rel)?;
-    for ancestor in workspace_root.ancestors().skip(1) {
+    for ancestor in cell_root.ancestors().skip(1) {
         for config in [".cargo/config", ".cargo/config.toml"] {
             if ancestor.join(config).exists() {
                 return Err(unsupported("resolver", "inherited Cargo configuration").into());
@@ -520,7 +641,7 @@ pub async fn build_file(
     let captured = ctx.compute(&RustSnapshotKey(package.cell_name())).await??;
     let package_rel = package.as_cell_path().path().as_str();
     let workspace_rel = captured
-        .workspace_root(package_rel)
+        .workspace_root(package_rel)?
         .unwrap_or_else(|| package_rel.to_owned());
     match ctx
         .compute(&RustGraphKey(package.cell_name(), workspace_rel, policy))
@@ -534,9 +655,7 @@ pub async fn build_file(
             };
             Ok(RustBuildFile::Rules(rules))
         }
-        RustGraph::MissingToolchain(channel) => {
-            Ok(RustBuildFile::MissingToolchain(channel.clone()))
-        }
+        RustGraph::Deferred(deferred) => Ok(RustBuildFile::Deferred(deferred.clone())),
     }
 }
 
@@ -547,7 +666,7 @@ pub async fn is_workspace_root(
 ) -> bsmr_error::Result<bool> {
     let captured = ctx.compute(&RustSnapshotKey(package.cell_name())).await??;
     let package_rel = package.as_cell_path().path().as_str();
-    Ok(captured.workspace_root(package_rel).as_deref() == Some(package_rel))
+    Ok(captured.workspace_root(package_rel)?.as_deref() == Some(package_rel))
 }
 
 /// Expand a Cargo directory using the same metadata that defines its public targets.
@@ -574,7 +693,7 @@ pub async fn directory(
     let captured = ctx.compute(&RustSnapshotKey(path.cell())).await??;
     let package_rel = path.path().as_str();
     let workspace_rel = captured
-        .workspace_root(package_rel)
+        .workspace_root(package_rel)?
         .unwrap_or_else(|| package_rel.to_owned());
     let graph = ctx
         .compute(&RustGraphKey(
@@ -585,9 +704,7 @@ pub async fn directory(
         .await??;
     let catalog = match graph.as_ref() {
         RustGraph::Catalog(catalog) => catalog,
-        RustGraph::MissingToolchain(channel) => {
-            return Err(super::RustGraphError::MissingToolchain(channel.clone()).into());
-        }
+        RustGraph::Deferred(deferred) => return Err(deferred.clone().into_error().into()),
     };
     let labels = catalog
         .directories
@@ -643,7 +760,7 @@ impl Key for RustPlanKey {
         let root = snapshot.path().canonicalize()?;
         captured.materialize(&root)?;
         let workspace_root = join_rel(&root, workspace_rel);
-        let metadata = resolve(&toolchain, &workspace_root, workspace_rel).await?;
+        let metadata = resolve(&toolchain, &root, &workspace_root, workspace_rel).await?;
         RustGraphKey(
             first.package.cell_name(),
             workspace_rel.to_owned(),
@@ -704,6 +821,7 @@ impl Key for RustPlanKey {
         let source = super::configured::render(
             &bytes,
             &workspace_root,
+            &root,
             &format!("{cell}//{workspace_rel}:__bsmr_rust"),
             execution,
         )?;
@@ -763,7 +881,7 @@ impl Key for CargoRoots {
         let root = snapshot.path().canonicalize()?;
         captured.materialize(&root)?;
         let workspace_root = join_rel(&root, &self.2);
-        let metadata = resolve(&toolchain, &workspace_root, &self.2).await?;
+        let metadata = resolve(&toolchain, &root, &workspace_root, &self.2).await?;
         Ok(Arc::new(catalog::selected(
             &metadata, &root, self.0, self.1, &patterns,
         )?))
@@ -795,7 +913,7 @@ pub async fn plan_file(
         .await??;
     let package_rel = entry.package.as_cell_path().path().as_str();
     let workspace_rel = captured
-        .workspace_root(package_rel)
+        .workspace_root(package_rel)?
         .unwrap_or_else(|| package_rel.to_owned());
     let selected = ctx
         .compute(&CargoRoots(
