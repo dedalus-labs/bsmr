@@ -13,9 +13,20 @@
 # above-listed licenses.
 
 load("@prelude//go:coverage.bzl", "GoCoverageMode")
+load("@prelude//utils:bsmrconfig.bzl", "read_bool")
 load(":tags_helper.bzl", "selects_for_tags", "tag_to_constraint_value")
 
+_RACE = read_bool("go", "race", default = False, root_cell = True)
+
 def _cgo_enabled_transition(platform, refs, attrs):
+    if _RACE:
+        configuration = platform.configuration
+        configuration.insert(refs.cgo_enabled_true[ConstraintValueInfo])
+        return PlatformInfo(
+            label = platform.label,
+            configuration = configuration,
+        )
+
     # If attribute is None, do nothing
     if attrs.cgo_enabled == None:
         return platform

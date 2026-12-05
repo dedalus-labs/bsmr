@@ -59,6 +59,7 @@ def _go_toolchain_impl(ctx):
             linker = go_distr.tool_link,
             linker_flags = ctx.attrs.linker_flags,
             packer = ctx.attrs.tool_pack[RunInfo],
+            vet = go_distr.tool_vet,
             build_tags = ctx.attrs.build_tags,
             asan = ctx.attrs.asan,
             race = ctx.attrs.race,
@@ -111,6 +112,7 @@ def _go_distr_impl(ctx):
             tool_cover = RunInfo(go_root.project(tool_prefix + "/cover" + suffix)),
             tool_cgo = RunInfo(go_root.project(tool_prefix + "/cgo" + suffix)),
             tool_link = RunInfo(go_root.project(tool_prefix + "/link" + suffix)),
+            tool_vet = RunInfo(go_root.project(tool_prefix + "/vet" + suffix)),
             version = parse_go_version(ctx.attrs.version),
         ),
     ]
