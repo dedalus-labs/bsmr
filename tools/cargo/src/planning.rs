@@ -140,7 +140,7 @@ pub(crate) fn plan(request: Request) -> Result<Graph> {
         context.roots = selected;
     }
     ensure!(
-        ["1.97.1", "1.98.0", "1.96.0-nightly"]
+        ["1.97.1", "1.98.0", "1.100.1", "1.96.0-nightly"]
             .contains(&context.target_data.rustc.version.to_string().as_str()),
         "unsupported planner compiler: {}",
         context.target_data.rustc.version
