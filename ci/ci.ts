@@ -446,7 +446,7 @@ export const ci = workflow({
 				},
 				{
 					name: "Install stable Rust test toolchain",
-					run: command({ file: "rustup", args: ["toolchain", "install", "1.97.1", "--profile", "minimal", "--no-self-update"] }),
+					run: command({ file: "rustup", args: ["toolchain", "install", "1.97.1", "1.100.1", "--profile", "minimal", "--no-self-update"] }),
 				},
 				{
 					name: "Verify stable Rust feature gates",
@@ -520,7 +520,7 @@ export const ci = workflow({
 				},
 				{
 					name: "Verify external Rust dependencies",
-					run: command({ file: "node", args: ["test/rust/dependencies.ts", "target/debug/bsmr", "1.98.0"] }),
+					run: command({ file: "node", args: ["test/rust/dependencies.ts", "target/debug/bsmr", "1.100.1"] }),
 				},
 				{
 					name: "Verify pinned Git sources",

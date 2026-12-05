@@ -209,6 +209,7 @@ impl Graph {
                 [
                     "release: 1.97.1",
                     "release: 1.98.0",
+                    "release: 1.100.1",
                     "release: 1.96.0-nightly",
                 ]
                 .contains(&line)

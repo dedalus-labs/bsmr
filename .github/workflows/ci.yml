@@ -333,7 +333,7 @@ jobs:
         run: node test/native-rust-build.ts target/debug/bsmr
         shell: bash
       - name: Install stable Rust test toolchain
-        run: rustup toolchain install 1.97.1 --profile minimal --no-self-update
+        run: rustup toolchain install 1.97.1 1.100.1 --profile minimal --no-self-update
         shell: bash
       - name: Verify stable Rust feature gates
         run: node test/rust/stable.ts target/debug/bsmr
@@ -391,7 +391,7 @@ jobs:
         run: uvx pytest@9.0.2 -q test/output/test_build_report.py
         shell: bash
       - name: Verify external Rust dependencies
-        run: node test/rust/dependencies.ts target/debug/bsmr 1.98.0
+        run: node test/rust/dependencies.ts target/debug/bsmr 1.100.1
         shell: bash
       - name: Verify pinned Git sources
         run: python3 -B -m unittest discover -s prelude/git/tools/tests -p '*_test.py'
