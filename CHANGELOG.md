@@ -9,6 +9,13 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.22](https://github.com/dedalus-labs/bsmr/compare/v0.0.21...v0.0.22) (2026-12-05)
+
+
+### Bug Fixes
+
+* **go:** treat nested go.mod directories as module boundaries ([#668](https://github.com/dedalus-labs/bsmr/issues/668)) ([270dd9e](https://github.com/dedalus-labs/bsmr/commit/270dd9e1ad198a8675d9bdd4b4d228ad173a9a84))
+
 ## [0.0.21](https://github.com/dedalus-labs/bsmr/compare/v0.0.20...v0.0.21) (2026-12-04)
 
 
