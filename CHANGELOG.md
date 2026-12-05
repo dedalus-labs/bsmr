@@ -9,6 +9,19 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.22](https://github.com/dedalus-labs/bsmr/compare/v0.0.21...v0.0.22) (2026-12-05)
+
+
+### Features
+
+* **rust:** admit the pinned Rust 1.100.1 toolchain ([#684](https://github.com/dedalus-labs/bsmr/issues/684)) ([1bb445f](https://github.com/dedalus-labs/bsmr/commit/1bb445f43dcedb175bf03ca91b83834c255f09f8))
+
+
+### Bug Fixes
+
+* **config:** stop root discovery at [project] root = . and require regular .bsmr files ([#682](https://github.com/dedalus-labs/bsmr/issues/682)) ([f9cc009](https://github.com/dedalus-labs/bsmr/commit/f9cc009d047687592da09c71b98defc658d877ba))
+* **go:** treat nested go.mod directories as module boundaries ([#668](https://github.com/dedalus-labs/bsmr/issues/668)) ([270dd9e](https://github.com/dedalus-labs/bsmr/commit/270dd9e1ad198a8675d9bdd4b4d228ad173a9a84))
+
 ## [0.0.21](https://github.com/dedalus-labs/bsmr/compare/v0.0.20...v0.0.21) (2026-12-04)
 
 
