@@ -140,16 +140,16 @@ async fn exec_impl(
     Ok(())
 }
 
+/// Writes the root `.bsmr` file with `[project] root = .` so discovery stops at `repo_root`.
 fn initialize_bsmrconfig(repo_root: &AbsPath, prelude: bool, git: bool) -> bsmr_error::Result<()> {
     let mut bsmrconfig = std::fs::File::create(repo_root.join(".bsmr"))?;
+    writeln!(bsmrconfig, "[project]")?;
+    writeln!(bsmrconfig, "  root = .")?;
     if git {
-        writeln!(bsmrconfig, "[project]")?;
         writeln!(bsmrconfig, "  ignore = .git")?;
     }
     if !prelude {
-        if git {
-            writeln!(bsmrconfig)?;
-        }
+        writeln!(bsmrconfig)?;
         writeln!(bsmrconfig, "[cells]")?;
         writeln!(bsmrconfig, "  root = .")?;
     }
@@ -234,11 +234,18 @@ mod tests {
 
         let bsmrconfig_path = tempdir_path.join(".bsmr");
         initialize_bsmrconfig(tempdir_path, true, false)?;
-        assert_eq!(fs_util::read_to_string(&bsmrconfig_path)?, "");
+        let expected_bsmrconfig = "[project]
+  root = .
+";
+        assert_eq!(
+            fs_util::read_to_string(&bsmrconfig_path)?,
+            expected_bsmrconfig
+        );
 
         initialize_bsmrconfig(tempdir_path, true, true)?;
         let actual_bsmrconfig = fs_util::read_to_string(bsmrconfig_path)?;
         let expected_bsmrconfig = "[project]
+  root = .
   ignore = .git
 ";
         assert_eq!(actual_bsmrconfig, expected_bsmrconfig);
@@ -255,7 +262,10 @@ mod tests {
         let bsmrconfig_path = tempdir_path.join(".bsmr");
         initialize_bsmrconfig(tempdir_path, false, false)?;
         let actual_bsmrconfig = fs_util::read_to_string(bsmrconfig_path)?;
-        let expected_bsmrconfig = "[cells]
+        let expected_bsmrconfig = "[project]
+  root = .
+
+[cells]
   root = .
 ";
         assert_eq!(actual_bsmrconfig, expected_bsmrconfig);
