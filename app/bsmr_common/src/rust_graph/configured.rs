@@ -45,7 +45,8 @@ pub(super) enum CodeExecution {
 /// Reject an unsupported execution contract before returning any build rules.
 pub(super) fn render(
     bytes: &[u8],
-    root: &Path,
+    workspace_root: &Path,
+    cell_root: &Path,
     toolchain: &str,
     execution: CodeExecution,
 ) -> Result<String, RustGraphError> {
@@ -56,7 +57,7 @@ pub(super) fn render(
             "cannot render a graph without roots",
         ));
     }
-    if graph.workspace_root != root {
+    if graph.workspace_root != workspace_root {
         return Err(unsupported("planner", "workspace root mismatch"));
     }
     // Isolate native actions whenever a declared-input sandbox is available so links
@@ -68,9 +69,14 @@ pub(super) fn render(
     let checkout_root = toolchain
         .rsplit_once(':')
         .map_or(toolchain, |(package, _)| package);
-    let sources = Sources::render(&graph, &format!("{checkout_root}:__bsmr_checkout"))?;
+    let sources = Sources::render(
+        &graph,
+        cell_root,
+        &format!("{checkout_root}:__bsmr_checkout"),
+    )?;
     let renderer = Renderer {
         graph: &graph,
+        cell_root,
         sources: &sources.targets,
         toolchain,
         execution,
@@ -82,7 +88,7 @@ pub(super) fn render(
     for (index, unit) in graph.units.iter().enumerate() {
         let linking = Linking::of(unit);
         if linking.is_configured() {
-            rules.push_str(&linking.toolchain(index, checkout_root)?);
+            rules.push_str(&linking.toolchain(index, "toolchains//")?);
         }
         rules.push_str(&renderer.unit(unit, index)?);
     }
@@ -101,6 +107,8 @@ pub(super) fn render(
 struct Renderer<'a> {
     /// Configured units from one selected Cargo entrypoint.
     graph: &'a Graph,
+    /// Captured project cell root used to rebase local package sources.
+    pub(super) cell_root: &'a Path,
     /// Declared source artifacts owned by each package.
     sources: &'a BTreeMap<&'a str, Source>,
     /// Pinned compiler distribution used by every emitted rule.
@@ -138,7 +146,7 @@ impl Renderer<'_> {
             return self.script(unit, index);
         }
         let mut output = unit.output(rule, index)?;
-        let layout = CrateLayout::new(unit, &self.graph.workspace_root, index)?;
+        let layout = CrateLayout::new(unit, self.cell_root, index)?;
         let mut source_flags = vec![layout.remap];
         let dependencies = self.dependencies(unit)?;
         let mut artifact_env = dependencies.binaries;
@@ -290,7 +298,7 @@ impl Renderer<'_> {
                 let path = dependency
                     .source
                     .root
-                    .strip_prefix(&self.graph.workspace_root)
+                    .strip_prefix(self.cell_root)
                     .map_err(|_| RustGraphError::Outside(dependency.source.root.clone()))?;
                 packages.insert(
                     path.to_string_lossy().replace('\\', "/"),
@@ -303,7 +311,7 @@ impl Renderer<'_> {
         let path = unit
             .source
             .root
-            .strip_prefix(&self.graph.workspace_root)
+            .strip_prefix(self.cell_root)
             .map_err(|_| RustGraphError::Outside(unit.source.root.clone()))?;
         let path = path.to_string_lossy().replace('\\', "/");
         packages.insert(path.clone(), primary.package.as_str());
@@ -506,6 +514,7 @@ mod tests {
         let rules = render(
             GRAPH,
             Path::new("/workspace"),
+            Path::new("/workspace"),
             "root//:rust",
             CodeExecution::CompilerOnly,
         )
@@ -522,6 +531,7 @@ mod tests {
             render(
                 GRAPH,
                 Path::new("/other"),
+                Path::new("/other"),
                 "root//:rust",
                 CodeExecution::CompilerOnly
             )
@@ -536,6 +546,7 @@ mod tests {
             assert!(
                 render(
                     &serde_json::to_vec(&graph).unwrap(),
+                    Path::new("/workspace"),
                     Path::new("/workspace"),
                     "root//:rust",
                     CodeExecution::CompilerOnly,
@@ -556,6 +567,7 @@ mod tests {
         let render = |execution| {
             render(
                 &bytes,
+                Path::new("/workspace"),
                 Path::new("/workspace"),
                 "root//:rust",
                 execution,
@@ -582,11 +594,12 @@ mod tests {
         let pinned = render(
             &serde_json::to_vec(&graph).unwrap(),
             Path::new("/workspace"),
+            Path::new("/workspace"),
             "root//:rust",
             CodeExecution::CompilerOnly,
         )
         .unwrap();
-        assert!(pinned.contains("pinned_linker = pinned_linker_label(\"root//\", \"wild\")"));
+        assert!(pinned.contains("pinned_linker = pinned_linker_label(\"toolchains//\", \"wild\")"));
         assert!(!pinned.contains("-fuse-ld"));
         for (linker, rustflags) in [
             (serde_json::json!("tools/ld.sh"), serde_json::json!([])),
@@ -598,8 +611,15 @@ mod tests {
             graph["units"][0]["linker"] = linker;
             graph["units"][0]["rustflags"] = rustflags;
             let bytes = serde_json::to_vec(&graph).unwrap();
-            let render =
-                |execution| render(&bytes, Path::new("/workspace"), "root//:rust", execution);
+            let render = |execution| {
+                render(
+                    &bytes,
+                    Path::new("/workspace"),
+                    Path::new("/workspace"),
+                    "root//:rust",
+                    execution,
+                )
+            };
             assert!(render(CodeExecution::CompilerOnly).is_err());
             assert!(render(CodeExecution::DeclaredInputs).is_ok());
         }
