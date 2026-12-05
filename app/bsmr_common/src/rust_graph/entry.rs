@@ -172,7 +172,7 @@ fn decode_segment(
 
 /// Decodes a target-declared Cargo binary selection descriptor (`__bsmr_cargo_sel_...`).
 fn parse_selection(package: PackageLabel, encoded: &str) -> bsmr_error::Result<Entry> {
-    let invalid = || EntryError::Invalid(package.clone());
+    let invalid = || EntryError::Invalid(package);
     let bytes = encoded.as_bytes();
     let flag = |slice: Option<&[u8]>, f: &[u8], t: &[u8]| match slice {
         s if s == Some(f) => Ok(false),
@@ -185,15 +185,14 @@ fn parse_selection(package: PackageLabel, encoded: &str) -> bsmr_error::Result<E
         return Err(invalid().into());
     }
     let mut cursor = 7;
-    let (profile_raw, tag) = decode_segment(bytes, &mut cursor, &[b'F']).map_err(|()| invalid())?;
+    let (profile_raw, tag) = decode_segment(bytes, &mut cursor, b"F").map_err(|()| invalid())?;
     if tag != Some(b'F') {
         return Err(invalid().into());
     }
     let mut features = Vec::new();
     let mut saw_sep = false;
     loop {
-        let (item, tag) =
-            decode_segment(bytes, &mut cursor, &[b'X', b'B']).map_err(|()| invalid())?;
+        let (item, tag) = decode_segment(bytes, &mut cursor, b"XB").map_err(|()| invalid())?;
         if !item.is_empty() {
             features.push(item);
         } else if saw_sep || tag == Some(b'X') {
