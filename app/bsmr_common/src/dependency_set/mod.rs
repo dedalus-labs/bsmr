@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Defines the project manifest, its exact lock, release receipts, and their errors.
+// Defines the project manifest, its exact lock, receipts, and their errors.
 
 //! Dependencies declared as one source and a version, pinned in one lock.
 //!
@@ -17,7 +17,7 @@
 //! lock before analysis, fetch a locked Git commit or execution-host release
 //! archive that is missing from the cache, fail closed on digest mismatch,
 //! never contact a registry, and never choose a newer version. Other tools read
-//! pins with `bsmr deps show`. A release receipt certifies one verified lock
+//! pins with `bsmr deps show`. A receipt certifies one verified lock
 //! and the artifacts built from it.
 
 mod contracts;
@@ -50,8 +50,8 @@ pub use self::manifest::Source;
 pub use self::receipt::ActionEvidence;
 pub use self::receipt::ActionOutcome;
 pub use self::receipt::BuilderProvenance;
+pub use self::receipt::Receipt;
 pub use self::receipt::ReceiptArtifact;
-pub use self::receipt::ReleaseReceipt;
 pub use self::resolve::RatchetBaseline;
 pub use self::resolve::Resolution;
 pub use self::resolve::resolve;
@@ -69,11 +69,8 @@ pub const DEPENDENCY_LOCK_FILE: &str = "bsmr.lock";
 /// Supported schema version for dependency locks.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Supported schema version for release receipts.
-pub const RECEIPT_SCHEMA_VERSION: u32 = 1;
-
-/// Canonical format identifier for release receipts.
-pub const RELEASE_RECEIPT_FORMAT_NAME: &str = "bsmr.release-receipt.v1";
+/// Document type identifier for receipts.
+pub const RECEIPT_FORMAT_NAME: &str = "bsmr.receipt";
 
 /// Domain prefix for canonical project manifest bytes.
 const PROJECT_MANIFEST_FORMAT: &[u8] = b"bsmr.project.v1\0";
@@ -81,8 +78,8 @@ const PROJECT_MANIFEST_FORMAT: &[u8] = b"bsmr.project.v1\0";
 /// Domain prefix for canonical dependency lock bytes.
 const DEPENDENCY_LOCK_FORMAT: &[u8] = b"bsmr.dependency-lock.v1\0";
 
-/// Domain prefix for canonical release receipt bytes.
-const RELEASE_RECEIPT_FORMAT: &[u8] = b"bsmr.release-receipt.v1\0";
+/// Domain prefix for canonical receipt bytes.
+const RECEIPT_FORMAT: &[u8] = b"bsmr.receipt\0";
 
 /// Typed errors raised while reading, resolving, verifying, or certifying dependencies.
 #[derive(Debug, bsmr_error::Error)]
@@ -104,8 +101,8 @@ pub enum DependencySetError {
     #[error("invalid dependency lock: {0}")]
     InvalidLock(String),
 
-    /// A release receipt failed schema, policy, or digest validation.
-    #[error("invalid release receipt: {0}")]
+    /// A receipt failed schema, policy, or digest validation.
+    #[error("invalid receipt: {0}")]
     InvalidReceipt(String),
 
     /// A dependency name failed canonical identifier validation.

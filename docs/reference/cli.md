@@ -1135,7 +1135,7 @@ Lock, verify, and certify the dependencies in bsmr.toml
 * `verify`: Check `bsmr.lock` against the dependency checkouts on disk
 * `update`: Resolve every dependency, the only step that reads registries and releases, and write `bsmr.lock`
 * `show`: Print locked pins for Terraform, CI and compose files to read
-* `receipt`: Create or verify an immutable release receipt
+* `receipt`: Create or verify an immutable receipt
 
 ### Common Options:
 
@@ -1198,20 +1198,20 @@ Common options are documented under [Global options](#global-options).
 
 ## `bsmr deps receipt`
 
-Create or verify an immutable release receipt
+Create or verify an immutable receipt
 
 **Usage**: `bsmr deps receipt <COMMAND>`
 
 ### Subcommands:
-* `create`: Emit an immutable release receipt for a verified lock with clean dependency checkouts
-* `verify`: Verify an existing release receipt against policy and expected digests
+* `create`: Emit an immutable receipt for a verified lock with clean dependency checkouts
+* `verify`: Verify an existing receipt against policy and expected digests
 
 ### Common Options:
 
 Common options are documented under [Global options](#global-options).
 ## `bsmr deps receipt create`
 
-Emit an immutable release receipt for a verified lock with clean dependency checkouts
+Emit an immutable receipt for a verified lock with clean dependency checkouts
 
 **Usage**: `bsmr deps receipt create [OPTIONS] --artifacts <PATH> --source-commit <SHA> --builder <IDENTITY> --workflow <WORKFLOW>`
 
@@ -1251,13 +1251,13 @@ Common options are documented under [Global options](#global-options).
 
 ## `bsmr deps receipt verify`
 
-Verify an existing release receipt against policy and expected digests
+Verify an existing receipt against policy and expected digests
 
 **Usage**: `bsmr deps receipt verify [OPTIONS] <RECEIPT>`
 
 ### Arguments:
 * `<RECEIPT>`
-    Path to the release receipt JSON file
+    Path to the receipt JSON file
 
 
 ### Common Options:

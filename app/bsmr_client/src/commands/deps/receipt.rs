@@ -11,14 +11,12 @@ use std::path::PathBuf;
 
 use bsmr_common::dependency_set::ActionEvidence;
 use bsmr_common::dependency_set::BuilderProvenance;
-use bsmr_common::dependency_set::DEPENDENCY_LOCK_FILE;
-use bsmr_common::dependency_set::DependencyLock;
 use bsmr_common::dependency_set::DependencySetError;
+use bsmr_common::dependency_set::Receipt;
 use bsmr_common::dependency_set::ReceiptArtifact;
-use bsmr_common::dependency_set::ReleaseReceipt;
 use bsmr_common::dependency_set::verify;
 
-/// Subcommands for creating and verifying immutable release receipts.
+/// Subcommands for creating and verifying immutable receipts.
 #[derive(Debug, clap::Parser)]
 pub(super) struct DepsReceiptCommand {
     #[clap(subcommand)]
@@ -27,14 +25,14 @@ pub(super) struct DepsReceiptCommand {
 
 #[derive(Debug, clap::Subcommand)]
 enum DepsReceiptSubcommand {
-    /// Emit an immutable release receipt for a verified lock with clean dependency checkouts.
+    /// Emit an immutable receipt for a verified lock with clean dependency checkouts.
     Create(DepsReceiptCreateCommand),
 
-    /// Verify an existing release receipt against policy and expected digests.
-    Verify(DepsReceiptVerifyCommand),
+    /// Verify an existing receipt against policy and expected digests.
+    Verify(VerifyReceiptCommand),
 }
 
-/// Options for creating an immutable release receipt.
+/// Options for creating an immutable receipt.
 #[derive(Debug, clap::Parser)]
 struct DepsReceiptCreateCommand {
     /// Path to a JSON array of produced artifacts (`[{target, digest, image?, task_definition?, action_digest?}]`).
@@ -74,10 +72,10 @@ struct DepsReceiptCreateCommand {
     output: Option<PathBuf>,
 }
 
-/// Options for verifying an immutable release receipt.
+/// Options for verifying an immutable receipt.
 #[derive(Debug, clap::Parser)]
-struct DepsReceiptVerifyCommand {
-    /// Path to the release receipt JSON file.
+struct VerifyReceiptCommand {
+    /// Path to the receipt JSON file.
     receipt: PathBuf,
 
     /// Optional expected `bsmr.toml` digest.
@@ -105,7 +103,7 @@ impl DepsReceiptCommand {
 
 /// Runs `bsmr deps receipt create`.
 fn run_receipt_create(root: &Path, cmd: DepsReceiptCreateCommand) -> bsmr_error::Result<()> {
-    let lock = DependencyLock::read(&root.join(DEPENDENCY_LOCK_FILE))?;
+    let lock = super::read_lock_for_verify(root)?;
     let resolution = verify(root, &lock)?;
 
     let artifacts_path = root.join(&cmd.artifacts);
@@ -140,8 +138,7 @@ fn run_receipt_create(root: &Path, cmd: DepsReceiptCreateCommand) -> bsmr_error:
         source_commit: cmd.source_commit,
         build_url: cmd.build_url,
     };
-    let receipt =
-        ReleaseReceipt::create(&resolution, artifacts, actions, builder, cmd.attestations)?;
+    let receipt = Receipt::create(&resolution, artifacts, actions, builder, cmd.attestations)?;
 
     if let Some(output) = cmd.output.as_deref() {
         let output_path = root.join(output);
@@ -158,9 +155,9 @@ fn run_receipt_create(root: &Path, cmd: DepsReceiptCreateCommand) -> bsmr_error:
 }
 
 /// Runs `bsmr deps receipt verify`.
-fn run_receipt_verify(root: &Path, cmd: DepsReceiptVerifyCommand) -> bsmr_error::Result<()> {
+fn run_receipt_verify(root: &Path, cmd: VerifyReceiptCommand) -> bsmr_error::Result<()> {
     let receipt_path = root.join(&cmd.receipt);
-    let receipt = ReleaseReceipt::from_path(&receipt_path)?;
+    let receipt = Receipt::from_path(&receipt_path)?;
     receipt.verify(
         cmd.expected_manifest_digest.as_deref(),
         cmd.expected_lock_digest.as_deref(),
