@@ -188,8 +188,9 @@ generated code.
 
 ## Current boundary
 
-- `buf.yaml` `deps` on the Buf Schema Registry are not supported. The build
-  fails and names the dependency.
+- `buf.yaml` `deps` need a `buf.lock` beside it. BSMR fetches each locked
+  module once, checks it against its digest, and compiles offline after that.
+  A dependency's files are imports: no output generates code for them.
 - `managed` mode in `buf.gen.yaml` is not supported.
 - A module may set only `path` and `name`. Modules must not contain each other.
 - `[breaking]` reads the commit through the host `git`, and the project root
