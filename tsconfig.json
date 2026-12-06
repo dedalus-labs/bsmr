@@ -9,5 +9,5 @@
 		"types": ["node"]
 	},
 	"include": ["benchmarks/**/*.ts", "ci/**/*.ts", "prelude/**/*.ts", "test/**/*.ts", "rolldown.config.ts"],
-	"exclude": ["test/fixtures/typescript-test"]
+	"exclude": ["test/fixtures/protobuf-web", "test/fixtures/typescript-test"]
 }
