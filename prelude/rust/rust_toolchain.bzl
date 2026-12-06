@@ -105,6 +105,8 @@ rust_toolchain_attrs = {
     "default_edition": provider_field(str | None, default = None),
     # Lints
     "allow_lints": provider_field(list[typing.Any], default = []),
+    "clippy_allow_lints": provider_field(list[typing.Any], default = []),
+    "clippy_deny_lints": provider_field(list[typing.Any], default = []),
     "deny_lints": provider_field(list[typing.Any], default = []),
     "warn_lints": provider_field(list[typing.Any], default = []),
     # Deny-on-Check lints are handled differently depending on the build.

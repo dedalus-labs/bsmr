@@ -16,6 +16,7 @@ root = .
 
 [cells]
 bsmr_build = .
+bsmr = ../..
 
 [cell_aliases]
 root = bsmr_build
