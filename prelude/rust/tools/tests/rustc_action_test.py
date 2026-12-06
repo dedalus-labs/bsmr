@@ -164,6 +164,27 @@ class RustcActionTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(str(self.dep_info), result.stderr)
 
+    def test_isolated_clippy_cwd_hides_root_manifests_and_cleans_up(self) -> None:
+        """Isolated Clippy working directory excludes root Cargo/Clippy files and removes itself."""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import rustc_action
+
+        execroot = self.root / "execroot"
+        execroot.mkdir()
+        (execroot / "Cargo.toml").write_text("[workspace]\n")
+        (execroot / "clippy.toml").write_text("")
+        (execroot / ".clippy.toml").write_text("")
+        (execroot / "src").mkdir()
+        (execroot / "src" / "lib.rs").write_text("pub fn ok() {}\n")
+
+        with rustc_action.isolated_clippy_cwd(execroot, scratch_root=str(self.root)) as isolated:
+            self.assertTrue(isolated.is_dir())
+            self.assertFalse((isolated / "Cargo.toml").exists())
+            self.assertFalse((isolated / "clippy.toml").exists())
+            self.assertFalse((isolated / ".clippy.toml").exists())
+            self.assertEqual((isolated / "src" / "lib.rs").read_text(), "pub fn ok() {}\n")
+        self.assertFalse(isolated.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

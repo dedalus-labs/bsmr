@@ -58,6 +58,7 @@ def _system_rust_toolchain_impl(ctx):
         fail(configuration_error)
 
     compiler = RunInfo(args = ["rustc"])
+    clippy_driver = RunInfo(args = ["clippy-driver"])
     if ctx.attrs.verify_compiler:
         # The stamp runs before every command; unchanged stamp bytes let DICE keep the
         # recorded identity, so file contents are hashed only after a file changes.
@@ -75,13 +76,14 @@ def _system_rust_toolchain_impl(ctx):
             local_only = True,
         )
         compiler = RunInfo(args = cmd_args(ctx.attrs._compiler_identity[RunInfo], "run", identity))
+        clippy_driver = RunInfo(args = cmd_args(ctx.attrs._compiler_identity[RunInfo], "run-clippy", identity))
 
     return [
         DefaultInfo(),
         RustToolchainInfo(
             allow_lints = ctx.attrs.allow_lints,
             allow_local_cache_upload = ctx.attrs.verify_compiler,
-            clippy_driver = RunInfo(args = ["clippy-driver"]),
+            clippy_driver = clippy_driver,
             clippy_toml = ctx.attrs.clippy_toml[DefaultInfo].default_outputs[0] if ctx.attrs.clippy_toml else None,
             codegen_backend = ctx.attrs.codegen_backend,
             compiler = compiler,

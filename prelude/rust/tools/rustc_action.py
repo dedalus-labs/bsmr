@@ -25,6 +25,7 @@
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import platform
@@ -32,6 +33,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, IO, NamedTuple, Optional
 
@@ -134,6 +136,7 @@ class Args(NamedTuple):
     dep_info: Optional[Path]
     allowed_input: list[Path]
     input_metadata_env: Optional[str]
+    isolate_clippy_cwd: bool
     rustc: list[str]
 
 
@@ -206,6 +209,11 @@ def arg_parse() -> Args:
     parser.add_argument("--allowed-input", action="append", type=Path, default=[])
     parser.add_argument(
         "--input-metadata-env", help="Environment variable naming the action input manifest"
+    )
+    parser.add_argument(
+        "--isolate-clippy-cwd",
+        action="store_true",
+        help="Run in a temporary mirror of execroot without root Cargo/Clippy manifests",
     )
     parser.add_argument(
         "rustc",
@@ -397,6 +405,21 @@ def verify_inputs(
             raise ValueError(f"undeclared Rust source input: {path}")
 
 
+_CLIPPY_HIDDEN_ROOT_FILES = frozenset({"Cargo.toml", "clippy.toml", ".clippy.toml"})
+
+
+@contextlib.contextmanager
+def isolated_clippy_cwd(execroot: Path, scratch_root: Optional[str]) -> Iterator[Path]:
+    """Create a temporary working directory mirroring execroot without undeclared root manifests."""
+    with tempfile.TemporaryDirectory(prefix="clippy-cwd-", dir=scratch_root) as directory:
+        isolated = Path(directory)
+        for entry in execroot.iterdir():
+            if entry.name in _CLIPPY_HIDDEN_ROOT_FILES:
+                continue
+            os.symlink(entry, isolated / entry.name, target_is_directory=entry.is_dir())
+        yield isolated
+
+
 async def main() -> int:  # noqa: C901
     """Run the compiler and validate its result before reporting success."""
     args = arg_parse()
@@ -465,42 +488,56 @@ async def main() -> int:  # noqa: C901
                 eprint(f"unsupported Rust compiler environment: loader override is set: {key}")
                 return 1
 
-    if args.remap_cwd_prefix is not None:
-        rustc_args.append(f"--remap-path-prefix={os.getcwd()}={args.remap_cwd_prefix}")
-        rustc_args.append(
-            "--remap-path-prefix={}={}".format(
-                os.path.realpath(os.getcwd()), args.remap_cwd_prefix
+    scratch_root = os.environ.get("BSMR_SCRATCH_PATH", None)
+    with contextlib.ExitStack() as stack:
+        clippy_cwd: Optional[Path] = None
+        if args.isolate_clippy_cwd:
+            clippy_cwd = stack.enter_context(
+                isolated_clippy_cwd(execroot=Path(os.getcwd()), scratch_root=scratch_root)
             )
-        )
 
-    with tempfile.NamedTemporaryFile(
-        mode="wb",
-        prefix="rustc-args-",
-        suffix=".txt",
-        delete=False,
-        # This isn't set when running doctests. Once that's fixed, we won't need
-        # `tempfile`
-        dir=os.environ.get("BSMR_SCRATCH_PATH", None),
-    ) as args_file:
-        args_file.write("\n".join(rustc_args).encode() + b"\n")
-        args_file.flush()
-        args_file.close()
-        # Kick off the action
-        proc = await asyncio.create_subprocess_exec(
-            *rustc_cmd,
-            "@" + args_file.name,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=None,  # Inherit
-            stderr=subprocess.PIPE,
-            limit=1_000_000,
-        )
-        got_error_diag = await handle_output(proc, args, crate_map)
-        res = await proc.wait()
+        if args.remap_cwd_prefix is not None:
+            rustc_args.append(f"--remap-path-prefix={os.getcwd()}={args.remap_cwd_prefix}")
+            rustc_args.append(
+                "--remap-path-prefix={}={}".format(
+                    os.path.realpath(os.getcwd()), args.remap_cwd_prefix
+                )
+            )
+            if clippy_cwd is not None:
+                rustc_args.append(f"--remap-path-prefix={clippy_cwd}={args.remap_cwd_prefix}")
+                rustc_args.append(
+                    f"--remap-path-prefix={os.path.realpath(clippy_cwd)}={args.remap_cwd_prefix}"
+                )
 
-        # TODO: When Python 3.12 becomes the baseline, replace this with:
-        #   `NamedTemporaryFile(delete=True, delete_on_close=False)`
-        os.unlink(args_file.name)
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            prefix="rustc-args-",
+            suffix=".txt",
+            delete=False,
+            # This isn't set when running doctests. Once that's fixed, we won't need
+            # `tempfile`
+            dir=scratch_root,
+        ) as args_file:
+            args_file.write("\n".join(rustc_args).encode() + b"\n")
+            args_file.flush()
+            args_file.close()
+            # Kick off the action
+            proc = await asyncio.create_subprocess_exec(
+                *rustc_cmd,
+                "@" + args_file.name,
+                cwd=str(clippy_cwd) if clippy_cwd is not None else None,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=None,  # Inherit
+                stderr=subprocess.PIPE,
+                limit=1_000_000,
+            )
+            got_error_diag = await handle_output(proc, args, crate_map)
+            res = await proc.wait()
+
+            # TODO: When Python 3.12 becomes the baseline, replace this with:
+            #   `NamedTemporaryFile(delete=True, delete_on_close=False)`
+            os.unlink(args_file.name)
 
     if DEBUG:
         print(
