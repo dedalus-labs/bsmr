@@ -20,6 +20,10 @@ use dice::DiceComputations;
 use yaml_rust2::Yaml;
 use yaml_rust2::YamlLoader;
 
+use crate::config::dice::HasConfigs;
+use crate::config::key::BsmrconfigKeyRef;
+use crate::dice::cells::HasCellResolver;
+use crate::dice::data::HasIoProvider;
 use crate::file_ops::dice::DiceFileComputations;
 use crate::file_ops::error::FileReadErrorContext;
 use crate::package_listing::listing::PackageListing;
@@ -52,6 +56,10 @@ enum BufWorkspaceError {
     OverlappingModules(String, String),
     #[error("`buf.yaml` modules declare `{0}` twice")]
     DuplicateImport(String),
+    #[error(
+        "`[protobuf] breaking_against = {0}` is not a full commit id; a ref is not content, so pass `-c protobuf.breaking_against=$(git rev-parse {0})`"
+    )]
+    Baseline(String),
 }
 
 /// A generator the catalog pins, by its Buf Schema Registry reference and its program name.
@@ -358,6 +366,41 @@ fn render_outputs(outputs: Vec<Output>) -> bsmr_error::Result<String> {
     Ok(rules)
 }
 
+/// Renders the baseline target that `[protobuf] breaking_against` names and the attribute that
+/// points the library at it, or nothing when the option is unset.
+async fn baseline(
+    ctx: &mut DiceComputations<'_>,
+    package: PackageLabel,
+) -> bsmr_error::Result<String> {
+    let key = BsmrconfigKeyRef {
+        section: "protobuf",
+        property: "breaking_against",
+    };
+    let Some(commit) = ctx.get_config_property(package.cell_name(), key).await? else {
+        return Ok(String::new());
+    };
+    let hex = |digit: char| digit.is_ascii_digit() || ('a'..='f').contains(&digit);
+    if ![40, 64].contains(&commit.len()) || !commit.chars().all(hex) {
+        return Err(BufWorkspaceError::Baseline(commit.to_string()).into());
+    }
+    let directory = ctx
+        .get_cell_resolver()
+        .await?
+        .resolve_path(package.as_cell_path())?;
+    let repository = ctx
+        .global_data()
+        .get_io_provider()
+        .project_root()
+        .root()
+        .to_string();
+    Ok(format!(
+        ", breaking_against = \":__bsmr_proto_baseline\")\nproto_baseline(name = \"__bsmr_proto_baseline\", commit = {}, directory = {}, repository = {}",
+        quote(&commit),
+        quote(directory.as_str()),
+        quote(&repository),
+    ))
+}
+
 /// Renders the library and generator targets of the `buf.yaml` package `package`.
 pub async fn render(
     ctx: &mut DiceComputations<'_>,
@@ -374,12 +417,15 @@ pub async fn render(
         .with_package_context_information(package.to_string())?;
     let modules = module_paths(&document(BUF_YAML, &config)?)?;
     let mut rules = String::from(
-        "load(\"@prelude//protobuf:defs.bzl\", \"proto_library\")\nproto_library(name = \"proto\", srcs = {\n",
+        "load(\"@prelude//protobuf:defs.bzl\", \"proto_baseline\", \"proto_library\")\nproto_library(name = \"proto\", config = \"buf.yaml\", srcs = {\n",
     );
     for (import, file) in sources(listing, &modules)? {
         rules.push_str(&format!("    {}: {},\n", quote(&import), quote(&file)));
     }
-    rules.push_str("}, visibility = [\"PUBLIC\"])\n");
+    rules.push_str(&format!(
+        "}}, visibility = [\"PUBLIC\"]{})\n",
+        baseline(ctx, package).await?
+    ));
     if let Some(source) =
         DiceFileComputations::read_file_if_exists(ctx, path(BUF_GEN_YAML).as_ref()).await?
     {

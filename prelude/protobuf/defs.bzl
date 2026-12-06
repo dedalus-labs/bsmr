@@ -58,14 +58,35 @@ def _proto_library_impl(ctx: AnalysisContext) -> list[Provider]:
         identifier = ctx.label.name,
         allow_cache_upload = True,
     )
+    checks = {"lint": _check(ctx, "lint", descriptor_set, [])}
+    if ctx.attrs.breaking_against:
+        checks["breaking"] = _check(ctx, "breaking", descriptor_set, ["--against", ctx.attrs.breaking_against])
     return [
-        DefaultInfo(default_output = descriptor_set),
+        DefaultInfo(default_output = descriptor_set, sub_targets = checks),
         ProtoInfo(descriptor_set = descriptor_set, sources = sources),
     ]
+
+def _check(ctx: AnalysisContext, check: str, descriptor_set: Artifact, args: list) -> list[Provider]:
+    """Declares one fallible `buf` check of the descriptor set, outside the default output."""
+
+    # buf writes findings to its standard output and has no report file. The declared output is
+    # the cache directory it creates on every run, which stays empty for a descriptor set input.
+    output = ctx.actions.declare_output(check, dir = True, has_content_based_path = True)
+    config = cmd_args(ctx.attrs.config, format = "--config={}") if ctx.attrs.config else []
+    ctx.actions.run(
+        cmd_args(ctx.attrs._buf[RunInfo], check, descriptor_set, args, config),
+        env = {"BUF_CACHE_DIR": output.as_output()},
+        category = "buf_" + check,
+        identifier = ctx.label.name,
+        allow_cache_upload = True,
+    )
+    return [DefaultInfo(default_output = output)]
 
 proto_library = rule(
     impl = _proto_library_impl,
     attrs = {
+        "breaking_against": attrs.option(attrs.source(), default = None, doc = "The baseline descriptor set that `[breaking]` compares against."),
+        "config": attrs.option(attrs.source(), default = None, doc = "The `buf.yaml` whose `lint` and `breaking` sections configure the checks."),
         "deps": attrs.list(attrs.dep(providers = [ProtoInfo]), default = [], doc = "Libraries whose files this library's sources import."),
         "import_prefix": attrs.string(default = "", doc = "Directory prepended to every source's import path."),
         "srcs": attrs.one_of(
@@ -77,6 +98,35 @@ proto_library = rule(
         "_buf": attrs.exec_dep(providers = [RunInfo], default = "toolchains//:buf"),
     },
     doc = "Compiles `.proto` sources to one descriptor set that holds them and marks their imports.",
+)
+
+def _proto_baseline_impl(ctx: AnalysisContext) -> list[Provider]:
+    descriptor_set = ctx.actions.declare_output(ctx.label.name + ".binpb", has_content_based_path = True)
+    source = "{}/.git#ref={}".format(ctx.attrs.repository, ctx.attrs.commit)
+    if ctx.attrs.directory:
+        # buf rejects an empty `subdir`, which is what a `buf.yaml` at the repository root has.
+        source += ",subdir=" + ctx.attrs.directory
+
+    # buf reads the commit through the host `git`, so the action stays local and out of shared
+    # caches. The commit names the content, so the action reruns only when the commit changes.
+    ctx.actions.run(
+        cmd_args(ctx.attrs._buf[RunInfo], "build", source, cmd_args(descriptor_set.as_output(), format = "--output={}")),
+        category = "buf_baseline",
+        identifier = ctx.attrs.commit,
+        local_only = True,
+        allow_cache_upload = False,
+    )
+    return [DefaultInfo(default_output = descriptor_set)]
+
+proto_baseline = rule(
+    impl = _proto_baseline_impl,
+    attrs = {
+        "commit": attrs.string(doc = "The full id of the commit whose `.proto` files are the baseline."),
+        "directory": attrs.string(doc = "The `buf.yaml` directory, relative to the repository root."),
+        "repository": attrs.string(doc = "The absolute path of the Git repository."),
+        "_buf": attrs.exec_dep(providers = [RunInfo], default = "toolchains//:buf"),
+    },
+    doc = "Compiles the `.proto` files of one commit to the descriptor set that `[breaking]` compares against.",
 )
 
 def _generate(ctx: AnalysisContext) -> Artifact:
