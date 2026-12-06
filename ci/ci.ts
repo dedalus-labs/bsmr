@@ -568,6 +568,10 @@ export const ci = workflow({
 					name: "Verify protobuf lint and breaking checks",
 					run: command({ file: "node", args: ["test/protobuf/checks.ts", "target/debug/bsmr"] }),
 				},
+				{
+					name: "Verify the Connect microservices example",
+					run: command({ file: "node", args: ["test/protobuf/example.ts", "target/debug/bsmr"] }),
+				},
 				...installImg.map((step) => ({ ...step, if: eq(expr<string>("matrix.architecture"), "x64") })),
 				uses(ociCache, {
 					if: eq(expr<string>("matrix.architecture"), "x64"),

@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package shop.catalog.v1;
+
+option go_package = "example.com/shop/gen/shop/catalog/v1;catalogv1";
+
+// CatalogService knows what the shop sells.
+service CatalogService {
+  // Feature returns today's featured item.
+  rpc Feature(FeatureRequest) returns (FeatureResponse);
+  // Describe greets a customer and lists the items in stock.
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+}
+
+message FeatureRequest {}
+
+message FeatureResponse {
+  string item = 1;
+}
+
+message DescribeRequest {
+  string customer = 1;
+}
+
+message DescribeResponse {
+  string text = 1;
+}
