@@ -35,10 +35,13 @@ has three options today, and each one has a cost.
 | Publish a client package per service | A consumer builds against the last published version, not the commit it is in. A cross-service change needs a publish between its two halves. |
 | A `genrule` around `buf generate` | The compiler and plugins come from `PATH`, so the action is not cacheable across hosts and its outputs are not typed. |
 
-Native frontends already translate `Cargo.toml`, `go.mod` and `package.json`
-into targets ([RFC 0005](0005-ecosystems.md)), and pinned tools already come
-from a data table selected by execution host
-(`prelude/toolchains/linkers.bzl`). Protobuf needs the same two pieces.
+[RFC 0005](0005-ecosystems.md) sets the contract for native ecosystems. Native
+manifests are the boundary, an adapter translates them into typed targets, and
+reusable rules sit underneath with the same execution and output contracts as
+the built-in adapters. Native frontends already do this for `Cargo.toml`,
+`go.mod` and `package.json`, and pinned tools already come from a data table
+selected by execution host (`prelude/toolchains/linkers.bzl`). Protobuf needs
+the same two pieces. Its native manifests are `buf.yaml` and `buf.gen.yaml`.
 
 [Connect](https://connectrpc.com) serves the Connect, gRPC and gRPC-Web
 protocols from one handler over plain HTTP. Its Go generator
@@ -82,6 +85,39 @@ Non-goals:
   without a design change.
 
 ## Determination
+
+### Adapter contract
+
+The Buf adapter follows RFC 0005. It reads `buf.yaml` and `buf.gen.yaml`
+through tracked reads and declares targets. It runs no tool while it plans,
+and a conventional repository authors no rules. `proto_library` and the
+language output rules are the reusable layer underneath, and an explicit build
+file calls them directly with the same result.
+
+The adapter passes these checked values to the engine. An invalid value is an
+error at load time, before any action runs.
+
+| Value | Buf adapter |
+| --- | --- |
+| Package identity | The directory that holds `buf.yaml`. A `buf.gen.yaml` belongs to the `buf.yaml` beside it. |
+| Target identity | One `proto_library` per module path and one output target per plugin entry. Two entries that produce the same target name are an error that names both. |
+| Toolchain | `buf` and each generator are catalog artifacts verified by digest and selected by execution host. A generator or version outside the catalog is an error that lists the catalog. |
+| Input set | The module's `.proto` files, the descriptor sets of its dependencies, the lint and breaking configuration, the plugin options and the tool artifacts. Nothing is read from `PATH`, `HOME` or the network. |
+| Action plan | Typed arguments that reference declared artifacts: one `buf build` per module, one `buf generate` per plugin entry, one `buf lint` and one `buf breaking` per module. Each output has one writer. |
+| Output contract | One descriptor set per module and one directory per plugin entry, placed where `out` says for the consumer that owns that path. |
+
+The adapter declares requirements only. The engine decides the execution
+platform, isolation and cache eligibility. No adapter option grants network
+access or cache writes.
+
+Unsupported or ambiguous configuration fails with an error that names the file
+and the field: `buf.yaml` version 1, a module dependency on the Buf Schema
+Registry, an `out` that escapes the cell, and an `out` owned by no package.
+
+A target succeeds only after the engine validates its declared outputs. A
+generator that exits with status zero and writes nothing fails its output
+target. A consumer that names a generated file the generator did not write
+fails with the missing path.
 
 ### Toolchain
 
@@ -178,9 +214,6 @@ requested and names the generator, so the supported outputs still build.
   code gets an ordinary dependency edge. `go list` stays the authority for
   package names, files and imports ([RFC 0003](0003-native-go-builds.md)).
 
-Unsupported declarations fail with an error that names them: `buf.yaml`
-version 1, and module dependencies on the Buf Schema Registry.
-
 ### Checks
 
 Every `proto_library` has two fallible subtargets. Neither is part of the
@@ -237,7 +270,7 @@ binary on a real project and is registered in `ci/ci.ts`.
 
 | Step | Proof |
 | --- | --- |
-| Toolchain | Each catalog tool builds and reports its pinned version. A wrong digest fails. |
+| Toolchain | Each catalog tool builds and reports its pinned version. A version outside the catalog fails and lists the catalog. |
 | `proto_library` | A library with a dependency builds a descriptor set. A rebuild after a clean is a cache hit. An import cycle or a missing import fails. |
 | Go and Connect-Go outputs | The generated tree holds the message and client code. Unchanged sources are a cache hit. |
 | TypeScript output | The generated files typecheck inside a pnpm package against `@bufbuild/protobuf`. |
