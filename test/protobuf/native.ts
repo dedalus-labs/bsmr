@@ -38,7 +38,7 @@ const generators = [
 	"    out: ../docs",
 	"  - remote: buf.build/protocolbuffers/go",
 	"    out: ../other",
-	"    strategy: all",
+	"    include_imports: true",
 	"",
 ].join("\n");
 const files: Record<string, string> = {
@@ -88,7 +88,7 @@ try {
 
 	// An entry that cannot be built is a target that fails when requested and says why.
 	await assert.rejects(build("//proto:docs"), /`buf\.gen\.yaml` plugin `docs` cannot be built: no pinned generator matches `go run example\.com\/tools\/protoc-gen-docs@v1\.2\.3`/);
-	await assert.rejects(build("//proto:go-2"), /`buf\.gen\.yaml` plugin `go-2` cannot be built: `strategy` is not supported/);
+	await assert.rejects(build("//proto:go-2"), /`buf\.gen\.yaml` plugin `go-2` cannot be built: `include_imports` is not supported/);
 
 	// A Buf Schema Registry dependency fails the library and every output over it, and the package still loads.
 	writeFileSync(join(cwd, "proto/buf.yaml"), `${workspace}deps:\n  - buf.build/googleapis/googleapis\n`);
