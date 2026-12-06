@@ -195,5 +195,5 @@ def _unsupported_proto_output_impl(ctx: AnalysisContext) -> list[Provider]:
 unsupported_proto_output = rule(
     impl = _unsupported_proto_output_impl,
     attrs = {"reason": attrs.string()},
-    doc = "Stands in for a generator entry that cannot be built, and fails with the reason when requested.",
+    doc = "Stands in for a library or generator entry that cannot be built, and fails with the reason when requested.",
 )

@@ -96,7 +96,12 @@ fn discover(
             .ok()
             .and_then(Path::to_str)
             .ok_or_else(|| GoCommandError::NonUtf8Entry(directory.clone()))?;
-        for output in buf_workspace::outputs(ForwardRelativePath::new(package)?, &source)? {
+        // A file the adapter cannot read fails its own package, not every Go package beside it.
+        let Ok(outputs) = buf_workspace::outputs(ForwardRelativePath::new(package)?, &source)
+        else {
+            continue;
+        };
+        for output in outputs {
             let out = cell_root.join(&output.out);
             if output.consumer() == Some(buf_workspace::Consumer::GoModule)
                 && out.starts_with(module)
@@ -109,18 +114,13 @@ fn discover(
     Ok(found)
 }
 
-/// Builds every Go generator target of `module` and lists the files each one wrote.
-pub(crate) fn materialize(
+/// Builds one generator target and returns its output directory, or why it did not build.
+fn build(
+    label: &str,
     module: &Path,
-    cell_root: &Path,
-    cell_name: &str,
     config_args: &[String],
     isolation: &FileName,
-) -> bsmr_error::Result<Vec<GeneratedTree>> {
-    let targets = discover(module, cell_root, cell_name)?;
-    if targets.is_empty() {
-        return Ok(Vec::new());
-    }
+) -> bsmr_error::Result<Result<PathBuf, String>> {
     let executable =
         std::env::current_exe().map_err(|error| GoCommandError::CurrentExecutable {
             message: error.to_string(),
@@ -128,9 +128,7 @@ pub(crate) fn materialize(
     let output = Command::new(&executable)
         .arg("--isolation-dir")
         .arg(isolation.as_str())
-        .arg("build")
-        .args(targets.iter().map(|(label, _)| label))
-        .args(["--show-output=json", "--console=none"])
+        .args(["build", label, "--show-output=json", "--console=none"])
         .args(config_args)
         .env("BSMR_GO_SYNC_NESTED", "true")
         .current_dir(module)
@@ -139,33 +137,49 @@ pub(crate) fn materialize(
             executable,
             message: error.to_string(),
         })?;
+    if !output.status.success() {
+        return Ok(Err(String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .to_owned()));
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let built = stdout
-        .lines()
-        .rev()
-        .find(|line| line.starts_with('{'))
-        .and_then(|line| serde_json::from_str::<BTreeMap<String, PathBuf>>(line).ok());
-    let (true, Some(built)) = (output.status.success(), built) else {
-        return Err(GoCommandError::GeneratedBuild {
-            status: output.status,
-            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        }
-        .into());
-    };
-    let mut trees = Vec::with_capacity(targets.len());
-    for (label, out) in targets {
-        let directory = built
-            .get(&label)
-            .ok_or_else(|| GoCommandError::GeneratedBuild {
-                status: output.status,
-                stderr: format!("no output for `{label}`"),
-            })?;
+    let outputs = stdout.lines().rev().find(|line| line.starts_with('{'));
+    let outputs =
+        outputs.and_then(|line| serde_json::from_str::<BTreeMap<String, PathBuf>>(line).ok());
+    let directory = outputs.and_then(|mut outputs| outputs.remove(label));
+    Ok(Ok(directory.ok_or_else(|| {
+        GoCommandError::GeneratedOutput(label.to_owned())
+    })?))
+}
+
+/// Builds the Go generator targets of `module` and lists the files each one wrote.
+///
+/// A target that does not build is returned by label with its failure. Its packages are then
+/// whatever the module holds on disk, so a module that commits its generated code, or imports
+/// none of it, still synchronizes. Each target builds alone so that one failure hides no other.
+pub(crate) fn materialize(
+    module: &Path,
+    cell_root: &Path,
+    cell_name: &str,
+    config_args: &[String],
+    isolation: &FileName,
+) -> bsmr_error::Result<(Vec<GeneratedTree>, Vec<String>)> {
+    let mut trees = Vec::new();
+    let mut unavailable = Vec::new();
+    for (label, out) in discover(module, cell_root, cell_name)? {
+        let directory = match build(&label, module, config_args, isolation)? {
+            Ok(directory) => directory,
+            Err(failure) => {
+                unavailable.push(format!("`{label}`: {failure}"));
+                continue;
+            }
+        };
         let mut files = BTreeMap::new();
-        walk(directory, "", &mut files)?;
+        walk(&directory, "", &mut files)?;
         trees.push(GeneratedTree {
             label,
             out,
-            directory: directory.clone(),
+            directory,
             files,
         });
     }
@@ -184,7 +198,18 @@ pub(crate) fn materialize(
             }
         }
     }
-    Ok(trees)
+    Ok((trees, unavailable))
+}
+
+/// Names the generator targets that did not build beside a `go list` failure they may explain.
+pub(crate) fn explain(error: GoCommandError, unavailable: &[String]) -> GoCommandError {
+    if unavailable.is_empty() {
+        return error;
+    }
+    GoCommandError::GeneratedUnavailable {
+        list: error.to_string(),
+        unavailable: unavailable.join("\n"),
+    }
 }
 
 /// Writes the `go list -overlay` file that places every generated file at its module path.

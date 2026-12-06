@@ -565,6 +565,10 @@ export const ci = workflow({
 					run: command({ file: "node", args: ["test/protobuf/go-module.ts", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify committed Go code beside an unbuildable protobuf workspace",
+					run: command({ file: "node", args: ["test/protobuf/committed.ts", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify protobuf lint and breaking checks",
 					run: command({ file: "node", args: ["test/protobuf/checks.ts", "target/debug/bsmr"] }),
 				},
