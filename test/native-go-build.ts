@@ -137,6 +137,123 @@ async function monorepoMissingRustToolchain() {
 	assert.match(showOutput.stdout, /root\/\/crates\/app:app/);
 }
 
+/** Build Go in a sparse checkout with absent pnpm and Cargo workspace members. */
+async function sparseWorkspace() {
+	const directory = join(root, "sparse-workspace");
+	mkdirSync(join(directory, "packages/consumer/src"), { recursive: true });
+	mkdirSync(join(directory, "crates/present/src"), { recursive: true });
+	mkdirSync(join(directory, "services/app/cmd/hello"), { recursive: true });
+	workspaces.push(directory);
+	writeFileSync(
+		join(directory, "package.json"),
+		JSON.stringify(
+			{
+				name: "repo-root",
+				private: true,
+				engines: { node: ">=22" },
+				packageManager:
+					"pnpm@10.30.3+sha512.c961d1e0a2d8e354ecaa5166b822516668b7f44cb5bd95122d590dd81922f606f5473b6d23ec4a5be05e7fcd18e8488d47d978bbe981872f1145d06e9a740017",
+				devDependencies: { "@acme/missing": "workspace:*" },
+			},
+			null,
+			2,
+		) + "\n",
+	);
+	writeFileSync(join(directory, "pnpm-workspace.yaml"), 'packages:\n  - "packages/*"\n');
+	writeFileSync(
+		join(directory, "pnpm-lock.yaml"),
+		[
+			'lockfileVersion: "9.0"',
+			"importers:",
+			"  .:",
+			"    devDependencies:",
+			'      "@acme/missing":',
+			'        specifier: "workspace:*"',
+			'        version: "link:packages/missing"',
+			"  packages/consumer:",
+			"    dependencies:",
+			'      "@acme/missing":',
+			'        specifier: "workspace:*"',
+			'        version: "link:../missing"',
+			"",
+		].join("\n"),
+	);
+	writeFileSync(
+		join(directory, "packages/consumer/package.json"),
+		JSON.stringify(
+			{
+				name: "@acme/consumer",
+				dependencies: { "@acme/missing": "workspace:*" },
+			},
+			null,
+			2,
+		) + "\n",
+	);
+	writeFileSync(join(directory, "packages/consumer/tsconfig.json"), "{}\n");
+	writeFileSync(join(directory, "packages/consumer/tsdown.config.ts"), "export default {};\n");
+	writeFileSync(join(directory, "packages/consumer/src/index.ts"), "export const value = 1;\n");
+	writeFileSync(
+		join(directory, "Cargo.toml"),
+		'[workspace]\nresolver = "2"\nmembers = ["crates/present", "crates/missing"]\n',
+	);
+	writeFileSync(
+		join(directory, "Cargo.lock"),
+		'version = 4\n\n[[package]]\nname = "present"\nversion = "0.1.0"\n',
+	);
+	writeFileSync(join(directory, "rust-toolchain.toml"), '[toolchain]\nchannel = "1.97.1"\n');
+	writeFileSync(
+		join(directory, "crates/present/Cargo.toml"),
+		'[package]\nname = "present"\nversion = "0.1.0"\nedition = "2024"\n',
+	);
+	writeFileSync(join(directory, "crates/present/src/lib.rs"), "pub fn value() -> u32 { 42 }\n");
+	writeFileSync(
+		join(directory, "services/app/go.mod"),
+		`module example.com/app\n\ngo 1.26.0\ntoolchain go${version}\n`,
+	);
+	writeFileSync(
+		join(directory, "services/app/cmd/hello/main.go"),
+		'package main\n\nimport "fmt"\n\nfunc main() { fmt.Print("sparse ok\\n") }\n',
+	);
+	const context = { ...options, cwd: directory };
+	await run(executable, ["init"], context);
+	// Alias toolchains to root so Go builds evaluate the root package beside pnpm and Cargo.
+	writeFileSync(join(directory, ".bsmr"), "[cell_aliases]\ntoolchains = root\n");
+	await run(executable, ["build", "services/app/cmd/hello", "-M", "none", "--console", "none"], context);
+	assert.equal(
+		(await run(executable, ["run", "//services/app/cmd/hello:bin", "--console", "none"], context)).stdout,
+		"sparse ok\n",
+	);
+	for (const [args, expectedTarget] of [
+		[["build", "packages/consumer"], "root//packages/consumer:consumer"],
+		[["build", "//:__bsmr_sources"], "root//:__bsmr_sources"],
+	] as const) {
+		await assert.rejects(
+			run(executable, [...args, "--console", "none"], context),
+			(error: Error & { stderr?: string }) => {
+				const stderr = error.stderr ?? "";
+				assert.ok(stderr.includes(expectedTarget), `${args.join(" ")} missing target ${expectedTarget}:\n${stderr}`);
+				assert.ok(stderr.includes("@acme/missing"), `${args.join(" ")} missing package name:\n${stderr}`);
+				assert.ok(stderr.includes("packages/missing"), `${args.join(" ")} missing workspace path:\n${stderr}`);
+				return true;
+			},
+		);
+	}
+	for (const [args, expectedTarget] of [
+		[["build", "//crates/present:present"], "root//crates/present:present"],
+		[["build", "crates/present"], "root//crates/present"],
+	] as const) {
+		await assert.rejects(
+			run(executable, [...args, "--console", "none"], context),
+			(error: Error & { stderr?: string }) => {
+				const stderr = error.stderr ?? "";
+				assert.ok(stderr.includes(expectedTarget), `${args.join(" ")} missing target ${expectedTarget}:\n${stderr}`);
+				assert.ok(stderr.includes("crates/missing/Cargo.toml"), `${args.join(" ")} missing path:\n${stderr}`);
+				return true;
+			},
+		);
+	}
+}
+
 type Action = { identity: string; reproducer: { executor: string } };
 type BuildOptions = Readonly<{ internal?: boolean; target?: "amd64" | "arm64"; strip?: boolean }>;
 
@@ -356,7 +473,8 @@ build\t${arch === "arm64" ? "GOARM64=v8.0" : "GOAMD64=v1"}
 	assert.ok(!existsSync(join(tools, "vendor/example.com/greeter/cmd/greet/BUILD.bsmr")));
 	await monorepo();
 	await monorepoMissingRustToolchain();
-	process.stdout.write(`ok: Go ${version} embeds, target selection, stripping, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots, Go beside uninstalled Rust toolchain\n`);
+	await sparseWorkspace();
+	process.stdout.write(`ok: Go ${version} embeds, target selection, stripping, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots, Go beside uninstalled Rust toolchain, sparse workspaces\n`);
 } finally {
 	await Promise.all(workspaces.map((directory) => run(executable, ["kill"], { ...options, cwd: directory })));
 	rmSync(root, { recursive: true });

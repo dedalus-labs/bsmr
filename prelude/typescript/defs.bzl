@@ -24,6 +24,21 @@ def _validate_workspace_path(path: str) -> None:
 
 def _typescript_sources_impl(ctx: AnalysisContext) -> list[Provider]:
     """Merge one package and its exact workspace dependency closure."""
+    for package, missing_path in ctx.attrs.missing_deps.items():
+        if missing_path:
+            fail(
+                "target '{}' depends on missing workspace package '{}' at '{}'".format(
+                    ctx.label.raw_target(),
+                    package,
+                    missing_path,
+                ),
+            )
+        fail(
+            "target '{}' depends on missing workspace package '{}'".format(
+                ctx.label.raw_target(),
+                package,
+            ),
+        )
     files = {}
     for dependency in ctx.attrs.deps:
         for path, source in dependency[TypescriptSourcesInfo].files.items():
@@ -49,6 +64,12 @@ typescript_sources = rule(
     impl = _typescript_sources_impl,
     attrs = {
         "deps": attrs.list(attrs.dep(providers = [TypescriptSourcesInfo]), default = []),
+        "missing_deps": attrs.dict(
+            attrs.string(),
+            attrs.string(),
+            default = {},
+            doc = "Workspace dependencies absent from disk, keyed by npm package name to workspace-relative path.",
+        ),
         "srcs": attrs.dict(
             attrs.string(),
             attrs.source(allow_directory = True),

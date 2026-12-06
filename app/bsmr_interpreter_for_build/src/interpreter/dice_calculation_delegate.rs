@@ -251,9 +251,8 @@ pub(super) struct PreparedBuildFile {
     pub(super) ast: AstModule,
     /// Loaded `.bzl` module dependencies imported by the AST.
     pub(super) deps: ModuleDeps,
-    /// Pinned Rust toolchain channel if native Cargo import was skipped for this package.
-    /// Deferred native Cargo import state recorded while evaluating this build file lazily.
-    pub(super) missing_rust_toolchain: Option<bsmr_common::rust_graph::dice::DeferredRustImport>,
+    /// Reason native Cargo import was deferred for this package, if skipped under `Lazy`.
+    pub(super) deferred_rust_import: Option<bsmr_common::rust_graph::DeferredRustImport>,
 }
 
 impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
@@ -327,7 +326,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
         rust_policy: bsmr_common::rust_graph::dice::RustToolchainPolicy,
     ) -> bsmr_error::Result<PreparedBuildFile> {
         let build_file_path = BuildFilePath::new(package.dupe(), listing.buildfile().to_owned());
-        let mut missing_rust_toolchain = None;
+        let mut deferred_rust_import = None;
         let (ast, deps) = match listing.build_source() {
             PackageBuildSource::Starlark => {
                 let path = build_file_path.path();
@@ -448,7 +447,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                                 }
                             }
                             bsmr_common::rust_graph::dice::RustBuildFile::Deferred(deferred) => {
-                                missing_rust_toolchain = Some(deferred);
+                                deferred_rust_import = Some(deferred);
                             }
                         }
                     }
@@ -492,7 +491,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
             build_file_path,
             ast,
             deps,
-            missing_rust_toolchain,
+            deferred_rust_import,
         })
     }
 
@@ -1153,7 +1152,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 build_file_path,
                 ast,
                 deps,
-                missing_rust_toolchain,
+                deferred_rust_import,
             } = self
                 .prepare_build_file_eval(package.dupe(), &mut listing, rust_policy)
                 .await?;
@@ -1241,7 +1240,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 );
             }
             eval_result.starlark_profile = profile_data.map(|d| d as _);
-            eval_result.set_missing_rust_toolchain(missing_rust_toolchain);
+            eval_result.set_deferred_rust_import(deferred_rust_import);
             eval_result
         };
 
