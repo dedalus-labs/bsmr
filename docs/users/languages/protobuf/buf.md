@@ -98,7 +98,7 @@ bsmr build web
 
 ### Go
 
-Point `out` inside the Go module, and keep `buf.gen.yaml` inside that module:
+Point `out` inside a Go module. `buf.gen.yaml` can sit anywhere in the project:
 
 ```yaml
 version: v2
@@ -125,7 +125,9 @@ bsmr build //cmd/greeter:bin
 ```
 
 Go synchronization builds the outputs and shows their files to `go list` at
-`out`, so the Go command reports the generated packages like any other. Run
+`out`, so the Go command reports the generated packages like any other. Another
+module that reaches this one through `replace` or `go.work` imports the same
+packages. Run
 `bsmr go sync` after you add an import of a generated package or add or remove
 a `.proto` file, as after any other change to the package graph. See the
 [Go guide](../go/native.md).
@@ -166,8 +168,6 @@ generated code.
   fails and names the dependency.
 - `managed` mode in `buf.gen.yaml` is not supported.
 - A module may set only `path` and `name`. Modules must not contain each other.
-- Generated Go code is found when `buf.gen.yaml` lies inside the Go module that
-  imports it.
 - `[breaking]` reads the commit through the host `git`, and the project root
   must be the Git repository root.
 - Pinned archives are extracted with the host `tar`.
