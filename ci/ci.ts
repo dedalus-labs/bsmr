@@ -473,6 +473,10 @@ export const ci = workflow({
 					run: command({ file: "node", args: ["test/rust/configured.ts", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify Cargo crates under Go packages",
+					run: command({ file: "node", args: ["test/rust/go_manifest_checkout.ts", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify Cargo build selections",
 					run: command({ file: "node", args: ["test/rust/selection.ts", "target/debug/bsmr"] }),
 				},
