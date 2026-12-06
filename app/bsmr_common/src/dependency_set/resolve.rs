@@ -22,8 +22,29 @@ use super::LockedDependency;
 use super::PROJECT_MANIFEST_FILE;
 use super::ProjectManifest;
 use super::Source;
+use super::git::CommittedFile;
 use super::kinds;
+use super::ratcheted_contracts;
 use super::verify_contracts;
+use super::verify_ratchets;
+
+/// Outcome of checking the Git baseline lock (`<rev>:./bsmr.lock`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum RatchetBaseline {
+    /// Verified ratchets against the committed `bsmr.lock` at `rev`.
+    Checked {
+        /// Git revision whose `bsmr.lock` supplied the ratchet floor.
+        rev: String,
+    },
+    /// Valid revision (or unborn `HEAD` in default mode) with no `bsmr.lock` baseline.
+    NoBaseline {
+        /// Git revision that was checked (`HEAD` or `--against`).
+        rev: String,
+        /// Why no committed baseline existed.
+        reason: String,
+    },
+}
 
 /// Every dependency's exact commit and verified component interface contracts.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -39,6 +60,9 @@ pub struct Resolution {
     /// Deployable components declared by the root `bsmr.toml`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub components: BTreeMap<String, Component>,
+    /// Git baseline checked for ratchets during verification or update, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<RatchetBaseline>,
 }
 
 /// How a Git or image dependency picks its tag.
@@ -83,17 +107,84 @@ pub(super) struct Found {
     pub dirty: bool,
 }
 
+/// Checks ratchets against `<rev>:./bsmr.lock` when `--against` is given,
+/// when any ratchet is declared or locked, or when `root` is inside a Git checkout.
+fn check_committed_ratchets(
+    root: &Path,
+    components: &BTreeMap<String, Component>,
+    has_locked_contracts: bool,
+    against: Option<&str>,
+) -> Result<Option<RatchetBaseline>, DependencySetError> {
+    let has_manifest_ratchets = components
+        .values()
+        .any(|component| component.provides.values().any(|window| window.ratchet));
+    if against.is_none()
+        && !has_manifest_ratchets
+        && !has_locked_contracts
+        && !super::git::has_git_marker(root)
+    {
+        return Ok(None);
+    }
+    let rev_label = against.unwrap_or("HEAD").to_owned();
+    match super::git::committed_file(root, DEPENDENCY_LOCK_FILE, against)? {
+        CommittedFile::Present(text) => {
+            let committed = DependencyLock::parse(&text)?;
+            verify_ratchets(&committed.contracts, components)?;
+            Ok(Some(RatchetBaseline::Checked { rev: rev_label }))
+        }
+        CommittedFile::Absent { reason } => Ok(Some(RatchetBaseline::NoBaseline {
+            rev: rev_label,
+            reason,
+        })),
+    }
+}
+
 /// Resolves the project at `root` with the newest matching tag of every Git and image dependency.
+///
+/// Ratcheted durable-state providers in `bsmr.toml` must not lower `min` or `max`
+/// relative to either the on-disk `bsmr.lock` or the committed `HEAD:bsmr.lock`.
 pub fn resolve(root: &Path) -> Result<Resolution, DependencySetError> {
-    resolve_with(root, Pinning::Newest)
+    let lock_path = root.join(DEPENDENCY_LOCK_FILE);
+    let previous = if lock_path.is_file() {
+        Some(DependencyLock::read(&lock_path)?)
+    } else {
+        None
+    };
+    let mut resolution = resolve_with(root, Pinning::Newest)?;
+    if let Some(previous) = &previous {
+        verify_ratchets(&previous.contracts, &resolution.components)?;
+    }
+    let has_locked = previous.as_ref().is_some_and(|l| !l.contracts.is_empty());
+    resolution.baseline = check_committed_ratchets(root, &resolution.components, has_locked, None)?;
+    Ok(resolution)
 }
 
 /// Resolves `root` pinned to `lock` and fails unless the result equals `lock`.
 ///
 /// Fetches a locked Git commit missing from the cache, and fails if its tree differs.
-/// Never contacts an image registry: the locked digest is the contract.
+/// Never contacts an image registry: the locked digest is the contract. Also checks
+/// ratchets against both `lock` and the committed `HEAD:bsmr.lock` when applicable.
 pub fn verify(root: &Path, lock: &DependencyLock) -> Result<Resolution, DependencySetError> {
-    let resolution = resolve_with(root, Pinning::Locked(lock))?;
+    verify_against(root, lock, None)
+}
+
+/// Resolves `root` pinned to `lock` and checks ratchets against `against` (or `HEAD`).
+///
+/// When `against` is `Some(rev)`, reads `<rev>:./bsmr.lock` and fails closed on any
+/// Git error, refusing any ratchet that falls below `<rev>:./bsmr.lock`.
+pub fn verify_against(
+    root: &Path,
+    lock: &DependencyLock,
+    against: Option<&str>,
+) -> Result<Resolution, DependencySetError> {
+    let mut resolution = resolve_with(root, Pinning::Locked(lock))?;
+    verify_ratchets(&lock.contracts, &resolution.components)?;
+    resolution.baseline = check_committed_ratchets(
+        root,
+        &resolution.components,
+        !lock.contracts.is_empty(),
+        against,
+    )?;
     if let Some(reason) = first_difference(lock, &resolution.lock) {
         return Err(DependencySetError::StaleLock { reason });
     }
@@ -109,7 +200,9 @@ pub fn verify(root: &Path, lock: &DependencyLock) -> Result<Resolution, Dependen
 pub fn verify_project_before_build(root: &Path) -> Result<Option<Resolution>, DependencySetError> {
     let lock_path = root.join(DEPENDENCY_LOCK_FILE);
     let manifest = ProjectManifest::read_if_present(&root.join(PROJECT_MANIFEST_FILE))?;
-    let requires_lock = manifest.as_ref().is_some_and(|m| !m.deps.is_empty());
+    let requires_lock = manifest
+        .as_ref()
+        .is_some_and(|m| !m.deps.is_empty() || m.has_ratchets());
     let declares_components = manifest.as_ref().is_some_and(|m| !m.components.is_empty());
     if !lock_path.is_file() {
         if requires_lock {
@@ -117,7 +210,15 @@ pub fn verify_project_before_build(root: &Path) -> Result<Option<Resolution>, De
                 lock_path: lock_path.display().to_string(),
             });
         }
-        if declares_components {
+        let has_committed_ratchets = if manifest.is_some() && super::git::has_git_marker(root) {
+            match super::git::committed_file(root, DEPENDENCY_LOCK_FILE, None)? {
+                CommittedFile::Present(text) => !DependencyLock::parse(&text)?.contracts.is_empty(),
+                CommittedFile::Absent { .. } => false,
+            }
+        } else {
+            false
+        };
+        if declares_components || has_committed_ratchets {
             let empty_lock = DependencyLock::new(Vec::new())?;
             return verify(root, &empty_lock).map(Some);
         }
@@ -166,13 +267,18 @@ fn resolve_with(root: &Path, pinning: Pinning<'_>) -> Result<Resolution, Depende
         .filter(|(_, found)| found.dirty)
         .map(|(name, _)| name.clone())
         .collect();
-    let lock = DependencyLock::new(found.into_values().map(|found| found.locked).collect())?;
+    let contracts = ratcheted_contracts(&manifest.components);
+    let lock = DependencyLock::with_contracts(
+        found.into_values().map(|found| found.locked).collect(),
+        contracts,
+    )?;
     Ok(Resolution {
         manifest_digest: manifest.sha256_digest()?,
         lock_digest: lock.sha256_digest()?,
         lock,
         dirty,
         components: manifest.components,
+        baseline: None,
     })
 }
 
@@ -301,11 +407,45 @@ fn first_difference(locked: &DependencyLock, current: &DependencyLock) -> Option
             Some(_) => {}
         }
     }
-    locked
+    if let Some(old) = locked
         .deps
         .iter()
         .find(|old| current.dependency(old.name()).is_none())
-        .map(|old| format!("`{}` is locked but no longer declared", old.name()))
+    {
+        return Some(format!("`{}` is locked but no longer declared", old.name()));
+    }
+    for contract in &current.contracts {
+        match locked.contract(&contract.component, &contract.interface) {
+            None => {
+                return Some(format!(
+                    "ratcheted contract `{}` on `{}` is not locked",
+                    contract.interface, contract.component
+                ));
+            }
+            Some(old) if old != contract => {
+                return Some(format!(
+                    "ratcheted contract `{}` on `{}` is locked as {}..={}, but is now {}..={}",
+                    contract.interface,
+                    contract.component,
+                    old.min,
+                    old.max,
+                    contract.min,
+                    contract.max
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    locked
+        .contracts
+        .iter()
+        .find(|old| current.contract(&old.component, &old.interface).is_none())
+        .map(|old| {
+            format!(
+                "ratcheted contract `{}` on `{}` is locked but no longer declared",
+                old.interface, old.component
+            )
+        })
 }
 
 /// Canonicalizes `path`, so two spellings of one checkout compare equal.
