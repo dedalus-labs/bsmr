@@ -455,6 +455,49 @@ async fn find_enclosing_nested_go_pin(
     Ok(None)
 }
 
+/// Reports whether `dir` (or a package beneath it when `is_recursive`) requests Go targets.
+async fn dir_requests_nested_go(
+    ctx: &mut DiceComputations<'_>,
+    cells: &CellResolver,
+    go_manifests: &BTreeMap<PackageLabel, std::sync::Arc<str>>,
+    dir: &ProjectRelativePath,
+    is_recursive: bool,
+) -> bsmr_error::Result<bool> {
+    let cell_path = cells.get_cell_path(dir);
+    if is_recursive {
+        if go_manifests
+            .keys()
+            .any(|pkg| pkg.as_cell_path().starts_with(cell_path.as_ref()))
+        {
+            return Ok(true);
+        }
+    } else if crate::go_manifests::has_manifest(go_manifests, cell_path.as_ref()) {
+        return Ok(true);
+    }
+    let Ok(entries) = DiceFileComputations::read_dir(ctx, cell_path.as_ref()).await else {
+        return Ok(false);
+    };
+    let mut has_go = false;
+    let mut has_buildfile = false;
+    let mut has_cargo = false;
+    for entry in &*entries.included {
+        if entry.file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name.as_str();
+        if name == "go.mod" || name == "go.work" || name.ends_with(".go") {
+            has_go = true;
+            break;
+        }
+        if name == "BUILD.bsmr" {
+            has_buildfile = true;
+        } else if name == "Cargo.toml" {
+            has_cargo = true;
+        }
+    }
+    Ok(has_go || (!is_recursive && has_buildfile && !has_cargo))
+}
+
 /// Resolves a nested Go module pin from the active command's target patterns or working directory.
 async fn resolve_nested_go_pin(
     ctx: &mut DiceComputations<'_>,
@@ -474,16 +517,25 @@ async fn resolve_nested_go_pin(
     let Some(invocation) = invocation.as_ref() else {
         return Ok(None);
     };
+    let go_manifests = crate::go_manifests::get_go_manifests(ctx).await?;
     let mut matched = BTreeMap::<String, String>::new();
     for pattern in invocation.patterns() {
-        if let Some((dir, _)) =
+        if let Some((dir, is_recursive)) =
             crate::go_manifests::resolve_pattern_dir(pattern, invocation.working_dir(), cells)?
+            && dir_requests_nested_go(ctx, cells, &go_manifests, &dir, is_recursive).await?
             && let Some((module, pin)) = find_enclosing_nested_go_pin(ctx, cells, &dir).await?
         {
             matched.insert(module, pin);
         }
     }
+    let only_toolchain_or_empty = invocation
+        .patterns()
+        .iter()
+        .all(|pattern| pattern.starts_with("toolchains//"));
     if matched.is_empty()
+        && only_toolchain_or_empty
+        && dir_requests_nested_go(ctx, cells, &go_manifests, invocation.working_dir(), false)
+            .await?
         && let Some((module, pin)) =
             find_enclosing_nested_go_pin(ctx, cells, invocation.working_dir()).await?
     {
