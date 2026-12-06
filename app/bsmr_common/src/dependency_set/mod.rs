@@ -34,10 +34,13 @@ use sha2::Digest;
 use sha2::Sha256;
 
 pub use self::contracts::ContractWindow;
+pub use self::contracts::ratcheted_contracts;
 pub use self::contracts::validate_component_contracts;
 pub use self::contracts::validate_interface_name;
 pub use self::contracts::verify_contracts;
+pub use self::contracts::verify_ratchets;
 pub use self::lock::DependencyLock;
+pub use self::lock::LockedContract;
 pub use self::lock::LockedDependency;
 pub use self::lock::ReleaseArchive;
 pub use self::manifest::Component;
@@ -49,9 +52,11 @@ pub use self::receipt::ActionOutcome;
 pub use self::receipt::BuilderProvenance;
 pub use self::receipt::Receipt;
 pub use self::receipt::ReceiptArtifact;
+pub use self::resolve::RatchetBaseline;
 pub use self::resolve::Resolution;
 pub use self::resolve::resolve;
 pub use self::resolve::verify;
+pub use self::resolve::verify_against;
 pub use self::resolve::verify_project_before_build;
 use crate::cas_digest::RawDigest;
 
@@ -353,6 +358,19 @@ pub enum DependencySetError {
         window: ContractWindow,
         requirer: String,
         required: u32,
+    },
+
+    /// A durable-state (`ratchet = true`) provider lowered its window or dropped `ratchet = true`.
+    #[error(
+        "ratcheted contract `{interface}` on component `{component}` cannot move from \
+         {previous_min}..={previous_max} to {current}"
+    )]
+    RatchetRegression {
+        component: String,
+        interface: String,
+        previous_min: u32,
+        previous_max: u32,
+        current: String,
     },
 
     /// A component declaration failed field validation.
