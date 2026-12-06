@@ -36,7 +36,7 @@ example out of this repository and commit it.
 ```console
 cp -r examples/connect-microservices ~/shop
 cd ~/shop
-git init
+git init --initial-branch=main
 git add --all
 git commit --message baseline
 bsmr go toolchain
@@ -128,10 +128,11 @@ shop/greeter/v1/greeter.proto:21:3:Field "1" with name "name" on message "GreetR
 The check compares the working tree with the committed interface, using the
 `breaking` rules in `proto/buf.yaml`.
 
-## Add a file or a service
+## Add a file, a service or an import
 
-A new `.proto` file adds Go packages to the module, so synchronize the module
-once after adding one, as after adding a Go package:
+A new `.proto` file adds Go packages to the module, and a Go file that starts
+importing a generated package adds an edge to its graph. Synchronize the module
+once after either change, as after any new import:
 
 ```console
 bsmr go sync
