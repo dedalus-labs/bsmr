@@ -28,7 +28,6 @@ use metadata::base_packages;
 use metadata::deserialize_packages;
 use metadata::reject_package_errors;
 
-use crate::commands::go_generated::GeneratedTree;
 use crate::commands::go_graph_error::GoGraphError;
 
 /// Verified external-module context supplied when lowering non-vendored Go graphs.
@@ -61,6 +60,19 @@ pub(crate) struct ExternalGoModule {
     pub(crate) url: String,
     pub(crate) files: BTreeMap<String, String>,
     pub(crate) packages: Vec<ExternalGoPackage>,
+}
+
+/// One generator output whose files `go list` saw through an overlay.
+#[derive(Debug)]
+pub(crate) struct GeneratedTree {
+    /// Names the generator target.
+    pub(crate) label: String,
+    /// Locates the directory in the module where `buf generate` would write the output.
+    pub(crate) out: PathBuf,
+    /// Locates the materialized output, whose content keys the module's graph.
+    pub(crate) directory: PathBuf,
+    /// Maps each generated file, relative to `out`, to its materialized path.
+    pub(crate) files: BTreeMap<String, PathBuf>,
 }
 
 /// The Go packages that generator targets write into one `out` directory of the module.

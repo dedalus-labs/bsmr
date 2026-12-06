@@ -23,19 +23,7 @@ use bsmr_fs::paths::file_name::FileName;
 use bsmr_fs::paths::forward_rel_path::ForwardRelativePath;
 
 use crate::commands::go::GoCommandError;
-
-/// One generator output that `buf.gen.yaml` writes inside the module being synchronized.
-#[derive(Debug)]
-pub(crate) struct GeneratedTree {
-    /// Names the generator target.
-    pub(crate) label: String,
-    /// Locates the directory in the module where `buf generate` would write the output.
-    pub(crate) out: PathBuf,
-    /// Locates the materialized output, whose content keys the module's graph.
-    pub(crate) directory: PathBuf,
-    /// Maps each generated file, relative to `out`, to its materialized path.
-    pub(crate) files: BTreeMap<String, PathBuf>,
-}
+use crate::commands::go_graph::GeneratedTree;
 
 /// Wraps a filesystem error with its operation and path.
 fn io(operation: &'static str, path: &Path) -> impl Fn(std::io::Error) -> GoCommandError {
@@ -180,6 +168,21 @@ pub(crate) fn materialize(
             directory: directory.clone(),
             files,
         });
+    }
+    // One path has one writer. An overlay would otherwise keep whichever file it saw last.
+    let mut writers = BTreeMap::new();
+    for tree in &trees {
+        for relative in tree.files.keys() {
+            let path = tree.out.join(relative);
+            if let Some(first) = writers.insert(path.clone(), &tree.label) {
+                return Err(GoCommandError::GeneratedConflict {
+                    path,
+                    first: first.clone(),
+                    second: tree.label.clone(),
+                }
+                .into());
+            }
+        }
     }
     Ok(trees)
 }
