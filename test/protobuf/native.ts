@@ -64,7 +64,7 @@ try {
 	await rejects("proto/buf.yaml", "version: v1\n", /`buf\.yaml` must declare `version: v2`; run `buf config migrate` to convert it/);
 	await rejects("proto/buf.yaml", `${workspace}deps:\n  - buf.build/googleapis/googleapis\n`, /`buf\.yaml` depends on `buf\.build\/googleapis\/googleapis` from the Buf Schema Registry/);
 	await rejects("proto/buf.yaml", `${workspace}    excludes:\n      - types/acme\n`, /`buf\.yaml` field `modules\[1\]\.excludes` is not supported/);
-	await rejects("proto/buf.yaml", "version: v2\nmodules:\n  - path: api\n  - path: api/greet\n", /`buf\.yaml` modules `api` and `api\/greet` overlap/);
+	await rejects("proto/buf.yaml", "version: v2\nmodules:\n  - path: api\n  - path: api-next\n  - path: api/greet\n", /`buf\.yaml` modules `api` and `api\/greet` overlap/);
 
 	console.log("ok: buf.yaml becomes one library across its modules, and unsupported fields fail by name");
 } finally {
