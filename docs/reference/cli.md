@@ -35,8 +35,20 @@ Project requirements: https://oss.dedaluslabs.ai/bsmr/getting_started/quickstart
 Common options are documented under [Global options](#global-options).
 
 ### Options:
-* `--snapshot <PATH>`
-    Capture an experimental file-only dependency lock without replacing an existing file
+* `--receipt <PATH>`
+    Write an immutable receipt (`bsmr.receipt`) without replacing an existing file
+
+* `--receipt-builder <IDENTITY>`
+    Builder principal or runner identity recorded in `--receipt` provenance
+
+* `--receipt-workflow <WORKFLOW>`
+    Workflow name or identifier recorded in `--receipt` provenance
+
+* `--receipt-run-attempt <ATTEMPT>`
+    1-based execution run attempt recorded in `--receipt` provenance
+
+* `--receipt-build-url <URL>`
+    Optional URL linking to the build execution log recorded in `--receipt` provenance
 
 * `--show-output <FORMAT>`
     Print the real output paths for each target (`plain`, `simple`, or `json`)
@@ -1135,7 +1147,7 @@ Lock, verify, and certify the dependencies in bsmr.toml
 * `verify`: Check `bsmr.lock` against the dependency checkouts on disk
 * `update`: Resolve every dependency, the only step that reads registries and releases, and write `bsmr.lock`
 * `show`: Print locked pins for Terraform, CI and compose files to read
-* `receipt`: Create or verify an immutable receipt
+* `receipt`: Verify an immutable receipt
 
 ### Common Options:
 
@@ -1198,60 +1210,19 @@ Common options are documented under [Global options](#global-options).
 
 ## `bsmr deps receipt`
 
-Create or verify an immutable receipt
+Verify an immutable receipt
 
 **Usage**: `bsmr deps receipt <COMMAND>`
 
 ### Subcommands:
-* `create`: Emit an immutable receipt for a verified lock with clean dependency checkouts
-* `verify`: Verify an existing receipt against policy and expected digests
+* `verify`: Verify an existing receipt against policy, digests, and interface contracts
 
 ### Common Options:
 
 Common options are documented under [Global options](#global-options).
-## `bsmr deps receipt create`
-
-Emit an immutable receipt for a verified lock with clean dependency checkouts
-
-**Usage**: `bsmr deps receipt create [OPTIONS] --artifacts <PATH> --source-commit <SHA> --builder <IDENTITY> --workflow <WORKFLOW>`
-
-### Common Options:
-
-Common options are documented under [Global options](#global-options).
-
-### Options:
-* `--artifacts <PATH>`
-    Path to a JSON array of produced artifacts (`[{target, digest, image?, task_definition?, action_digest?}]`)
-
-* `--actions <PATH>`
-    Optional path to a JSON array of build/test action evidence
-
-* `--source-commit <SHA>`
-    Full 40-character lowercase Git commit SHA for the certified source revision
-
-* `--builder <IDENTITY>`
-    Builder identity or runner principal
-
-* `--workflow <WORKFLOW>`
-    Certification workflow identifier
-
-* `--run-attempt <RUN_ATTEMPT>`
-    1-based execution run attempt
-
-    * Default value: `1`
-* `--build-url <URL>`
-    Optional URL linking to the build execution log
-
-* `--attestation <REF>`
-    Optional provenance or attestation references (repeatable)
-
-* `--output <PATH>`
-    Destination path to write the immutable receipt (never overwrites an existing file)
-
-
 ## `bsmr deps receipt verify`
 
-Verify an existing receipt against policy and expected digests
+Verify an existing receipt against policy, digests, and interface contracts
 
 **Usage**: `bsmr deps receipt verify [OPTIONS] <RECEIPT>`
 

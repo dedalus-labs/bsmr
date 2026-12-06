@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # ===----------------------------------------------------------------------===
 
-"""Verify directional interface contracts, ratchets, missing providers, and receipts."""
+"""Verify build-emitted receipts, directional contracts, and ratchets."""
 
 import hashlib
 import json
@@ -15,9 +15,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
-SOURCE_COMMIT = "1" * 40
 DIGEST_A = "sha256:" + "a" * 64
 DIGEST_B = "sha256:" + "b" * 64
+SPOOF_DIGEST = "sha256:" + "9" * 64
+TASK_DEF_A = "arn:aws:ecs:us-east-1:123456789012:task-definition/svc-a:1"
+RECEIPT_PROVENANCE = (
+    "--receipt-builder",
+    "ci-runner",
+    "--receipt-workflow",
+    "release",
+    "--receipt-run-attempt",
+    "1",
+)
 
 
 class BaselineJson(TypedDict, total=False):
@@ -48,8 +57,20 @@ class ArtifactJson(TypedDict, total=False):
     target: str
     component: str
     digest: str
+    task_definition: str
+    action_digest: str
     provides: dict[str, WindowJson]
     requires: dict[str, int]
+
+
+class BuilderJson(TypedDict, total=False):
+    """Serialized builder provenance in a receipt."""
+
+    identity: str
+    workflow: str
+    run_attempt: int
+    source_commit: str
+    build_url: str
 
 
 class ReceiptJson(TypedDict):
@@ -57,6 +78,7 @@ class ReceiptJson(TypedDict):
 
     format: str
     artifacts: list[ArtifactJson]
+    builder: BuilderJson
 
 
 class VerifiedReceiptJson(TypedDict):
@@ -92,41 +114,16 @@ class ContractRunner:
             raise AssertionError(f"bsmr {' '.join(args)} unexpectedly succeeded:\n{res.stdout}")
         return res
 
-
-def valid_manifest(*, required: int = 3) -> str:
-    """Return a valid `bsmr.toml` where `svc-a` provides `2..=3` and `svc-b` requires `required`."""
-    text = (
-        'version = "0.1.0"\n\n'
-        "[components.svc-a]\n"
-        'provides = { "example.v1" = { min = 2, max = 3 } }\n\n'
-        "[components.svc-b]\n"
-        f'requires = {{ "example.v1" = {required} }}\n'
-    )
-    return text
-
-
-def verify_directional_window_and_miss(*, runner: ContractRunner) -> None:
-    """Verify `min <= c <= max` accepts boundaries and rejects skew misses and missing providers."""
-    manifest = runner.root / "bsmr.toml"
-    for required in (2, 3):
-        manifest.write_text(valid_manifest(required=required))
-        runner.run("deps", "verify", "--json")
-
-    for required in (1, 4):
-        manifest.write_text(valid_manifest(required=required))
-        miss = runner.run("deps", "verify", expect_ok=False)
-        for token in ("svc-a", "svc-b", "example.v1", "2..=3", str(required)):
-            assert token in miss.stderr, miss.stderr
-
-    manifest.write_text(
-        'version = "0.1.0"\n\n'
-        "[components.svc-a]\n\n"
-        "[components.svc-b]\n"
-        'requires = { "example.v1" = 3 }\n'
-    )
-    missing = runner.run("deps", "verify", expect_ok=False)
-    for token in ("svc-b", "example.v1", "no component provides"):
-        assert token in missing.stderr, missing.stderr
+    def kill(self) -> None:
+        """Stop the daemon for this project root."""
+        subprocess.run(
+            [self.binary, "kill"],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
 
 
 def git(repo: Path, *args: str) -> str:
@@ -140,6 +137,352 @@ def git(repo: Path, *args: str) -> str:
     )
     out = res.stdout.strip()
     return out
+
+
+def valid_manifest(*, required: int = 3) -> str:
+    """Return a valid `bsmr.toml` where `svc-a` provides `2..=3` and `svc-b` requires `required`."""
+    text = (
+        'version = "0.1.0"\n\n'
+        "[components.svc-a]\n"
+        'target = "//svc-a:image"\n'
+        'provides = { "example.v1" = { min = 2, max = 3 } }\n\n'
+        "[components.svc-b]\n"
+        'target = "//svc-b:image"\n'
+        f'requires = {{ "example.v1" = {required} }}\n'
+    )
+    return text
+
+
+def setup_image_project(*, runner: ContractRunner) -> str:
+    """Create a repo with `OciImageInfo` targets, a plain JSON target, and a malformed OCI target."""
+    (runner.root / "image.bzl").write_text(
+        'load("@prelude//oci:providers.bzl", "OciImageInfo")\n\n'
+        "def _image_impl(ctx):\n"
+        '    out = ctx.actions.declare_output("descriptor.json")\n'
+        "    if ctx.attrs.raw_content != None:\n"
+        '        src = ctx.actions.write("descriptor-src.json", ctx.attrs.raw_content)\n'
+        "    else:\n"
+        "        payload = {\n"
+        '            "mediaType": "application/vnd.oci.image.manifest.v1+json",\n'
+        '            "digest": ctx.attrs.digest,\n'
+        '            "size": 128,\n'
+        "        }\n"
+        "        if ctx.attrs.task_definition != None:\n"
+        '            payload["annotations"] = {"bsmr.task_definition": ctx.attrs.task_definition}\n'
+        '        src = ctx.actions.write_json("descriptor-src.json", payload)\n'
+        "    ctx.actions.run(\n"
+        '        cmd_args(["/bin/cp", src, out.as_output()]),\n'
+        '        category = "oci_image",\n'
+        "    )\n"
+        "    return [\n"
+        "        DefaultInfo(default_output = out),\n"
+        "        OciImageInfo(\n"
+        "            manifest = out,\n"
+        "            config = out,\n"
+        "            descriptor = out,\n"
+        '            platform = "linux/amd64",\n'
+        "            layers = [],\n"
+        "        ),\n"
+        "    ]\n\n"
+        "image_descriptor = rule(\n"
+        "    impl = _image_impl,\n"
+        "    attrs = {\n"
+        '        "digest": attrs.option(attrs.string(), default = None),\n'
+        '        "task_definition": attrs.option(attrs.string(), default = None),\n'
+        '        "raw_content": attrs.option(attrs.string(), default = None),\n'
+        "    },\n"
+        ")\n\n"
+        "def _plain_json_impl(ctx):\n"
+        '    out = ctx.actions.write("payload.json", ctx.attrs.content)\n'
+        "    return [DefaultInfo(default_output = out)]\n\n"
+        "plain_json = rule(\n"
+        "    impl = _plain_json_impl,\n"
+        '    attrs = {"content": attrs.string()},\n'
+        ")\n"
+    )
+    for name, digest, task_def in (
+        ("svc-a", DIGEST_A, TASK_DEF_A),
+        ("svc-b", DIGEST_B, None),
+    ):
+        pkg = runner.root / name
+        pkg.mkdir()
+        td_line = f'    task_definition = "{task_def}",\n' if task_def else ""
+        (pkg / "BUILD.bsmr").write_text(
+            'load("//:image.bzl", "image_descriptor")\n'
+            "image_descriptor(\n"
+            '    name = "image",\n'
+            f'    digest = "{digest}",\n'
+            f"{td_line}"
+            ")\n"
+        )
+    spoof_payload = json.dumps(
+        {
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": SPOOF_DIGEST,
+            "size": 128,
+        }
+    )
+    extra = runner.root / "extra"
+    extra.mkdir()
+    (extra / "BUILD.bsmr").write_text(
+        'load("//:image.bzl", "image_descriptor", "plain_json")\n'
+        "plain_json(\n"
+        '    name = "json_file",\n'
+        f"    content = {spoof_payload!r},\n"
+        ")\n"
+        "image_descriptor(\n"
+        '    name = "bad_oci",\n'
+        '    raw_content = "not-json",\n'
+        ")\n"
+    )
+    (runner.root / "bsmr.toml").write_text(valid_manifest(required=3))
+    runner.run("init")
+    git(runner.root, "init", "-q")
+    git(runner.root, "add", "-A")
+    git(runner.root, "commit", "-q", "-m", "init")
+    head = git(runner.root, "rev-parse", "HEAD")
+    return head
+
+
+def verify_build_receipt_and_deleted_modes(
+    *, runner: ContractRunner, out_dir: Path, head: str
+) -> None:
+    """Verify `bsmr build --receipt`, provenance flags, dirty refusal, output types, and errors."""
+    runner.run("deps", "verify", "--json")
+
+    receipt_path = out_dir / "receipt.json"
+    runner.run(
+        "build",
+        "--receipt",
+        str(receipt_path),
+        *RECEIPT_PROVENANCE,
+        "--receipt-build-url",
+        "https://ci.example.com/runs/1",
+        "//svc-a:image",
+        "//svc-b:image",
+    )
+    runner.run(
+        "build",
+        "--receipt",
+        str(receipt_path),
+        *RECEIPT_PROVENANCE,
+        "//svc-a:image",
+        "//svc-b:image",
+        expect_ok=False,
+    )
+
+    receipt: ReceiptJson = json.loads(receipt_path.read_text())
+    assert "schema" not in receipt, receipt
+    assert receipt["format"] == "bsmr.receipt", receipt
+    assert "actions" not in receipt, receipt
+    assert "attestations" not in receipt, receipt
+    assert receipt["builder"] == {
+        "identity": "ci-runner",
+        "workflow": "release",
+        "run_attempt": 1,
+        "source_commit": head,
+        "build_url": "https://ci.example.com/runs/1",
+    }, receipt["builder"]
+    by_target = {entry["target"]: entry for entry in receipt["artifacts"]}
+    assert set(by_target) == {"//svc-a:image", "//svc-b:image"}, by_target
+
+    art_a = by_target["//svc-a:image"]
+    assert art_a["component"] == "svc-a", art_a
+    assert art_a["digest"] == DIGEST_A, art_a
+    assert art_a["task_definition"] == TASK_DEF_A, art_a
+    assert art_a["action_digest"].startswith("sha256:"), art_a
+    assert art_a["provides"] == {"example.v1": {"min": 2, "max": 3}}, art_a
+    assert "requires" not in art_a, art_a
+
+    art_b = by_target["//svc-b:image"]
+    assert art_b["component"] == "svc-b", art_b
+    assert art_b["digest"] == DIGEST_B, art_b
+    assert "task_definition" not in art_b, art_b
+    assert art_b["action_digest"].startswith("sha256:"), art_b
+    assert art_b["requires"] == {"example.v1": 3}, art_b
+    assert "provides" not in art_b, art_b
+
+    verified: VerifiedReceiptJson = json.loads(
+        runner.run("deps", "receipt", "verify", str(receipt_path), "--json").stdout
+    )
+    compact = json.dumps(receipt, separators=(",", ":")).encode()
+    expected_digest = "sha256:" + hashlib.sha256(b"bsmr.receipt\0" + compact).hexdigest()
+    assert verified["receipt_digest"] == expected_digest, verified
+    assert verified["source_commit"] == head, verified
+    assert "external_requires" not in verified, verified
+
+    # A partial receipt omitting a required provider fails closed with MissingContractProvider.
+    partial_path = out_dir / "partial-receipt.json"
+    partial_err = runner.run(
+        "build",
+        "--receipt",
+        str(partial_path),
+        *RECEIPT_PROVENANCE,
+        "//svc-b:image",
+        expect_ok=False,
+    )
+    assert not partial_path.exists(), partial_path
+    for token in ("svc-b", "example.v1", "no component provides"):
+        assert token in partial_err.stderr, partial_err.stderr
+
+    # Unknown format identifiers and incompatible contract receipts are rejected on verify.
+    bad_format = dict(receipt)
+    bad_format["format"] = "other.document"
+    bad_format_path = out_dir / "receipt-bad-format.json"
+    bad_format_path.write_text(json.dumps(bad_format))
+    rejected = runner.run("deps", "receipt", "verify", str(bad_format_path), expect_ok=False)
+    assert "bsmr reads only `bsmr.receipt`." in rejected.stderr, rejected.stderr
+
+    tampered = json.loads(receipt_path.read_text())
+    for entry in tampered["artifacts"]:
+        if entry["target"] == "//svc-b:image":
+            entry["requires"]["example.v1"] = 4
+    tampered_path = out_dir / "receipt-tampered.json"
+    tampered_path.write_text(json.dumps(tampered))
+    tampered_err = runner.run("deps", "receipt", "verify", str(tampered_path), expect_ok=False)
+    for token in ("svc-a", "svc-b", "example.v1", "2..=3", "4"):
+        assert token in tampered_err.stderr, tampered_err.stderr
+
+    runner.run("deps", "receipt", "create", expect_ok=False)
+    runner.run("build", "--snapshot", str(out_dir / "out.lock"), "//svc-a:image", expect_ok=False)
+
+
+def verify_provenance_dirty_and_output_type(*, runner: ContractRunner, out_dir: Path) -> None:
+    """Verify required provenance flags, dirty-worktree refusal, and declared OCI output typing."""
+    # Missing or invalid provenance flags fail closed with no implicit defaults.
+    bad_flag_cases = (
+        ("--receipt-workflow", "release", "--receipt-run-attempt", "1", "--receipt-builder"),
+        ("--receipt-builder", "ci-runner", "--receipt-run-attempt", "1", "--receipt-workflow"),
+        ("--receipt-builder", "ci-runner", "--receipt-workflow", "release", "--receipt-run-attempt"),
+    )
+    for *flags, missing in bad_flag_cases:
+        failed = runner.run(
+            "build",
+            "--receipt",
+            str(out_dir / "missing-prov.json"),
+            *flags,
+            "//svc-a:image",
+            expect_ok=False,
+        )
+        assert missing in failed.stderr, failed.stderr
+    zero_attempt = runner.run(
+        "build",
+        "--receipt",
+        str(out_dir / "zero-attempt.json"),
+        "--receipt-builder",
+        "ci-runner",
+        "--receipt-workflow",
+        "release",
+        "--receipt-run-attempt",
+        "0",
+        "//svc-a:image",
+        expect_ok=False,
+    )
+    assert "must be >= 1" in zero_attempt.stderr, zero_attempt.stderr
+    no_mat = runner.run(
+        "build",
+        "--receipt",
+        str(out_dir / "no-mat.json"),
+        *RECEIPT_PROVENANCE,
+        "--materializations",
+        "none",
+        "//svc-a:image",
+        expect_ok=False,
+    )
+    assert "--materializations none" in no_mat.stderr, no_mat.stderr
+
+    # A non-OciImageInfo rule emitting OCI-shaped JSON is never sniffed; its file CAS hash is used.
+    spoof_payload = json.dumps(
+        {
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": SPOOF_DIGEST,
+            "size": 128,
+        }
+    )
+    expected_file_digest = "sha256:" + hashlib.sha256(spoof_payload.encode()).hexdigest()
+    plain_receipt_path = out_dir / "plain-json-receipt.json"
+    runner.run(
+        "build",
+        "--receipt",
+        str(plain_receipt_path),
+        *RECEIPT_PROVENANCE,
+        "//extra:json_file",
+    )
+    plain_receipt: ReceiptJson = json.loads(plain_receipt_path.read_text())
+    assert plain_receipt["artifacts"][0]["digest"] == expected_file_digest, plain_receipt
+    assert plain_receipt["artifacts"][0]["digest"] != SPOOF_DIGEST, plain_receipt
+
+    # An OciImageInfo target emitting invalid JSON fails closed instead of hashing file bytes.
+    bad_oci_path = out_dir / "bad-oci-receipt.json"
+    bad_oci = runner.run(
+        "build",
+        "--receipt",
+        str(bad_oci_path),
+        *RECEIPT_PROVENANCE,
+        "//extra:bad_oci",
+        expect_ok=False,
+    )
+    assert not bad_oci_path.exists(), bad_oci_path
+    assert "invalid OCI descriptor" in bad_oci.stderr, bad_oci.stderr
+
+    # An uncommitted edit to a tracked input must be refused and write no receipt.
+    tracked = runner.root / "svc-a" / "BUILD.bsmr"
+    original = tracked.read_text()
+    try:
+        tracked.write_text(original + "# uncommitted change\n")
+        dirty_path = out_dir / "dirty-receipt.json"
+        dirty = runner.run(
+            "build",
+            "--receipt",
+            str(dirty_path),
+            *RECEIPT_PROVENANCE,
+            "//svc-a:image",
+            "//svc-b:image",
+            expect_ok=False,
+        )
+        assert not dirty_path.exists(), dirty_path
+        assert "dirty working tree" in dirty.stderr, dirty.stderr
+    finally:
+        tracked.write_text(original)
+
+
+def verify_miss_and_missing_provider(*, runner: ContractRunner, out_dir: Path) -> None:
+    """Verify skew boundaries and missing providers in `deps verify` and `build --receipt`."""
+    manifest = runner.root / "bsmr.toml"
+    manifest.write_text(valid_manifest(required=2))
+    runner.run("deps", "verify", "--json")
+
+    for required in (1, 4):
+        manifest.write_text(valid_manifest(required=required))
+        miss = runner.run("deps", "verify", expect_ok=False)
+        for token in ("svc-a", "svc-b", "example.v1", "2..=3", str(required)):
+            assert token in miss.stderr, miss.stderr
+
+    bad_receipt = out_dir / "failed-receipt.json"
+    build_miss = runner.run(
+        "build",
+        "--receipt",
+        str(bad_receipt),
+        *RECEIPT_PROVENANCE,
+        "//svc-a:image",
+        "//svc-b:image",
+        expect_ok=False,
+    )
+    assert not bad_receipt.exists(), bad_receipt
+    for token in ("svc-a", "svc-b", "example.v1"):
+        assert token in build_miss.stderr, build_miss.stderr
+
+    manifest.write_text(
+        'version = "0.1.0"\n\n'
+        "[components.svc-a]\n"
+        'target = "//svc-a:image"\n\n'
+        "[components.svc-b]\n"
+        'target = "//svc-b:image"\n'
+        'requires = { "example.v1" = 3 }\n'
+    )
+    missing = runner.run("deps", "verify", expect_ok=False)
+    for token in ("svc-b", "example.v1", "no component provides"):
+        assert token in missing.stderr, missing.stderr
 
 
 def write_ratchet_manifest(path: Path, *, min_v: int, max_v: int, is_ratchet: bool = True) -> None:
@@ -304,90 +647,6 @@ def verify_ratchet_git_failures(*, binary: str, workspace: Path, env: dict[str, 
         assert token in bare.stderr, bare.stderr
 
 
-def verify_receipt(*, runner: ContractRunner) -> None:
-    """Verify receipt format, digest tag, missing provider rejection, and tamper failure."""
-    manifest = runner.root / "bsmr.toml"
-    manifest.write_text(valid_manifest(required=3))
-    artifacts_path = runner.root / "artifacts.json"
-    artifacts_path.write_text(
-        json.dumps(
-            [
-                {"target": "svc-a", "digest": DIGEST_A},
-                {"target": "svc-b", "digest": DIGEST_B},
-            ]
-        )
-    )
-    receipt_path = runner.root / "receipt.json"
-    runner.run(
-        "deps",
-        "receipt",
-        "create",
-        "--artifacts",
-        str(artifacts_path),
-        "--source-commit",
-        SOURCE_COMMIT,
-        "--builder",
-        "ci-runner",
-        "--workflow",
-        "build",
-        "--output",
-        str(receipt_path),
-    )
-
-    receipt: ReceiptJson = json.loads(receipt_path.read_text())
-    assert "schema" not in receipt, receipt
-    assert receipt["format"] == "bsmr.receipt", receipt
-    by_target = {entry["target"]: entry for entry in receipt["artifacts"]}
-    assert by_target["svc-a"]["provides"] == {"example.v1": {"min": 2, "max": 3}}, by_target[
-        "svc-a"
-    ]
-    assert "requires" not in by_target["svc-a"], by_target["svc-a"]
-    assert by_target["svc-b"]["requires"] == {"example.v1": 3}, by_target["svc-b"]
-    assert "provides" not in by_target["svc-b"], by_target["svc-b"]
-    verified: VerifiedReceiptJson = json.loads(
-        runner.run("deps", "receipt", "verify", str(receipt_path), "--json").stdout
-    )
-    compact = json.dumps(receipt, separators=(",", ":")).encode()
-    expected_digest = "sha256:" + hashlib.sha256(b"bsmr.receipt\0" + compact).hexdigest()
-    assert verified["receipt_digest"] == expected_digest, verified
-
-    bad_format = dict(receipt)
-    bad_format["format"] = "other.document"
-    bad_format_path = runner.root / "receipt-bad-format.json"
-    bad_format_path.write_text(json.dumps(bad_format))
-    rejected = runner.run("deps", "receipt", "verify", str(bad_format_path), expect_ok=False)
-    assert "bsmr reads only `bsmr.receipt`." in rejected.stderr, rejected.stderr
-
-    partial_artifacts = runner.root / "partial-artifacts.json"
-    partial_artifacts.write_text(json.dumps([{"target": "svc-b", "digest": DIGEST_B}]))
-    partial_err = runner.run(
-        "deps",
-        "receipt",
-        "create",
-        "--artifacts",
-        str(partial_artifacts),
-        "--source-commit",
-        SOURCE_COMMIT,
-        "--builder",
-        "ci-runner",
-        "--workflow",
-        "build",
-        expect_ok=False,
-    )
-    for token in ("svc-b", "example.v1", "no component provides"):
-        assert token in partial_err.stderr, partial_err.stderr
-
-    tampered = json.loads(receipt_path.read_text())
-    for entry in tampered["artifacts"]:
-        if entry["target"] == "svc-b":
-            entry["requires"]["example.v1"] = 4
-    tampered_path = runner.root / "receipt-tampered.json"
-    tampered_path.write_text(json.dumps(tampered))
-    tampered_err = runner.run("deps", "receipt", "verify", str(tampered_path), expect_ok=False)
-    for token in ("svc-a", "svc-b", "example.v1", "2..=3", "4"):
-        assert token in tampered_err.stderr, tampered_err.stderr
-
-
 def verify_invalid_manifests(*, runner: ContractRunner) -> None:
     """Verify manifest validation rejects inverted windows, bad names, self-requires, duplicates."""
     manifest = runner.root / "bsmr.toml"
@@ -427,24 +686,31 @@ def verify_invalid_manifests(*, runner: ContractRunner) -> None:
 
 
 def run_contract_tests(*, binary: str, workspace: Path, env: dict[str, str]) -> None:
-    """Execute directional component interface contract checks."""
+    """Execute all component interface contract and build receipt qualification checks."""
     project = workspace / "contracts"
     project.mkdir()
+    out_dir = workspace / "receipts"
+    out_dir.mkdir()
     runner = ContractRunner(binary=binary, root=project, env=env)
-    verify_directional_window_and_miss(runner=runner)
-    verify_receipt(runner=runner)
-    verify_ratchet_monotonicity(binary=binary, workspace=workspace, env=env)
-    verify_invalid_manifests(runner=runner)
+    try:
+        head = setup_image_project(runner=runner)
+        verify_build_receipt_and_deleted_modes(runner=runner, out_dir=out_dir, head=head)
+        verify_provenance_dirty_and_output_type(runner=runner, out_dir=out_dir)
+        verify_miss_and_missing_provider(runner=runner, out_dir=out_dir)
+        verify_ratchet_monotonicity(binary=binary, workspace=workspace, env=env)
+        verify_invalid_manifests(runner=runner)
+    finally:
+        runner.kill()
 
 
 def main() -> None:
-    """Run the interface contract qualification suite against one bsmr binary."""
+    """Run the interface contract and build receipt suite against one bsmr binary."""
     binary = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix="bsmr-contracts-") as temporary:
         workspace = Path(temporary)
         env = dict(os.environ, BSMR_LOCAL_CACHE_DIR=str(workspace / "cache"))
         run_contract_tests(binary=binary, workspace=workspace, env=env)
-        print("PASS: directional contracts, ratchets, missing provider, receipt")
+        print("PASS: build --receipt, directional contracts, ratchets, missing provider")
 
 
 if __name__ == "__main__":

@@ -191,6 +191,30 @@ pub fn verify_against(
     Ok(resolution)
 }
 
+/// Verifies the project at `root` and always returns a [`Resolution`] for receipt emission.
+///
+/// Uses `bsmr.lock` when present, rejects a missing lock when `bsmr.toml`
+/// declares `[deps]` or ratcheted contracts, and verifies against an empty lock
+/// when neither is declared.
+pub fn verify_for_receipt(root: &Path) -> Result<Resolution, DependencySetError> {
+    let lock_path = root.join(DEPENDENCY_LOCK_FILE);
+    if lock_path.is_file() {
+        let lock = DependencyLock::read(&lock_path)?;
+        return verify(root, &lock);
+    }
+    let manifest = ProjectManifest::read_if_present(&root.join(PROJECT_MANIFEST_FILE))?;
+    let requires_lock = manifest
+        .as_ref()
+        .is_some_and(|m| !m.deps.is_empty() || m.has_ratchets());
+    if requires_lock {
+        return Err(DependencySetError::MissingLockfile {
+            lock_path: lock_path.display().to_string(),
+        });
+    }
+    let empty_lock = DependencyLock::new(Vec::new())?;
+    verify(root, &empty_lock)
+}
+
 /// Verifies `bsmr.lock` and component contracts before build analysis.
 ///
 /// A project with no `bsmr.lock` and no declared dependencies or components

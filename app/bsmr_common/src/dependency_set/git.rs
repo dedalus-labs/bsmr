@@ -112,6 +112,20 @@ pub(super) fn committed_file(
     git(repo, &["cat-file", "blob", &oid]).map(CommittedFile::Present)
 }
 
+/// Returns the 40-character lowercase hex `HEAD` commit SHA for a clean Git checkout at `dir`.
+///
+/// Fails closed with [`DependencySetError::DirtyWorkingTree`] if `git status` reports any
+/// uncommitted or untracked changes under `dir`.
+pub fn clean_head_commit(dir: &Path) -> Result<String, DependencySetError> {
+    let checkout = read_checkout(dir)?;
+    if checkout.dirty {
+        return Err(DependencySetError::DirtyWorkingTree {
+            dir: dir.display().to_string(),
+        });
+    }
+    Ok(checkout.revision)
+}
+
 /// Reads a local checkout. `HEAD:./` is the directory's own tree.
 pub(super) fn read_checkout(dir: &Path) -> Result<Checkout, DependencySetError> {
     let repo = Repo::WorkTree(dir);
