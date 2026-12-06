@@ -55,6 +55,32 @@ are recorded in the [command-line reference](cli.md).
 The `[sandbox]` section and `--sandbox` workflow are documented in
 [Sandboxed builds](../users/sandboxing.md).
 
+## Protobuf tools and checks
+
+The `[protobuf]` section selects pinned tool releases and the baseline of the
+breaking-change check. See [Protobuf and Connect](../users/languages/protobuf/buf.md).
+
+```ini
+[protobuf]
+protoc-gen-go = 1.36.11
+breaking_against = 6f1c0a3d5b7e9f2a4c6e8b0d1f3a5c7e9b2d4f60
+```
+
+| Key | Value | Default |
+| --- | --- | --- |
+| `buf` | A pinned `buf` release | The newest pinned release |
+| `protoc-gen-go` | A pinned release | The newest pinned release |
+| `protoc-gen-connect-go` | A pinned release | The newest pinned release |
+| `protoc-gen-es` | A pinned release | The newest pinned release |
+| `breaking_against` | The full id of the commit that `[breaking]` compares against | Unset, and `[breaking]` does not exist |
+
+A tool key sets the release that an unversioned `buf.gen.yaml` entry uses. A
+version that is not pinned is an error that lists the pinned ones.
+
+`breaking_against` is usually passed for one build, so that it follows a
+branch: `-c protobuf.breaking_against=$(git rev-parse main)`. A branch name is
+rejected.
+
 ## Output root and user state
 
 Bessemer stores checkout outputs and daemon state under `~/.bsmr/checkouts/<project-key>/<isolation>` instead of inside the project tree. Shared caches live alongside them under `~/.bsmr/action-v1`, `~/.bsmr/http-v1`, `~/.bsmr/cargo`, and `~/.bsmr/workers`.

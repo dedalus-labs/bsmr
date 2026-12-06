@@ -15,6 +15,7 @@ and toolchain requirements.
 | [Rust](../users/languages/rust/cargo.md) | Unreleased native preview | Cargo files and an exact Rust toolchain |
 | [Go](../users/languages/go/native.md) | Experimental | Native package synchronization |
 | Python | Experimental | PEP 751 lockfiles with pinned uv |
+| [Protobuf and Connect](../users/languages/protobuf/buf.md) | Experimental | `buf.yaml` and `buf.gen.yaml`, generated into Go and TypeScript packages |
 
 For native builds, BSMR reads the language's ordinary manifests and lockfiles.
 The [Python guide is under review](https://github.com/dedalus-labs/bsmr/pull/96).
