@@ -42,7 +42,7 @@ try {
 	writeFileSync(proto, readFileSync(proto, "utf8").replace("string text = 1;", "string greeting = 1;"));
 	const generators = join(cwd, "proto/buf.gen.yaml");
 	appendFileSync(generators, "  - remote: buf.build/protocolbuffers/go:v1.36.12\n    out: ../gen\n    opt: paths=source_relative\n");
-	await assert.rejects(run(binary, ["go", "sync"], options), /generator targets `root\/\/proto:go` and `root\/\/proto:go-2` both write `.*gen\/greet\/v1\/greet\.pb\.go`/);
+	await assert.rejects(run(binary, ["go", "sync"], options), /generator targets `root\/\/proto:go` and `root\/\/proto:go-2` both write `".*gen\/greet\/v1\/greet\.pb\.go"`/);
 
 	console.log("ok: a Go binary builds and runs against Connect code generated at build time");
 } finally {
