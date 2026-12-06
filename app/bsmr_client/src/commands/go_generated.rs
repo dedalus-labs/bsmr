@@ -1,0 +1,204 @@
+//===----------------------------------------------------------------------===//
+// Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
+// Builds the Go code that `buf.gen.yaml` generates into a module and overlays it for `go list`.
+
+//! A Go module commits no generated code, so its generated packages do not exist on disk.
+//!
+//! Synchronization builds the generator targets whose `out` lies inside the module and names
+//! their files in a `go list -overlay` file, at the paths `buf generate` would have written.
+//! The Go command then reports those packages like any other.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+
+use bsmr_common::buf_workspace;
+use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
+use bsmr_fs::paths::file_name::FileName;
+use bsmr_fs::paths::forward_rel_path::ForwardRelativePath;
+
+use crate::commands::go::GoCommandError;
+
+/// One generator output that `buf.gen.yaml` writes inside the module being synchronized.
+#[derive(Debug)]
+pub(crate) struct GeneratedTree {
+    /// Names the generator target.
+    pub(crate) label: String,
+    /// Locates the directory in the module where `buf generate` would write the output.
+    pub(crate) out: PathBuf,
+    /// Locates the materialized output, whose content keys the module's graph.
+    pub(crate) directory: PathBuf,
+    /// Maps each generated file, relative to `out`, to its materialized path.
+    pub(crate) files: BTreeMap<String, PathBuf>,
+}
+
+/// Wraps a filesystem error with its operation and path.
+fn io(operation: &'static str, path: &Path) -> impl Fn(std::io::Error) -> GoCommandError {
+    move |error| GoCommandError::Io {
+        operation,
+        path: path.to_owned(),
+        message: error.to_string(),
+    }
+}
+
+/// Lists `directory` recursively as paths relative to it, sorted by name.
+fn walk(
+    directory: &Path,
+    relative: &str,
+    files: &mut BTreeMap<String, PathBuf>,
+) -> bsmr_error::Result<()> {
+    for entry in fs::read_dir(directory).map_err(io("read generated Go directory", directory))? {
+        let path = entry
+            .map_err(io("read generated Go directory", directory))?
+            .path();
+        let name = path.file_name().and_then(|name| name.to_str());
+        let name = name.ok_or_else(|| GoCommandError::NonUtf8Entry(path.clone()))?;
+        let relative = if relative.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{relative}/{name}")
+        };
+        if path.is_dir() {
+            walk(&path, &relative, files)?;
+        } else {
+            files.insert(relative, path);
+        }
+    }
+    Ok(())
+}
+
+/// Finds the Go generator targets whose `out` lies inside `module`, as label and directory.
+fn discover(
+    module: &Path,
+    cell_root: &Path,
+    cell_name: &str,
+) -> bsmr_error::Result<Vec<(String, PathBuf)>> {
+    let mut found = Vec::new();
+    let mut pending = vec![module.to_owned()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).map_err(io("read module directory", &directory))? {
+            let path = entry
+                .map_err(io("read module directory", &directory))?
+                .path();
+            let hidden = path
+                .file_name()
+                .is_none_or(|name| name.as_encoded_bytes().starts_with(b"."));
+            if path.is_dir()
+                && !hidden
+                && path.file_name().is_some_and(|name| {
+                    name != "vendor" && name != "node_modules" && name != BSMR_OUTPUT_ROOT
+                })
+            {
+                pending.push(path);
+            }
+        }
+        let generators = directory.join("buf.gen.yaml");
+        if !directory.join(buf_workspace::BUF_YAML).is_file() || !generators.is_file() {
+            continue;
+        }
+        let source = fs::read_to_string(&generators)
+            .map_err(io("read generator configuration", &generators))?;
+        let package = directory
+            .strip_prefix(cell_root)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(|| GoCommandError::NonUtf8Entry(directory.clone()))?;
+        for output in buf_workspace::outputs(ForwardRelativePath::new(package)?, &source)? {
+            let out = cell_root.join(&output.out);
+            if output.consumer() == Some(buf_workspace::Consumer::GoModule)
+                && out.starts_with(module)
+            {
+                found.push((format!("{cell_name}//{package}:{}", output.name), out));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Builds every Go generator target of `module` and lists the files each one wrote.
+pub(crate) fn materialize(
+    module: &Path,
+    cell_root: &Path,
+    cell_name: &str,
+    config_args: &[String],
+    isolation: &FileName,
+) -> bsmr_error::Result<Vec<GeneratedTree>> {
+    let targets = discover(module, cell_root, cell_name)?;
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let executable =
+        std::env::current_exe().map_err(|error| GoCommandError::CurrentExecutable {
+            message: error.to_string(),
+        })?;
+    let output = Command::new(&executable)
+        .arg("--isolation-dir")
+        .arg(isolation.as_str())
+        .arg("build")
+        .args(targets.iter().map(|(label, _)| label))
+        .args(["--show-output=json", "--console=none"])
+        .args(config_args)
+        .env("BSMR_GO_SYNC_NESTED", "true")
+        .current_dir(module)
+        .output()
+        .map_err(|error| GoCommandError::Spawn {
+            executable,
+            message: error.to_string(),
+        })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let built = stdout
+        .lines()
+        .rev()
+        .find(|line| line.starts_with('{'))
+        .and_then(|line| serde_json::from_str::<BTreeMap<String, PathBuf>>(line).ok());
+    let (true, Some(built)) = (output.status.success(), built) else {
+        return Err(GoCommandError::GeneratedBuild {
+            status: output.status,
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        }
+        .into());
+    };
+    let mut trees = Vec::with_capacity(targets.len());
+    for (label, out) in targets {
+        let directory = built
+            .get(&label)
+            .ok_or_else(|| GoCommandError::GeneratedBuild {
+                status: output.status,
+                stderr: format!("no output for `{label}`"),
+            })?;
+        let mut files = BTreeMap::new();
+        walk(directory, "", &mut files)?;
+        trees.push(GeneratedTree {
+            label,
+            out,
+            directory: directory.clone(),
+            files,
+        });
+    }
+    Ok(trees)
+}
+
+/// Writes the `go list -overlay` file that places every generated file at its module path.
+pub(crate) fn write_overlay(
+    trees: &[GeneratedTree],
+    scratch: &Path,
+) -> bsmr_error::Result<Option<PathBuf>> {
+    if trees.is_empty() {
+        return Ok(None);
+    }
+    let files = trees.iter().flat_map(|tree| {
+        tree.files
+            .iter()
+            .map(|(relative, path)| (tree.out.join(relative), path))
+    });
+    let overlay = serde_json::json!({ "Replace": files.collect::<BTreeMap<_, _>>() });
+    let path = scratch.join("overlay.json");
+    fs::write(&path, overlay.to_string()).map_err(io("write Go overlay", &path))?;
+    Ok(Some(path))
+}

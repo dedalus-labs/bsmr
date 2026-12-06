@@ -58,10 +58,18 @@ enum BufWorkspaceError {
 pub struct Generator {
     remote: &'static str,
     /// The catalog tool, which is also the name a `local` entry uses.
-    pub tool: &'static str,
+    tool: &'static str,
     rule: &'static str,
-    /// Whether the rule places its output directory in a consumer's source tree.
-    places_out: bool,
+    consumer: Consumer,
+}
+
+/// What reads a generator's output directory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Consumer {
+    /// `bsmr go sync` overlays the directory into the Go module that contains `out`.
+    GoModule,
+    /// The rule places the directory in the pnpm package that contains `out`.
+    PnpmPackage,
 }
 
 const GENERATORS: [Generator; 3] = [
@@ -69,19 +77,19 @@ const GENERATORS: [Generator; 3] = [
         remote: "buf.build/protocolbuffers/go",
         tool: "protoc-gen-go",
         rule: "go_proto",
-        places_out: false,
+        consumer: Consumer::GoModule,
     },
     Generator {
         remote: "buf.build/connectrpc/go",
         tool: "protoc-gen-connect-go",
         rule: "connect_go_proto",
-        places_out: false,
+        consumer: Consumer::GoModule,
     },
     Generator {
         remote: "buf.build/bufbuild/es",
         tool: "protoc-gen-es",
         rule: "es_proto",
-        places_out: true,
+        consumer: Consumer::PnpmPackage,
     },
 ];
 
@@ -94,6 +102,14 @@ pub struct Output {
     opts: Vec<String>,
     /// The output directory relative to the cell root.
     pub out: String,
+}
+
+impl Output {
+    /// Returns what consumes this entry's output, or `None` when the entry cannot be built.
+    pub fn consumer(&self) -> Option<Consumer> {
+        let generator = self.generator.as_ref().ok();
+        generator.map(|(generator, _)| generator.consumer)
+    }
 }
 
 /// Reads `source` as one YAML mapping that declares `version: v2`.
@@ -315,7 +331,7 @@ fn render_outputs(outputs: Vec<Output>) -> bsmr_error::Result<String> {
         match output.generator {
             Ok((generator, version)) => {
                 let version = version.map_or("None".to_owned(), |version| quote(&version));
-                let out = if generator.places_out {
+                let out = if generator.consumer == Consumer::PnpmPackage {
                     format!(", out = {}", quote(&output.out))
                 } else {
                     String::new()
@@ -398,7 +414,7 @@ pub async fn placed_outputs(
             .await
             .with_package_context_information(root.to_string())?;
         for output in outputs(directory, &source)? {
-            if matches!(&output.generator, Ok((generator, _)) if generator.places_out) {
+            if output.consumer() == Some(Consumer::PnpmPackage) {
                 let label = format!("{}//{directory}:{}", root.cell_name(), output.name);
                 placed.push((output.out, label));
             }

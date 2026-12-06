@@ -26,6 +26,7 @@ use serde::Serialize;
 use crate::commands::go::GoTarget;
 use crate::commands::go_graph::ExternalGoModule;
 use crate::commands::go_graph::ExternalGoPackage;
+use crate::commands::go_graph::GeneratedGoModule;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_graph::GoPackage;
 
@@ -221,7 +222,37 @@ pub(crate) fn render_manifests(
             render_external_module_manifest(module, build_tags, cgo_enabled, target)?,
         );
     }
+    for module in graph.generated_modules() {
+        let path = manifest_path(Path::new(""), cell_name, &module.relative_dir);
+        expected.insert(
+            path,
+            render_generated_module_manifest(module, build_tags, cgo_enabled, target)?,
+        );
+    }
     Ok(expected)
+}
+
+/// Renders the packages of one generated source tree over a `go_generated_sources` projection.
+fn render_generated_module_manifest(
+    module: &GeneratedGoModule,
+    build_tags: &[String],
+    cgo_enabled: bool,
+    target: GoTarget,
+) -> Result<String, GoManifestError> {
+    let mut out = format!(
+        "{GENERATED_MARKER}\n\nload(\"@prelude//go/native:generated.bzl\", \"go_generated_sources\")\n\ngo_generated_sources(\n    name = \"module\",\n    files = {{\n"
+    );
+    for (key, source) in &module.files {
+        let quote = |value: &String| {
+            serde_json::to_string(value)
+                .map_err(|error| GoManifestError::Serialize(error.to_string()))
+        };
+        let (label, path) = (quote(&source.0)?, quote(&source.1)?);
+        out.push_str(&format!("        {}: ({label}, {path}),\n", quote(key)?));
+    }
+    out.push_str("    },\n)\n");
+    render_virtual_packages(&mut out, &module.packages, build_tags, cgo_enabled, target)?;
+    Ok(out)
 }
 
 /// Renders one `go.sum`-verified external Go module as a `go_module_archive` plus package rules.
