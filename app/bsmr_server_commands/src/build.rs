@@ -1011,10 +1011,13 @@ async fn build_targets_for_spec(
                 PackageSpec::All() => Either::Right(std::iter::once(None)),
             };
             for t in targets {
-                event_consumer.consume(BuildEvent::OtherError {
-                    label: t,
-                    err: e.dupe(),
-                });
+                let err = match &t {
+                    Some(label) => e
+                        .dupe()
+                        .context(format!("Error loading targets for `{label}`")),
+                    None => e.dupe(),
+                };
+                event_consumer.consume(BuildEvent::OtherError { label: t, err });
             }
             return;
         }

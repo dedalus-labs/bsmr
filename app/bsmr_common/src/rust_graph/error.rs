@@ -9,6 +9,45 @@ use std::path::PathBuf;
 
 use bsmr_core::cells::cell_path::CellPath;
 
+/// Reason native Cargo import was deferred while loading non-Rust targets in the same package.
+#[derive(
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    PartialEq,
+    allocative::Allocative,
+    pagable::Pagable
+)]
+pub enum DeferredRustImport {
+    /// The pinned Rust release in `rust-toolchain.toml` is not installed through rustup.
+    MissingToolchain(String),
+    /// The enclosing Cargo workspace has no `Cargo.lock`.
+    MissingLockfile {
+        /// Workspace-relative lockfile path that was not found.
+        path: String,
+        /// Exact Cargo command that generates the missing lockfile.
+        command: String,
+    },
+    /// Cargo workspace resolution failed while loading non-Rust targets in the same package.
+    Resolution(String),
+}
+
+impl DeferredRustImport {
+    /// Converts the deferred import reason into a typed error for a requested Rust target.
+    pub fn into_error(self) -> bsmr_error::Error {
+        match self {
+            Self::MissingToolchain(channel) => RustGraphError::MissingToolchain(channel).into(),
+            Self::MissingLockfile { path, command } => {
+                RustGraphError::MissingLockfile { path, command }.into()
+            }
+            Self::Resolution(message) => {
+                bsmr_error::bsmr_error!(bsmr_error::ErrorTag::Input, "{message}")
+            }
+        }
+    }
+}
+
 /// Cargo graph input or an unsupported semantic boundary.
 #[derive(Debug, bsmr_error::Error)]
 #[bsmr(tag = Input)]

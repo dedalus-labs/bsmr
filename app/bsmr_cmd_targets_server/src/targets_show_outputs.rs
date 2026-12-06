@@ -197,8 +197,8 @@ async fn retrieve_artifacts_for_spec(
 
     let todo_targets: Vec<(ProvidersLabel, &GlobalCfgOptions)> = match spec {
         PackageSpec::All() => {
-            if let Some(deferred) = res.missing_rust_toolchain() {
-                return Err(deferred.clone().into_error().into());
+            if let Some(deferred) = res.deferred_rust_import() {
+                return Err(deferred.clone().into_error());
             }
             available_targets
                 .keys()

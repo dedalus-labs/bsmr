@@ -201,9 +201,6 @@ enum WorkspaceGraphError {
         first_root: CellRelativePathBuf,
         second_root: CellRelativePathBuf,
     },
-    /// The workspace protocol never resolves through the registry.
-    #[error("workspace package `{package}` depends on missing workspace package `{dependency}`")]
-    MissingWorkspaceDependency { package: String, dependency: String },
     /// A same-name semver dependency depends on pnpm configuration or lockfile state.
     #[error(
         "workspace package `{package}` declares same-name package `{dependency}` as `{specifier}`; package.json alone cannot distinguish the registry from the workspace"
@@ -232,6 +229,7 @@ enum WorkspaceGraphError {
 struct WorkspaceProject {
     root: CellRelativePathBuf,
     dependencies: BTreeMap<String, WorkspaceDependency>,
+    missing_dependencies: BTreeMap<String, Option<String>>,
     declares_vitest: bool,
     builds_dist_via_script: bool,
 }
@@ -252,6 +250,11 @@ impl WorkspaceProject {
     /// Returns internal dependencies in canonical npm-name order.
     fn dependencies(&self) -> impl ExactSizeIterator<Item = &str> {
         self.dependencies.keys().map(String::as_str)
+    }
+
+    /// Returns workspace dependencies absent from disk, mapped to their optional lockfile path.
+    fn missing_dependencies(&self) -> &BTreeMap<String, Option<String>> {
+        &self.missing_dependencies
     }
 
     /// Returns whether the manifest declares vitest, the package's test runner.
@@ -391,12 +394,14 @@ fn resolve_projects(
     packages
         .iter()
         .map(|(name, package)| {
-            let dependencies = resolve_dependencies(package, packages, lock)?;
+            let (dependencies, missing_dependencies) =
+                resolve_dependencies(package, packages, lock)?;
             Ok((
                 name.clone(),
                 WorkspaceProject {
                     root: package.root.clone(),
                     dependencies,
+                    missing_dependencies,
                     declares_vitest: package.dependencies.contains_key("vitest"),
                     builds_dist_via_script: package.builds_dist_via_script,
                 },
@@ -410,8 +415,15 @@ fn resolve_dependencies(
     package: &WorkspacePackage,
     packages: &BTreeMap<String, WorkspacePackage>,
     lock: Option<&PnpmLock>,
-) -> Result<BTreeMap<String, WorkspaceDependency>, WorkspaceGraphError> {
+) -> Result<
+    (
+        BTreeMap<String, WorkspaceDependency>,
+        BTreeMap<String, Option<String>>,
+    ),
+    WorkspaceGraphError,
+> {
     let mut resolved = BTreeMap::new();
+    let mut missing = BTreeMap::<String, Option<String>>::new();
     for (dependency, declarations) in &package.dependencies {
         for declaration in declarations {
             let Some(range) = declaration.specifier.strip_prefix("workspace:") else {
@@ -449,6 +461,15 @@ fn resolve_dependencies(
                         dependency: dependency.clone(),
                         specifier: declaration.specifier.clone(),
                     });
+                } else if let Some(path) = lock.and_then(|lock| {
+                    lock.workspace_link(
+                        &package.root,
+                        declaration.section,
+                        dependency,
+                        &declaration.specifier,
+                    )
+                }) {
+                    missing.insert(dependency.clone(), Some(path));
                 }
                 continue;
             };
@@ -460,10 +481,21 @@ fn resolve_dependencies(
                 });
             }
             if !packages.contains_key(dependency) {
-                return Err(WorkspaceGraphError::MissingWorkspaceDependency {
-                    package: package.name.clone(),
-                    dependency: dependency.clone(),
+                let path = lock.and_then(|lock| {
+                    lock.workspace_link(
+                        &package.root,
+                        declaration.section,
+                        dependency,
+                        &declaration.specifier,
+                    )
                 });
+                match missing.get(dependency) {
+                    Some(Some(_)) => {}
+                    _ => {
+                        missing.insert(dependency.clone(), path);
+                    }
+                }
+                continue;
             }
             resolved
                 .entry(dependency.clone())
@@ -474,7 +506,7 @@ fn resolve_dependencies(
                 .insert(declaration.section, declaration.specifier.clone());
         }
     }
-    Ok(resolved)
+    Ok((resolved, missing))
 }
 
 /// Recognizes workspace ranges whose target is exactly the dependency key.
@@ -641,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn invariant_missing_workspace_dependencies_are_rejected() {
+    fn invariant_missing_workspace_dependencies_are_deferred_to_target_analysis() {
         let app = package(
             "apps/api",
             r#"{
@@ -649,13 +681,29 @@ mod tests {
                 "dependencies": {"@acme/missing": "workspace:*"}
             }"#,
         );
+        let lock = PnpmLock::parse(
+            r#"
+lockfileVersion: '9.0'
+importers:
+  apps/api:
+    dependencies:
+      '@acme/missing':
+        specifier: 'workspace:*'
+        version: link:../../packages/missing
+"#,
+        )
+        .unwrap();
 
-        let error = WorkspaceGraph::build([app]).unwrap_err();
+        let graph = WorkspaceGraph::build_with_lock([app], None, Some(&lock)).unwrap();
 
-        assert!(matches!(
-            error,
-            WorkspaceGraphError::MissingWorkspaceDependency { .. }
-        ));
+        assert_eq!(
+            graph
+                .package("@acme/api")
+                .unwrap()
+                .missing_dependencies()
+                .get("@acme/missing"),
+            Some(&Some("packages/missing".to_owned()))
+        );
     }
 
     #[test]

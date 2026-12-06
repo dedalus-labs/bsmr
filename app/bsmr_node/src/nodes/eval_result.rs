@@ -246,8 +246,7 @@ pub struct MissingTargets {
     package: PackageLabel,
     buildfile_path: Arc<BuildFilePath>,
     all_target_nodes: Vec<TargetNode>,
-    /// Deferred native Cargo import state when Cargo import was skipped for this package.
-    missing_rust_toolchain: Option<bsmr_common::rust_graph::dice::DeferredRustImport>,
+    deferred_rust_import: Option<bsmr_common::rust_graph::DeferredRustImport>,
 }
 
 impl MissingTargets {
@@ -266,14 +265,14 @@ impl MissingTargets {
 
     /// Returns all missing target labels (when named) paired with their typed errors.
     pub fn into_all_errors(self) -> Vec<(Option<TargetLabel>, bsmr_error::Error)> {
-        if let Some(deferred) = self.missing_rust_toolchain {
+        if let Some(deferred) = self.deferred_rust_import {
             if self.missing_targets.is_empty() {
-                return vec![(None, deferred.into_error().into())];
+                return vec![(None, deferred.into_error())];
             }
             return self
                 .missing_targets
                 .into_iter()
-                .map(|target| (Some(target), deferred.clone().into_error().into()))
+                .map(|target| (Some(target), deferred.clone().into_error()))
                 .collect();
         }
         let package = self.package;
@@ -327,7 +326,7 @@ impl MissingTargets {
     /// Warning message emitted when missing targets are skipped.
     pub fn missing_targets_warning(self) -> String {
         if self.missing_targets.is_empty()
-            && let Some(deferred) = self.missing_rust_toolchain
+            && let Some(deferred) = self.deferred_rust_import
         {
             return deferred.into_error().to_string();
         }
@@ -345,8 +344,8 @@ pub struct EvaluationResult {
     imports: Vec<ImportPath>,
     super_package: SuperPackage,
     targets: TargetsMap,
-    /// Deferred native Cargo import state when Cargo import was skipped for this package.
-    missing_rust_toolchain: Option<bsmr_common::rust_graph::dice::DeferredRustImport>,
+    /// Reason native Cargo import was deferred for this package under `Lazy`.
+    deferred_rust_import: Option<bsmr_common::rust_graph::DeferredRustImport>,
     #[pagable(discard = "None")]
     pub starlark_profile: Option<Arc<dyn StarlarkProfileDataAndStatsDyn>>,
     /// Peak allocated bytes on the starlark heap during BUILD.bsmr file evaluation.
@@ -365,31 +364,29 @@ impl EvaluationResult {
             imports,
             super_package,
             targets,
-            missing_rust_toolchain: None,
+            deferred_rust_import: None,
             // This is populated later when `Evaluator` is finalized.
             starlark_profile: None,
             starlark_peak_allocated_bytes: 0,
         }
     }
 
-    /// Records that native Cargo import was deferred for this package.
-    pub fn set_missing_rust_toolchain(
+    /// Records why native Cargo import was deferred for this package under `Lazy`.
+    pub fn set_deferred_rust_import(
         &mut self,
-        deferred: Option<bsmr_common::rust_graph::dice::DeferredRustImport>,
+        deferred: Option<bsmr_common::rust_graph::DeferredRustImport>,
     ) {
-        self.missing_rust_toolchain = deferred;
+        self.deferred_rust_import = deferred;
     }
 
-    /// Returns the deferred native Cargo import state when import was skipped for this package.
-    pub fn missing_rust_toolchain(
-        &self,
-    ) -> Option<&bsmr_common::rust_graph::dice::DeferredRustImport> {
-        self.missing_rust_toolchain.as_ref()
+    /// Returns why native Cargo import was deferred for this package, if skipped under `Lazy`.
+    pub fn deferred_rust_import(&self) -> Option<&bsmr_common::rust_graph::DeferredRustImport> {
+        self.deferred_rust_import.as_ref()
     }
 
     /// Returns whether `spec` requests a wildcard or a target absent from this package while native Rust import was skipped.
     pub fn needs_rust_toolchain<T: PatternType>(&self, spec: &PackageSpec<T>) -> bool {
-        if self.missing_rust_toolchain.is_none() {
+        if self.deferred_rust_import.is_none() {
             return false;
         }
         match spec {
@@ -429,8 +426,8 @@ impl EvaluationResult {
         path: &TargetNameRef,
     ) -> bsmr_error::Result<TargetNodeRef<'a>> {
         self.get_target(path).ok_or_else(|| {
-            if let Some(deferred) = &self.missing_rust_toolchain {
-                return deferred.clone().into_error().into();
+            if let Some(deferred) = &self.deferred_rust_import {
+                return deferred.clone().into_error();
             }
             MissingTargetError::new(
                 path,
@@ -459,14 +456,14 @@ impl EvaluationResult {
                     );
                 }
                 let missing = self
-                    .missing_rust_toolchain
+                    .deferred_rust_import
                     .as_ref()
-                    .map(|channel| MissingTargets {
+                    .map(|deferred| MissingTargets {
                         missing_targets: Vec::new(),
                         package: self.package(),
                         buildfile_path: self.buildfile_path().dupe(),
                         all_target_nodes: Vec::new(),
-                        missing_rust_toolchain: Some(channel.clone()),
+                        deferred_rust_import: Some(deferred.clone()),
                     });
                 (label_to_node, missing)
             }
@@ -495,7 +492,7 @@ impl EvaluationResult {
                             .values()
                             .map(|node| node.to_owned())
                             .collect(),
-                        missing_rust_toolchain: self.missing_rust_toolchain.clone(),
+                        deferred_rust_import: self.deferred_rust_import.clone(),
                     })
                 };
                 (label_to_node, missing_targets)

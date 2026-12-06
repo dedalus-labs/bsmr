@@ -407,8 +407,8 @@ async fn load_targets(
                         });
                 let err = if miss.is_empty() {
                     None
-                } else if let Some(deferred) = result.missing_rust_toolchain() {
-                    Some(deferred.clone().into_error().into())
+                } else if let Some(deferred) = result.deferred_rust_import() {
+                    Some(deferred.clone().into_error())
                 } else {
                     Some(TargetsError::MissingTargets(package.dupe(), miss).into())
                 };
@@ -422,8 +422,8 @@ async fn load_targets(
         }
         PackageSpec::All() => {
             let targets = result.targets().values().map(|t| t.to_owned()).collect();
-            if let Some(deferred) = result.missing_rust_toolchain() {
-                let err: bsmr_error::Error = deferred.clone().into_error().into();
+            if let Some(deferred) = result.deferred_rust_import() {
+                let err = deferred.clone().into_error();
                 if keep_going {
                     return Ok((result, targets, Some(err)));
                 }
