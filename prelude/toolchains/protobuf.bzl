@@ -10,7 +10,7 @@ load("@prelude//:prelude.bzl", "native")
 _GITHUB = "https://github.com/{}/releases/download/v{{version}}/{}"
 _NPM = "https://registry.npmjs.org/{}/-/{}.tgz"
 
-# Each tool lists its default version, its release URL, the asset suffix per execution host,
+# Each tool lists its default version, or None when its releases span major versions, its release URL, the asset suffix per execution host,
 # the executable's path inside the archive (None for a bare binary), and the SHA-256 and
 # byte length of every pinned asset. `.bsmr` selects another default, for example
 # `[protobuf] protoc-gen-go = 1.36.11`.
@@ -30,7 +30,8 @@ BINARIES = {
         },
     ),
     "protoc-gen-connect-go": struct(
-        default = "2.0.2",
+        # Version 2 generates code against another import path, so neither major is implied.
+        default = None,
         url = _GITHUB.format("connectrpc/connect-go", "protoc-gen-connect-go-v{version}-{host}.tar.gz"),
         hosts = {"linux-arm64": "Linux-aarch64", "linux-x86_64": "Linux-x86_64", "macos-arm64": "Darwin-arm64", "macos-x86_64": "Darwin-x86_64"},
         path = "protoc-gen-connect-go",
@@ -140,9 +141,22 @@ _node_plugin = rule(
     },
 )
 
+def _unselected_impl(ctx: AnalysisContext) -> list[Provider]:
+    fail(ctx.attrs.reason)
+
+_unselected = rule(impl = _unselected_impl, attrs = {"reason": attrs.string()})
+
 def _default(tool: str, catalog: struct):
-    """Aliases `tool` to the version `.bsmr` selects, or to the catalog default."""
+    """Aliases `tool` to the version `.bsmr` selects, or to the catalog default.
+
+    A tool without a catalog default gets a target that fails when requested, so a generator
+    that names no version is an error for that generator alone.
+    """
     version = read_root_config("protobuf", tool, catalog.default)
+    if version == None:
+        reason = "{} has no default version, because its pinned releases {} generate incompatible code; name one where the generator is selected, or set `[protobuf] {} = <version>` in `.bsmr`"
+        _unselected(name = tool, reason = reason.format(tool, sorted(catalog.versions), tool), visibility = ["PUBLIC"])
+        return
     if version not in catalog.versions:
         fail("`[protobuf] {} = {}` is not a pinned version; choose one of {}".format(tool, version, sorted(catalog.versions)))
     native.alias(name = tool, actual = ":{}-{}".format(tool, version), visibility = ["PUBLIC"])
