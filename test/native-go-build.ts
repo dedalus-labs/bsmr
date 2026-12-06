@@ -243,7 +243,7 @@ try {
 	await run(executable, ["init"], options);
 	const configPath = join(cwd, ".bsmr");
 	const config = readFileSync(configPath, "utf8");
-	assert.equal(config, "");
+	assert.equal(config, "[project]\n  root = .\n");
 	await run(executable, ["go", "toolchain", "--version", version], options);
 	await run(executable, ["kill"], options);
 	await run(executable, ["go", "sync"], options);
