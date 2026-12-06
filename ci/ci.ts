@@ -497,6 +497,10 @@ export const ci = workflow({
 					run: command({ file: "node", args: ["test/rust/clippy_cache.ts", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify fallible Clippy subtarget",
+					run: command({ file: "node", args: ["test/rust/clippy_subtarget.ts", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify Cargo integration tests",
 					run: command({ file: "python3", args: ["test/rust/tests.py", "target/debug/bsmr"] }),
 				},
