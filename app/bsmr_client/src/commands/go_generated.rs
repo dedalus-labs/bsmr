@@ -61,14 +61,14 @@ fn walk(
     Ok(())
 }
 
-/// Finds the Go generator targets whose `out` lies inside `module`, as label and directory.
-fn discover(
-    module: &Path,
-    cell_root: &Path,
-    cell_name: &str,
-) -> bsmr_error::Result<Vec<(String, PathBuf)>> {
+/// Finds every Go generator target of the cell, as label and `out` directory.
+///
+/// The whole cell is searched because `buf.gen.yaml` need not sit in the module that holds its
+/// `out`, and a module reaches another module's generated packages through `replace` or
+/// `go.work`. `go list` reads only the overlaid files that its graph reaches.
+fn discover(cell_root: &Path, cell_name: &str) -> bsmr_error::Result<Vec<(String, PathBuf)>> {
     let mut found = Vec::new();
-    let mut pending = vec![module.to_owned()];
+    let mut pending = vec![cell_root.to_owned()];
     while let Some(directory) = pending.pop() {
         for entry in fs::read_dir(&directory).map_err(io("read module directory", &directory))? {
             let path = entry
@@ -103,11 +103,9 @@ fn discover(
             continue;
         };
         for output in outputs {
-            let out = cell_root.join(&output.out);
-            if output.consumer() == Some(buf_workspace::Consumer::GoModule)
-                && out.starts_with(module)
-            {
-                found.push((format!("{cell_name}//{package}:{}", output.name), out));
+            if output.consumer() == Some(buf_workspace::Consumer::GoModule) {
+                let label = format!("{cell_name}//{package}:{}", output.name);
+                found.push((label, cell_root.join(&output.out)));
             }
         }
     }
@@ -153,7 +151,7 @@ fn build(
     })?))
 }
 
-/// Builds the Go generator targets of `module` and lists the files each one wrote.
+/// Builds the cell's Go generator targets from `module` and lists the files each one wrote.
 ///
 /// A target that does not build is returned by label with its failure. The packages below its
 /// `out` directory are then whatever the module holds on disk, so a module that commits its
@@ -169,7 +167,7 @@ pub(crate) fn materialize(
     let mut trees = Vec::new();
     let mut unavailable = Vec::new();
     let mut incomplete = BTreeSet::new();
-    for (label, out) in discover(module, cell_root, cell_name)? {
+    for (label, out) in discover(cell_root, cell_name)? {
         let directory = match build(&label, module, config_args, isolation)? {
             Ok(directory) => directory,
             Err(failure) => {
