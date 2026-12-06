@@ -362,6 +362,9 @@ jobs:
       - name: Verify Rust compile-time include inputs
         run: node test/rust/include_inputs.ts target/debug/bsmr
         shell: bash
+      - name: Verify Cargo builds ignore unrelated Go pins
+        run: node test/rust/go_pin_scope.ts target/debug/bsmr
+        shell: bash
       - name: Verify joint Cargo selections
         run: python3 test/rust/roots.py target/debug/bsmr
         shell: bash

@@ -485,6 +485,10 @@ export const ci = workflow({
 					run: command({ file: "node", args: ["test/rust/include_inputs.ts", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify Cargo builds ignore unrelated Go pins",
+					run: command({ file: "node", args: ["test/rust/go_pin_scope.ts", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify joint Cargo selections",
 					run: command({ file: "python3", args: ["test/rust/roots.py", "target/debug/bsmr"] }),
 				},

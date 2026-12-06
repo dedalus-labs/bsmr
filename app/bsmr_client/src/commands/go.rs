@@ -467,6 +467,51 @@ async fn sync(
 ///
 /// Modules already indexed in `~/.bsmr/go-manifests/<key>/` return immediately after a single
 /// `stat`, keeping warm builds fast and preserving explicit `bsmr go sync --target` choices.
+/// Reports whether `directory` contains a Go source file, `go.mod`, or `go.work` directly,
+/// or in any non-ignored subdirectory when `recursive` is true.
+fn directory_has_go_sources(directory: &Path, recursive: bool) -> bool {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return false;
+    };
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            if recursive
+                && !matches!(
+                    name_str,
+                    ".git" | "target" | "bsmr-out" | "node_modules" | ".venv" | "dist"
+                )
+            {
+                subdirs.push(entry.path());
+            }
+        } else if name_str == "go.mod" || name_str == "go.work" || name_str.ends_with(".go") {
+            return true;
+        }
+    }
+    recursive
+        && subdirs
+            .into_iter()
+            .any(|subdir| directory_has_go_sources(&subdir, true))
+}
+
+/// Reports whether a target pattern resolving to `candidate` requests Go targets.
+fn pattern_requests_go_targets(candidate: &Path, is_recursive: bool) -> bool {
+    if directory_has_go_sources(candidate, is_recursive) {
+        return true;
+    }
+    // A Starlark package inside a Go module may declare Go rules without local `.go` files.
+    !is_recursive
+        && candidate.join("BUILD.bsmr").is_file()
+        && !candidate.join("Cargo.toml").is_file()
+}
+
 pub(crate) async fn ensure_synced_for_patterns(
     patterns: &[String],
     config_args: &[String],
@@ -497,7 +542,9 @@ pub(crate) async fn ensure_synced_for_patterns(
             continue;
         };
         let candidate = project_root.resolve(&proj_rel);
-        if !candidate.as_path().is_dir() {
+        if !candidate.as_path().is_dir()
+            || !pattern_requests_go_targets(candidate.as_path(), is_recursive)
+        {
             continue;
         }
         let required = is_recursive || !candidate.as_path().join("BUILD.bsmr").is_file();
