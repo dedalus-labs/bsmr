@@ -386,6 +386,9 @@ jobs:
       - name: Verify Rust test sharding
         run: node test/rust/test_sharding.ts target/debug/bsmr
         shell: bash
+      - name: Verify Rust focused tests and coverage
+        run: node test/rust/test_focus_coverage.ts target/debug/bsmr
+        shell: bash
       - name: Verify stale daemon records
         run: python3 test/daemon/stale.py target/debug/bsmr
         shell: bash

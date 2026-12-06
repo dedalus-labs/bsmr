@@ -517,6 +517,10 @@ export const ci = workflow({
 					run: command({ file: "node", args: ["test/rust/test_sharding.ts", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify Rust focused tests and coverage",
+					run: command({ file: "node", args: ["test/rust/test_focus_coverage.ts", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify stale daemon records",
 					run: command({ file: "python3", args: ["test/daemon/stale.py", "target/debug/bsmr"] }),
 				},
