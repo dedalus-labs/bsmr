@@ -224,11 +224,12 @@ the same file still build.
 
 - An `out` inside a pnpm package adds the output to the sources of the deepest
   workspace package that contains it.
-- An `out` inside a Go module is read by `bsmr go sync`, for a `buf.gen.yaml`
-  that lies inside that module. Synchronization builds the module's Go outputs
-  through a child build, passes the files to `go list` with `-overlay`, and
-  lowers each generated package to a `go_library` whose sources are projections
-  of the output directories. A package that imports generated code gets an
+- An `out` inside a Go module is read by `bsmr go sync`, wherever its
+  `buf.gen.yaml` sits. Synchronization builds the project's Go outputs through
+  child builds, passes the files to `go list` with `-overlay`, and lowers each
+  generated package to a `go_library` in its own manifest, whose sources are
+  projections of the output directories. Every module that reaches the package
+  through `replace` or `go.work` renders the same manifest. A package that imports generated code gets an
   ordinary dependency edge. `go list` stays the authority for package names,
   files and imports ([RFC 0003](0003-native-go-builds.md)). A new import of a
   generated package needs `bsmr go sync`, as any new import does, and so does a

@@ -296,9 +296,10 @@ async fn sync_module(
     let mut settings = graph_settings(&go, lock.version(), &cell_name, &scope, tags, cgo, target)?;
     if !generated.is_empty() {
         // Generated files are outside the module tree, so the graph's key names their content.
+        // It also names the manifest layout, because a cached graph holds rendered manifests.
         let directories = generated.iter().map(|tree| tree.directory.clone());
         let digest = trees_digest(&directories.collect::<Vec<_>>(), &buildfile)?;
-        settings.push_str(&format!("\ngenerated={digest}"));
+        settings.push_str(&format!("\ngenerated-packages={digest}"));
     }
     let shared = shared_graph_path(&graph_digest(&root, &settings, &buildfile)?)?;
     if mode == SyncMode::Write
@@ -359,14 +360,8 @@ async fn sync_module(
         go_sum: &c.go_sum,
         zip_urls: &c.zip_urls,
     });
-    let graph = GoGraph::from_go_list_with_modules(
-        &output,
-        &cell_root,
-        "",
-        ext_ctx.as_ref(),
-        &scope,
-        &generated,
-    )?;
+    let graph =
+        GoGraph::from_go_list_with_modules(&output, &cell_root, "", ext_ctx.as_ref(), &generated)?;
     refuse_in_tree_manifests(&cell_root, &buildfile, &graph)?;
     let rendered = render_manifests(&cell_name, &graph, tags, cgo, target)?;
     let report = sync_manifests(
