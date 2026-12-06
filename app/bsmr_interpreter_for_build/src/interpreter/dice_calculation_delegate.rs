@@ -473,6 +473,16 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                     {
                         source.push_str(&python);
                     }
+                    if listing
+                        .get_file(PackageRelativePath::new(
+                            bsmr_common::buf_workspace::BUF_YAML,
+                        )?)
+                        .is_some()
+                    {
+                        source.push_str(
+                            &bsmr_common::buf_workspace::render(self.ctx, package, listing).await?,
+                        );
+                    }
                     if let Some(go_manifest) = bsmr_common::go_manifests::get_go_manifests(self.ctx)
                         .await?
                         .get(&package)
