@@ -291,7 +291,7 @@ async fn sync_module(
         .replace(std::path::MAIN_SEPARATOR, "/");
     let state_dir = go_manifests_directory(project_root.root())?;
     let fingerprint = inputs_fingerprint(&root)?;
-    let generated =
+    let (generated, unavailable) =
         go_generated::materialize(&root, &cell_root, &cell_name, config_args, ctx.isolation())?;
     let mut settings = graph_settings(&go, lock.version(), &cell_name, &scope, tags, cgo, target)?;
     if !generated.is_empty() {
@@ -351,7 +351,8 @@ async fn sync_module(
             scratch.path(),
             &gomodcache,
             go_generated::write_overlay(&generated, scratch.path())?.as_deref(),
-        )?
+        )
+        .map_err(|error| go_generated::explain(error, &unavailable))?
     };
     let ext_ctx = verified.as_ref().map(|c| ExternalModuleContext {
         module_scope: &scope,
@@ -979,8 +980,12 @@ pub(super) enum GoCommandError {
         "Go toolchain target `toolchains//:go_sdk_archive` is not defined in the active project root; run `bsmr init` in this Go module directory or configure the Go toolchain in the root `.bsmr` project"
     )]
     MissingToolchainTarget,
-    #[error("failed to build the generated Go sources ({status}): {stderr}")]
-    GeneratedBuild { status: ExitStatus, stderr: String },
+    #[error("Bessemer emitted no output for the generator target `{0}`")]
+    GeneratedOutput(String),
+    #[error(
+        "{list}\nThese generator targets did not build, so the Go packages they generate are missing unless the module commits them:\n{unavailable}"
+    )]
+    GeneratedUnavailable { list: String, unavailable: String },
     #[error(
         "generator targets `{first}` and `{second}` both write `{path:?}`; give one of them another `out` in `buf.gen.yaml`"
     )]

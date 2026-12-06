@@ -429,6 +429,9 @@ jobs:
       - name: Verify generated Go in a Go module
         run: node test/protobuf/go-module.ts target/debug/bsmr
         shell: bash
+      - name: Verify committed Go code beside an unbuildable protobuf workspace
+        run: node test/protobuf/committed.ts target/debug/bsmr
+        shell: bash
       - name: Verify protobuf lint and breaking checks
         run: node test/protobuf/checks.ts target/debug/bsmr
         shell: bash

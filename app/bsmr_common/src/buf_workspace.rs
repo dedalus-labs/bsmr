@@ -167,10 +167,6 @@ fn module_paths(config: &Yaml) -> Result<Vec<String>, BufWorkspaceError> {
         config,
         &["version", "modules", "deps", "lint", "breaking"],
     )?;
-    if let Some(dependency) = config["deps"].as_vec().and_then(|deps| deps.first()) {
-        let name = dependency.as_str().unwrap_or("deps").to_owned();
-        return Err(BufWorkspaceError::RegistryDependency(name));
-    }
     let Some(modules) = config["modules"].as_vec() else {
         return Ok(vec![String::new()]);
     };
@@ -415,17 +411,29 @@ pub async fn render(
     let config = DiceFileComputations::read_file(ctx, path(BUF_YAML).as_ref())
         .await
         .with_package_context_information(package.to_string())?;
-    let modules = module_paths(&document(BUF_YAML, &config)?)?;
+    let config = document(BUF_YAML, &config)?;
+    let modules = module_paths(&config)?;
     let mut rules = String::from(
-        "load(\"@prelude//protobuf:defs.bzl\", \"proto_baseline\", \"proto_library\")\nproto_library(name = \"proto\", config = \"buf.yaml\", srcs = {\n",
+        "load(\"@prelude//protobuf:defs.bzl\", \"proto_baseline\", \"proto_library\", \"unsupported_proto_output\")\n",
     );
-    for (import, file) in sources(listing, &modules)? {
-        rules.push_str(&format!("    {}: {},\n", quote(&import), quote(&file)));
+    if let Some(dependency) = config["deps"].as_vec().and_then(|deps| deps.first()) {
+        // The package still loads. Its library fails when requested, and so does every output
+        // over it, so nothing beside the workspace breaks.
+        let name = dependency.as_str().unwrap_or("deps").to_owned();
+        rules.push_str(&format!(
+            "unsupported_proto_output(name = \"proto\", reason = {}, visibility = [\"PUBLIC\"])\n",
+            quote(&BufWorkspaceError::RegistryDependency(name).to_string()),
+        ));
+    } else {
+        rules.push_str("proto_library(name = \"proto\", config = \"buf.yaml\", srcs = {\n");
+        for (import, file) in sources(listing, &modules)? {
+            rules.push_str(&format!("    {}: {},\n", quote(&import), quote(&file)));
+        }
+        rules.push_str(&format!(
+            "}}, visibility = [\"PUBLIC\"]{})\n",
+            baseline(ctx, package).await?
+        ));
     }
-    rules.push_str(&format!(
-        "}}, visibility = [\"PUBLIC\"]{})\n",
-        baseline(ctx, package).await?
-    ));
     if let Some(source) =
         DiceFileComputations::read_file_if_exists(ctx, path(BUF_GEN_YAML).as_ref()).await?
     {
@@ -462,7 +470,11 @@ pub async fn placed_outputs(
         let source = DiceFileComputations::read_file(ctx, path.as_ref())
             .await
             .with_package_context_information(root.to_string())?;
-        for output in outputs(directory, &source)? {
+        // A file this adapter cannot read fails its own package, not every package beside it.
+        let Ok(outputs) = outputs(directory, &source) else {
+            continue;
+        };
+        for output in outputs {
             if output.consumer() == Some(Consumer::PnpmPackage) {
                 let label = format!("{}//{directory}:{}", root.cell_name(), output.name);
                 placed.push((output.out, label));
