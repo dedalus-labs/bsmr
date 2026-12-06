@@ -578,12 +578,17 @@ def rust_compile(
             # label like //path/to:my-clippy.toml which may not have the
             # filename that clippy looks for. Here we make a directory that
             # symlinks the requested configuration file under the required name.
-            clippy_conf_dir = ctx.actions.symlinked_dir(
-                common_args.subdir + "-clippy-configuration",
-                {"clippy.toml": clippy_toml},
-                has_content_based_path = use_cbp,
-            )
-            emit_op.env["CLIPPY_CONF_DIR"] = clippy_conf_dir
+            clippy_conf_entries = {"clippy.toml": clippy_toml}
+        else:
+            # Always point CLIPPY_CONF_DIR at a declared directory so clippy-driver
+            # never scans undeclared ancestor directories for clippy.toml.
+            clippy_conf_entries = {}
+        clippy_conf_dir = ctx.actions.symlinked_dir(
+            common_args.subdir + "-clippy-configuration",
+            clippy_conf_entries,
+            has_content_based_path = use_cbp,
+        )
+        emit_op.env["CLIPPY_CONF_DIR"] = clippy_conf_dir
 
     split_debug_mode = compile_ctx.cxx_toolchain_info.split_debug_mode or SplitDebugMode("none")
     has_split_debug = split_debug_mode != SplitDebugMode("none")
@@ -742,7 +747,7 @@ def rust_compile(
         required_outputs = [emit_op.output],
         is_clippy = emit.value == "clippy",
         infallible_diagnostics = infallible_diagnostics,
-        allow_cache_upload = allow_cache_upload and emit != Emit("clippy"),
+        allow_cache_upload = allow_cache_upload,
         crate_map = common_args.crate_map,
         env = emit_op.env,
         incremental_enabled = incremental_enabled,
@@ -1635,6 +1640,9 @@ def _rustc_invoke(
     for k, v in path_env.items():
         compile_cmd.add(cmd_args("--path-env=", k, "=", v, delimiter = ""))
 
+    if is_clippy:
+        compile_cmd.add("--isolate-clippy-cwd")
+
     if ctx.attrs.verify_inputs:
         dep_info = ctx.actions.declare_output("{}-{}.d".format(prefix, diag), has_content_based_path = use_cbp)
         compile_cmd.add(cmd_args(dep_info.as_output(), format = "--dep-info={}"))
@@ -1669,7 +1677,7 @@ def _rustc_invoke(
 
     if is_clippy:
         category = "clippy"
-        identifier = ""
+        identifier = "diag" if infallible_diagnostics else ""
     else:
         category = "rustc"
         identifier = _explain(
@@ -1691,11 +1699,8 @@ def _rustc_invoke(
         # Opted in, or a deferred link. In the latter rustc compiles objects
         # without linking, and we always cache those.
         action_allow_cache_upload = True
-    elif is_clippy:
-        # Clippy never uploads.
-        action_allow_cache_upload = False
     else:
-        # Libraries (check, metadata, rlib) have no preference.
+        # Libraries (check, metadata, rlib) and Clippy have no preference.
         action_allow_cache_upload = None
 
     ctx.actions.run(
@@ -1713,7 +1718,6 @@ def _rustc_invoke(
         allow_local_cache_upload = True if (
             toolchain_info.allow_local_cache_upload and
             ctx.attrs.verify_inputs and
-            not is_clippy and
             (ctx.attrs.declared_inputs_only or
              not (crate_type_linked(common_args.crate_type) and common_args.emit == Emit("link")))
         ) else None,

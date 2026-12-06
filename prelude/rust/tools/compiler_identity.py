@@ -21,7 +21,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 PRELOAD_CONFIG = Path("/etc/ld.so.preload")
 LOADER_NAMES = frozenset(
@@ -37,6 +37,7 @@ class Identity(TypedDict):
     """Content identity and executable selected for one command."""
 
     compiler: str
+    clippy_driver: NotRequired[str]
     version: str
     files: list[tuple[str, str, str]]
     preloads: list[tuple[str, str, str]]
@@ -221,7 +222,10 @@ class Io:
     def record(self, target: str, output: Path) -> None:
         """Record the Linux rustup compiler and host/target runtime trees."""
         compiler = self.sysroot / "bin" / "rustc"
+        clippy_driver = self.sysroot / "bin" / "clippy-driver"
         files = [self.file(path=compiler)]
+        if clippy_driver.exists():
+            files.append(self.file(path=clippy_driver))
         libraries = self.sysroot / "lib"
         if not list(libraries.glob("librustc_driver-*.so")):
             raise UnsupportedToolchainError(f"no compiler driver directly in {libraries}")
@@ -256,6 +260,8 @@ class Io:
             "files": files,
             "preloads": preloads,
         }
+        if clippy_driver.exists():
+            identity["clippy_driver"] = str(clippy_driver)
         output.write_text(json.dumps(identity, indent=1) + "\n")
 
     @staticmethod
@@ -282,6 +288,18 @@ class Io:
         res = subprocess.run([pinned["compiler"], *arguments])
         sys.exit(res.returncode)
 
+    @staticmethod
+    def run_clippy(identity: Path, arguments: list[str]) -> None:
+        """Execute the Clippy driver selected by discovery without revalidating its files."""
+        pinned = cast(Identity, json.loads(identity.read_text()))
+        driver = pinned.get("clippy_driver")
+        if driver is None:
+            raise UnsupportedToolchainError(
+                "clippy-driver was not present in the recorded Rust sysroot"
+            )
+        res = subprocess.run([driver, *arguments], check=False)
+        sys.exit(res.returncode)
+
 
 def main() -> None:
     """Dispatch discovery or execution and report unsupported layouts explicitly."""
@@ -291,13 +309,17 @@ def main() -> None:
         recording = commands.add_parser(name)
         recording.add_argument("--target", required=True)
         recording.add_argument("output", type=Path)
-    running = commands.add_parser("run")
-    running.add_argument("identity", type=Path)
-    running.add_argument("arguments", nargs=argparse.REMAINDER)
+    for name in ["run", "run-clippy"]:
+        running = commands.add_parser(name)
+        running.add_argument("identity", type=Path)
+        running.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     try:
         if args.command == "run":
             Io.run(identity=args.identity, arguments=args.arguments)
+            return
+        if args.command == "run-clippy":
+            Io.run_clippy(identity=args.identity, arguments=args.arguments)
             return
         scan_start_ns = time.time_ns() if args.command == "stamp" else None
         Io.discover(target=args.target, output=args.output, scan_start_ns=scan_start_ns)

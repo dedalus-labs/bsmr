@@ -493,6 +493,10 @@ export const ci = workflow({
 					run: command({ file: "node", args: ["test/rust/clippy_wrapper.ts", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify Clippy action caching",
+					run: command({ file: "node", args: ["test/rust/clippy_cache.ts", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify Cargo integration tests",
 					run: command({ file: "python3", args: ["test/rust/tests.py", "target/debug/bsmr"] }),
 				},
