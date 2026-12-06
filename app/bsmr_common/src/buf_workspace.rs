@@ -67,8 +67,11 @@ pub struct Generator {
     remote: &'static str,
     /// The catalog tool, which is also the name a `local` entry uses.
     tool: &'static str,
+    /// The Go package that `go run <package>@<version>` names for the same program.
+    package: &'static str,
     rule: &'static str,
-    consumer: Consumer,
+    /// What reads the output directory, when a native frontend does.
+    consumer: Option<Consumer>,
 }
 
 /// What reads a generator's output directory.
@@ -80,30 +83,41 @@ pub enum Consumer {
     PnpmPackage,
 }
 
-const GENERATORS: [Generator; 4] = [
+const GENERATORS: [Generator; 5] = [
     Generator {
         remote: "buf.build/protocolbuffers/go",
         tool: "protoc-gen-go",
+        package: "google.golang.org/protobuf/cmd/protoc-gen-go",
         rule: "go_proto",
-        consumer: Consumer::GoModule,
+        consumer: Some(Consumer::GoModule),
     },
     Generator {
         remote: "buf.build/connectrpc/go",
         tool: "protoc-gen-connect-go",
+        package: "connectrpc.com/connect/cmd/protoc-gen-connect-go",
         rule: "connect_go_proto",
-        consumer: Consumer::GoModule,
+        consumer: Some(Consumer::GoModule),
+    },
+    Generator {
+        remote: "buf.build/community/sudorandom-connect-openapi",
+        tool: "protoc-gen-connect-openapi",
+        package: "github.com/sudorandom/protoc-gen-connect-openapi",
+        rule: "connect_openapi_proto",
+        consumer: None,
     },
     Generator {
         remote: "buf.build/grpc/go",
         tool: "protoc-gen-go-grpc",
+        package: "google.golang.org/grpc/cmd/protoc-gen-go-grpc",
         rule: "go_grpc_proto",
-        consumer: Consumer::GoModule,
+        consumer: Some(Consumer::GoModule),
     },
     Generator {
         remote: "buf.build/bufbuild/es",
         tool: "protoc-gen-es",
+        package: "",
         rule: "es_proto",
-        consumer: Consumer::PnpmPackage,
+        consumer: Some(Consumer::PnpmPackage),
     },
 ];
 
@@ -114,6 +128,10 @@ pub struct Output {
     /// The pinned generator and its exact version, or why the entry cannot be built.
     pub generator: Result<(&'static Generator, Option<String>), String>,
     opts: Vec<String>,
+    /// How buf batches files for the generator: `directory` or `all`.
+    strategy: Option<String>,
+    /// The fully qualified names the generator is limited to.
+    types: Vec<String>,
     /// The output directory relative to the cell root.
     pub out: String,
 }
@@ -122,7 +140,7 @@ impl Output {
     /// Returns what consumes this entry's output, or `None` when the entry cannot be built.
     pub fn consumer(&self) -> Option<Consumer> {
         let generator = self.generator.as_ref().ok();
-        generator.map(|(generator, _)| generator.consumer)
+        generator.and_then(|(generator, _)| generator.consumer)
     }
 }
 
@@ -263,9 +281,11 @@ fn generator(entry: &Yaml) -> (String, Result<(&'static Generator, Option<String
     let keys = entry.as_hash().into_iter().flat_map(|entry| entry.keys());
     let unsupported = keys
         .filter_map(Yaml::as_str)
-        .find(|key| !["remote", "local", "out", "opt"].contains(key));
+        .find(|key| !["remote", "local", "out", "opt", "strategy", "types"].contains(key));
     for pinned in &GENERATORS {
-        if reference == pinned.remote || reference == pinned.tool {
+        // `go run <package>@<version>` names the same program as the release that is pinned.
+        let ran = reference.strip_prefix("go run ");
+        if reference == pinned.remote || reference == pinned.tool || ran == Some(pinned.package) {
             let name = pinned.tool.trim_start_matches("protoc-gen-").to_owned();
             let version = version.map(|version| version.trim_start_matches('v').to_owned());
             return match unsupported {
@@ -300,16 +320,17 @@ pub fn outputs(directory: &ForwardRelativePath, source: &str) -> bsmr_error::Res
         let out = directory
             .join_normalized(out)
             .map_err(|_| invalid("out", "a directory inside the project"))?;
-        let opts = match &entry["opt"] {
-            Yaml::BadValue => Vec::new(),
-            Yaml::String(opt) => vec![opt.clone()],
-            Yaml::Array(opts) => opts
+        let strings = |field: &str| match &entry[field] {
+            Yaml::BadValue => Ok(Vec::new()),
+            Yaml::String(value) => Ok(vec![value.clone()]),
+            Yaml::Array(values) => values
                 .iter()
-                .map(|opt| opt.as_str().map(str::to_owned))
+                .map(|value| value.as_str().map(str::to_owned))
                 .collect::<Option<_>>()
-                .ok_or_else(|| invalid("opt", "a string or a list of strings"))?,
-            _ => return Err(invalid("opt", "a string or a list of strings").into()),
+                .ok_or_else(|| invalid(field, "a string or a list of strings")),
+            _ => Err(invalid(field, "a string or a list of strings")),
         };
+        let opts = strings("opt")?;
         let (name, generator) = generator(entry);
         // A repeated generator keeps one target per entry: `go`, then `go-2`.
         let repeats = repeated.entry(name.clone()).or_insert(0);
@@ -323,6 +344,8 @@ pub fn outputs(directory: &ForwardRelativePath, source: &str) -> bsmr_error::Res
             name,
             generator,
             opts,
+            strategy: strings("strategy")?.pop(),
+            types: strings("types")?,
             out: out.as_str().to_owned(),
         });
     }
@@ -334,26 +357,58 @@ fn quote(value: &str) -> String {
     serde_json::Value::from(value).to_string()
 }
 
+/// Splits generator options into plain ones and ones that name a file of the package, which
+/// the action must read as an input. A file outside the package is the error.
+fn option_files(
+    listing: &PackageListing,
+    opts: &[String],
+) -> Result<(Vec<String>, BTreeMap<String, String>), String> {
+    let (mut plain, mut files) = (Vec::new(), BTreeMap::new());
+    for opt in opts {
+        let named = opt.split_once('=').filter(|(_, value)| {
+            let path = PackageRelativePath::new(*value).ok();
+            path.is_some_and(|path| listing.get_file(path).is_some())
+        });
+        match (named, opt.split_once("=../")) {
+            (Some((key, file)), _) => {
+                files.insert(key.to_owned(), file.to_owned());
+            }
+            (None, Some((key, _))) => {
+                return Err(format!(
+                    "option `{key}` names a file outside the `{BUF_YAML}` directory; move the file inside it"
+                ));
+            }
+            (None, None) => plain.push(opt.clone()),
+        }
+    }
+    Ok((plain, files))
+}
+
 /// Renders one rule call per plugin entry, each over the workspace library.
-fn render_outputs(outputs: Vec<Output>) -> bsmr_error::Result<String> {
+fn render_outputs(listing: &PackageListing, outputs: Vec<Output>) -> bsmr_error::Result<String> {
     let mut rules = String::from(
-        "load(\"@prelude//protobuf:defs.bzl\", \"connect_go_proto\", \"es_proto\", \"go_grpc_proto\", \"go_proto\", \"pinned_protobuf_tool\", \"unsupported_proto_output\")\n",
+        "load(\"@prelude//protobuf:defs.bzl\", \"connect_go_proto\", \"connect_openapi_proto\", \"es_proto\", \"go_grpc_proto\", \"go_proto\", \"pinned_protobuf_tool\", \"unsupported_proto_output\")\n",
     );
     for output in outputs {
         let name = quote(&output.name);
-        match output.generator {
-            Ok((generator, version)) => {
+        let options = option_files(listing, &output.opts);
+        match output.generator.and_then(|pinned| Ok((pinned, options?))) {
+            Ok(((generator, version), (opts, files))) => {
                 let version = version.map_or("None".to_owned(), |version| quote(&version));
-                let out = if generator.consumer == Consumer::PnpmPackage {
-                    format!(", out = {}", quote(&output.out))
-                } else {
-                    String::new()
-                };
+                let mut extra = String::new();
+                if generator.consumer == Some(Consumer::PnpmPackage) {
+                    extra.push_str(&format!(", out = {}", quote(&output.out)));
+                }
+                if let Some(strategy) = &output.strategy {
+                    extra.push_str(&format!(", strategy = {}", quote(strategy)));
+                }
                 rules.push_str(&format!(
-                    "{}(name = {name}, opts = {}, plugin = pinned_protobuf_tool({}, {version}), protos = [\":proto\"], visibility = [\"PUBLIC\"]{out})\n",
+                    "{}(name = {name}, option_files = {}, opts = {}, plugin = pinned_protobuf_tool({}, {version}), protos = [\":proto\"], types = {}, visibility = [\"PUBLIC\"]{extra})\n",
                     generator.rule,
-                    serde_json::to_string(&output.opts)?,
+                    serde_json::to_string(&files)?,
+                    serde_json::to_string(&opts)?,
                     quote(generator.tool),
+                    serde_json::to_string(&output.types)?,
                 ));
             }
             Err(reason) => rules.push_str(&format!(
@@ -444,7 +499,7 @@ pub async fn render(
         DiceFileComputations::read_file_if_exists(ctx, path(BUF_GEN_YAML).as_ref()).await?
     {
         let directory = package.cell_relative_path().as_forward_relative_path();
-        rules.push_str(&render_outputs(outputs(directory, &source)?)?);
+        rules.push_str(&render_outputs(listing, outputs(directory, &source)?)?);
     }
     Ok(rules)
 }

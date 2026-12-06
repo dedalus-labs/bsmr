@@ -30,7 +30,7 @@ A directory that holds `buf.yaml` and no build file is a package.
 | Declaration | Target |
 | --- | --- |
 | `buf.yaml` | `proto`, one library that holds every module's `.proto` files |
-| A `buf.gen.yaml` plugin entry | One output named after its generator: `go`, `go-grpc`, `connect-go` or `es` |
+| A `buf.gen.yaml` plugin entry | One output named after its generator: `go`, `go-grpc`, `connect-go`, `connect-openapi` or `es` |
 
 `buf.yaml` and `buf.gen.yaml` must declare `version: v2`. Run
 `buf config migrate` to convert version 1 files. A second entry for the same
@@ -50,6 +50,12 @@ BSMR runs a pinned `buf` and pinned generators. It reads none of them from
 | `buf.build/connectrpc/go` | `protoc-gen-connect-go` | 1.21.1, 2.0.2 |
 | `buf.build/grpc/go` | `protoc-gen-go-grpc` | 1.5.1 |
 | `buf.build/bufbuild/es` | `protoc-gen-es` | 2.17.0 |
+| `buf.build/community/sudorandom-connect-openapi` | `protoc-gen-connect-openapi` | 0.19.1 |
+
+A `local` command of the form `go run <package>@<version>` selects the pinned
+release of the same program. For example,
+`local: ["go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11"]`
+is `protoc-gen-go` 1.36.11. BSMR runs the pinned binary, not `go run`.
 
 A reference with a version, such as
 `remote: buf.build/protocolbuffers/go:v1.36.11`, selects that release. A
@@ -66,9 +72,14 @@ pinned versions to choose from.
 `@connectrpc/connect` version 2 uses, so Connect for TypeScript needs no second
 plugin.
 
+An entry may set `remote` or `local`, `out`, `opt`, `strategy` and `types`. An
+option whose value is a file in the `buf.yaml` directory, such as
+`base=openapi/base.yaml`, makes that file an input of the output. A file
+outside the directory is an error that names the option.
+
 An entry is a target that fails when you build it, with the reason, if its
-generator is not in the table or it sets a field other than `remote`, `local`,
-`out` and `opt`. The other outputs of the same file still build.
+generator is not in the table or it sets another field. The other outputs of
+the same file still build.
 
 When an entry of a Go `out` directory does not build, `bsmr go sync` takes the
 whole directory from the files the module commits there and names the target
