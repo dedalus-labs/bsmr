@@ -423,6 +423,9 @@ jobs:
       - name: Verify native protobuf import
         run: node test/protobuf/native.ts target/debug/bsmr
         shell: bash
+      - name: Verify the Connect OpenAPI generator
+        run: node test/protobuf/openapi.ts target/debug/bsmr
+        shell: bash
       - name: Verify generated TypeScript in a pnpm package
         run: node test/protobuf/web.ts target/debug/bsmr
         shell: bash

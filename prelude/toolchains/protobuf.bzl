@@ -49,6 +49,20 @@ BINARIES = {
             },
         },
     ),
+    "protoc-gen-connect-openapi": struct(
+        default = "0.19.1",
+        url = _GITHUB.format("sudorandom/protoc-gen-connect-openapi", "protoc-gen-connect-openapi_{version}_{host}.tar.gz"),
+        hosts = {"linux-arm64": "linux_arm64", "linux-x86_64": "linux_amd64", "macos-arm64": "darwin_all", "macos-x86_64": "darwin_all"},
+        path = "protoc-gen-connect-openapi",
+        versions = {
+            "0.19.1": {
+                "linux-arm64": ("feaa8957331fefe881609c000315cb5b91de8cee4a47319f897ec0bbadfc5844", 4199824),
+                "linux-x86_64": ("8ef2bb4f027e5a09f0cf83761208e1e1c00d5dffbcc93111cc78ccd89cb43417", 4566369),
+                "macos-arm64": ("cf07d3aae3540ee4884701914d354eede2dbbe5d0036fcd6af9c01891e0b8a35", 9127208),
+                "macos-x86_64": ("cf07d3aae3540ee4884701914d354eede2dbbe5d0036fcd6af9c01891e0b8a35", 9127208),
+            },
+        },
+    ),
     "protoc-gen-go": struct(
         default = "1.36.12",
         url = _GITHUB.format("protocolbuffers/protobuf-go", "protoc-gen-go.v{version}.{host}.tar.gz"),
