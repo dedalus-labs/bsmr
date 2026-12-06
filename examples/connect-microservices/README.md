@@ -122,7 +122,7 @@ bsmr build "//proto:proto[breaking]" -c protobuf.breaking_against=$(git rev-pars
 ```
 
 ```
-shop/greeter/v1/greeter.proto:14:3:Field "1" with name "name" on message "GreetRequest" changed type from "string" to "int32".
+shop/greeter/v1/greeter.proto:21:3:Field "1" with name "name" on message "GreetRequest" changed type from "string" to "int32".
 ```
 
 The check compares the working tree with the committed interface, using the
