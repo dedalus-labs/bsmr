@@ -9,6 +9,21 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.23](https://github.com/dedalus-labs/bsmr/compare/v0.0.22...v0.0.23) (2026-12-06)
+
+
+### Features
+
+* **go:** resolve imports of code that buf.gen.yaml generates into a module ([#718](https://github.com/dedalus-labs/bsmr/issues/718)) ([d790e17](https://github.com/dedalus-labs/bsmr/commit/d790e17f629455cee942444e214f6ca9e6840e2b))
+* **protobuf:** add fallible lint and breaking subtargets ([#719](https://github.com/dedalus-labs/bsmr/issues/719)) ([2161ac8](https://github.com/dedalus-labs/bsmr/commit/2161ac8e201f752dc91e91692de715cfcc8fcd69))
+* **protobuf:** compile proto_library targets to descriptor sets ([#710](https://github.com/dedalus-labs/bsmr/issues/710)) ([b5f34c5](https://github.com/dedalus-labs/bsmr/commit/b5f34c54e98d5ab90a9d028dfca708bf579acab1))
+* **protobuf:** generate Go and Connect-Go code from descriptor sets ([#711](https://github.com/dedalus-labs/bsmr/issues/711)) ([b59ae28](https://github.com/dedalus-labs/bsmr/commit/b59ae28b5a1009b07aa7fd39b64acf2cde03ae0a))
+* **protobuf:** generate TypeScript and Connect-ES code as package sources ([#712](https://github.com/dedalus-labs/bsmr/issues/712)) ([6fe2e1e](https://github.com/dedalus-labs/bsmr/commit/6fe2e1e9845286738e9a27b5643fcbf41f0151ca))
+* **protobuf:** infer a proto_library from buf.yaml ([#713](https://github.com/dedalus-labs/bsmr/issues/713)) ([35faec0](https://github.com/dedalus-labs/bsmr/commit/35faec0d47e81ae6b9708da2189c690452e93bcb))
+* **protobuf:** infer generator targets from buf.gen.yaml ([#714](https://github.com/dedalus-labs/bsmr/issues/714)) ([19ca7a4](https://github.com/dedalus-labs/bsmr/commit/19ca7a40e6e44bb6f0d91c5d6d452a3667116af1))
+* **protobuf:** pin buf and its Go, Connect-Go and ES generators ([#708](https://github.com/dedalus-labs/bsmr/issues/708)) ([b3bf29f](https://github.com/dedalus-labs/bsmr/commit/b3bf29fa2ab5ea3fc5aa034627a4d5d450c28e9d))
+* **protobuf:** place generated TypeScript in the pnpm package that owns out ([#715](https://github.com/dedalus-labs/bsmr/issues/715)) ([2cdd8d7](https://github.com/dedalus-labs/bsmr/commit/2cdd8d778efddd55c7c2f320b80229f22de4eaae))
+
 ## [0.0.22](https://github.com/dedalus-labs/bsmr/compare/v0.0.21...v0.0.22) (2026-12-05)
 
 
