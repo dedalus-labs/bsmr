@@ -100,11 +100,11 @@ error at load time, before any action runs.
 | Value | Buf adapter |
 | --- | --- |
 | Package identity | The directory that holds `buf.yaml`. A `buf.gen.yaml` belongs to the `buf.yaml` beside it. |
-| Target identity | One `proto_library` per module path and one output target per plugin entry. Two entries that produce the same target name are an error that names both. |
+| Target identity | One `proto_library` per `buf.yaml` and one output target per plugin entry, named after its generator. A repeated generator is numbered in file order: `go`, then `go-2`. |
 | Toolchain | `buf` and each generator are catalog artifacts verified by digest and selected by execution host. A generator or version outside the catalog is an error that lists the catalog. |
-| Input set | The module's `.proto` files, the descriptor sets of its dependencies, the lint and breaking configuration, the plugin options and the tool artifacts. Nothing is read from `PATH`, `HOME` or the network. |
-| Action plan | Typed arguments that reference declared artifacts: one `buf build` per module, one `buf generate` per plugin entry, one `buf lint` and one `buf breaking` per module. Each output has one writer. |
-| Output contract | One descriptor set per module and one directory per plugin entry, placed where `out` says for the consumer that owns that path. |
+| Input set | The workspace's `.proto` files, `buf.yaml` for the lint and breaking rules, the plugin options and the tool artifacts. Compile, generate and check actions read nothing from `PATH`, `HOME` or the network. |
+| Action plan | Typed arguments that reference declared artifacts: one `buf build` per library, one `buf generate` per plugin entry, one `buf lint` and one `buf breaking` per library. Each output has one writer. |
+| Output contract | One descriptor set per library and one directory per plugin entry, placed where `out` says for the consumer that owns that path. |
 
 The adapter declares requirements only. The engine decides the execution
 platform, isolation and cache eligibility. No adapter option grants network
@@ -112,12 +112,18 @@ access or cache writes.
 
 Unsupported or ambiguous configuration fails with an error that names the file
 and the field: `buf.yaml` version 1, a module dependency on the Buf Schema
-Registry, an `out` that escapes the cell, and an `out` owned by no package.
+Registry, a module field other than `path` and `name`, overlapping module
+paths, `managed` mode, and an `out` that leaves the project.
+
+Two boundaries use a host tool, as existing rules do. `http_archive` extracts
+the pinned archives with the host `tar`, and the breaking-change baseline reads
+a commit through the host `git`. Both stay out of shared caches where the tool
+shapes the output.
 
 A target succeeds only after the engine validates its declared outputs. A
-generator that exits with status zero and writes nothing fails its output
-target. A consumer that names a generated file the generator did not write
-fails with the missing path.
+library without services gives a Connect generator an empty directory, as
+`buf generate` does. A Go package that names a generated file its generator did
+not write fails with the missing path.
 
 ### Toolchain
 
@@ -142,9 +148,10 @@ outside the catalog is an error that lists the catalog's versions. Downloads
 are `http_file` and `http_archive` targets, so the engine verifies each digest
 before any action reads the bytes.
 
-A plugin target provides `ProtoPluginInfo`: the plugin's name and its command.
+Every tool target provides `RunInfo`, and that is the whole plugin contract.
 Rules take the compiler and the plugin as execution dependencies, so a
-cross-compiled target still runs host tools.
+cross-compiled target still runs host tools, and any executable target built in
+the repository can serve as a generator.
 
 ### Rules
 
@@ -153,6 +160,8 @@ one descriptor set.
 
 - A source's import path is its package-relative path with
   `strip_import_prefix` removed and `import_prefix` prepended.
+- `srcs` is a list, or a dictionary keyed by import path when one library spans
+  several import roots.
 - The action lays out the library's sources and its dependencies' sources at
   their import paths and runs `buf build` restricted to the library's own
   files. The output holds those files and marks every import as an import.
@@ -167,10 +176,11 @@ Language outputs are rules that consume `proto_library` targets:
 | `connect_go_proto` | `protoc-gen-connect-go` | `*.connect.go` |
 | `es_proto` | `protoc-gen-es` | `*_pb.ts`, including service descriptors |
 
-Each rule writes a `buf generate` template that names the plugin artifact by
-path, runs `buf generate <descriptor set>`, and declares one output directory.
-`opts` passes plugin options through. Files appear at the paths the plugin
-chooses, which is the layout `buf generate` writes into a checkout.
+Each rule writes a `buf generate` template whose inputs are the descriptor sets
+of its libraries and whose one plugin entry names the generator artifact by
+path. It runs `buf generate` once and declares one output directory. `opts`
+passes plugin options through. Files appear at the paths the plugin chooses,
+which is the layout `buf generate` writes into a checkout.
 
 Connect for TypeScript needs no second rule. `protoc-gen-es` version 2 emits
 `GenService` descriptors, and `@connectrpc/connect` version 2 builds clients
@@ -182,9 +192,10 @@ Consumers depend on the output directly:
   `TypescriptSourcesInfo` as `typescript_sources`, mapping the workspace path
   `web/src/gen` to the generated directory. Typecheck, build and test actions
   see the files where the package's imports expect them.
-- Go. A generated file becomes a `go_library` source through a projection
-  target, the way a module archive's files do. The Go command, not Bessemer,
-  decides which packages the generated tree holds.
+- Go. `go_generated_sources` projects named files out of generator outputs as
+  sub-targets, the way `go_module_archive` projects a module's files, and a
+  `go_library` lists them as sources. The Go command, not Bessemer, decides
+  which packages the generated tree holds.
 
 ### Native import
 
@@ -193,41 +204,58 @@ A directory that holds `buf.yaml` and no build file is a native package.
 
 | Declaration | Target |
 | --- | --- |
-| Module at path `.` | `proto_library` named `proto` |
-| Module at path `a/b` | `proto_library` named `a/b` |
-| Plugin entry in `buf.gen.yaml` | Output target named after the plugin: `go`, `connect-go`, `es` |
-| `lint` and `breaking` sections | Configuration of the check subtargets |
+| `buf.yaml` | One `proto_library` named `proto` that holds every module's files at module-relative import paths |
+| Plugin entry in `buf.gen.yaml` | Output target named after the generator: `go`, `connect-go`, `es` |
+| `lint` and `breaking` sections | Configuration of the check subtargets, read by `buf` from `buf.yaml` itself |
+
+The workspace, not the module, is the compile unit. buf resolves imports across
+every module of a workspace, and the adapter does not parse `.proto` files to
+learn which module imports which.
 
 A plugin entry names its generator by `remote` reference or `local` program.
 `remote: buf.build/protocolbuffers/go:v1.36.11` selects exactly that catalog
 version. A reference without a version, or `local: protoc-gen-go`, selects the
-default. A generator outside the catalog becomes a target that fails when
-requested and names the generator, so the supported outputs still build.
+default. An entry that cannot be built, because its generator is not pinned or
+it sets a field other than `remote`, `local`, `out` and `opt`, becomes a target
+that fails when requested and states the reason, so the supported outputs of
+the same file still build.
 
 `out` decides the consumer, as it does for `buf generate`:
 
-- An `out` inside a pnpm package adds the output to that package's sources.
-- An `out` inside a Go module is read by `bsmr go sync`. Synchronization
-  builds the module's Go outputs, passes the files to `go list` with
-  `-overlay`, and lowers each generated package to a `go_library` whose sources
-  are projections of the output directory. A package that imports generated
-  code gets an ordinary dependency edge. `go list` stays the authority for
-  package names, files and imports ([RFC 0003](0003-native-go-builds.md)).
+- An `out` inside a pnpm package adds the output to the sources of the deepest
+  workspace package that contains it.
+- An `out` inside a Go module is read by `bsmr go sync`, for a `buf.gen.yaml`
+  that lies inside that module. Synchronization builds the module's Go outputs
+  through a child build, passes the files to `go list` with `-overlay`, and
+  lowers each generated package to a `go_library` whose sources are projections
+  of the output directories. A package that imports generated code gets an
+  ordinary dependency edge. `go list` stays the authority for package names,
+  files and imports ([RFC 0003](0003-native-go-builds.md)). Adding or removing
+  a `.proto` file changes the package graph and needs a synchronization, as
+  adding a Go package does.
 
 ### Checks
 
 Every `proto_library` has two fallible subtargets. Neither is part of the
 default output, so a lint finding never blocks a build.
 
-- `[lint]` runs `buf lint` on the descriptor set with the module's `lint`
-  configuration.
+- `[lint]` runs `buf lint` on the descriptor set with the `lint` rules of
+  `buf.yaml`.
 - `[breaking]` runs `buf breaking` on the descriptor set against a baseline
-  descriptor set with the module's `breaking` configuration.
+  descriptor set with the `breaking` rules of `buf.yaml`. It exists when the
+  library has a baseline.
 
-`[protobuf] breaking_against` in `.bsmr` names the baseline: a commit, or a ref
-such as `main`. Bessemer resolves a ref to a commit once per command. The
-baseline action reads the tree of that commit and builds its descriptor set, so
-its key is the commit, and a ref that has not moved is a cache hit.
+`[protobuf] breaking_against` in `.bsmr` names the baseline commit by its full
+id. A ref such as `main` is not content, so the caller resolves it:
+`bsmr build //proto:proto[breaking] -c protobuf.breaking_against=$(git rev-parse main)`.
+A ref name fails with that command in the error. `proto_baseline` builds the
+descriptor set of the commit's `buf.yaml` directory, so its key is the commit,
+and a ref that has not moved is a cache hit. The project root must be the
+repository root.
+
+buf writes findings to its standard output and has no report file. Each check
+declares the cache directory buf creates on every run as its output, and the
+findings appear in the failed action's output.
 
 ### Caching
 
@@ -253,7 +281,7 @@ Every output has a content-based path. An action's key is the digests of its
 ## Consequences
 
 - A generated file does not exist in the checkout. Editors and `go mod tidy`
-  do not see it. `bsmr build --out` materializes an output on request.
+  do not see it. `bsmr build --out` copies an output to a path on request.
 - A repository pins its generators through the catalog, so a generator release
   reaches users through a Bessemer release.
 - The generator and the runtime library are versioned separately. The
@@ -273,9 +301,11 @@ binary on a real project and is registered in `ci/ci.ts`.
 | Toolchain | Each catalog tool builds and reports its pinned version. A version outside the catalog fails and lists the catalog. |
 | `proto_library` | A library with a dependency builds a descriptor set. A rebuild after a clean is a cache hit. An import cycle or a missing import fails. |
 | Go and Connect-Go outputs | The generated tree holds the message and client code. Unchanged sources are a cache hit. |
-| TypeScript output | The generated files typecheck inside a pnpm package against `@bufbuild/protobuf`. |
-| Native import | A project with only `buf.yaml` and `buf.gen.yaml` builds its outputs, and a Go binary and a TypeScript package that import them build. |
-| Checks | `[lint]` fails on a rule violation. `[breaking]` fails on a field type change against a commit and passes on an added field. |
+| TypeScript output | A `typescript_sources` target holds the generated files at `out`. |
+| Native import | A project with only `buf.yaml` and `buf.gen.yaml` lists and builds its library and outputs, and unsupported fields fail by name. |
+| TypeScript resolution | A pnpm package typechecks, bundles and runs against generated code that is not in the checkout. |
+| Go resolution | A Go binary builds and runs against generated Connect code that is not in the checkout. |
+| Checks | `[lint]` fails on a rule violation. `[breaking]` fails on a field type change against a commit and passes on a renamed field under `WIRE`. |
 | Example | Two Go services and a web client share one `proto/` directory and call each other. |
 
 The RFC becomes `implemented` when every row passes in CI on Linux x86-64 and
@@ -286,12 +316,23 @@ arm64.
 - Buf Schema Registry dependencies. `buf.lock` pins each dependency by commit
   and digest. The likely answer is an acquisition action in which `buf`
   downloads and verifies the locked modules, the way `pnpm_install` owns a
-  frozen install. Until then a dependency must be vendored as a module.
+  frozen install, and the library marks their files as imports. Until then a
+  dependency's files can be added as a module, but a module's files are the
+  library's own, so they are linted and generated too.
+- Managed mode. `buf generate` applies `managed` overrides from the template,
+  so passing the section through should be enough. The Go overlay already
+  follows whatever layout the options produce.
+- Per-module libraries. One library per `buf.yaml` cannot lint or version
+  modules separately. Splitting needs the import edges between modules, which
+  a descriptor set of the workspace can supply at build time.
 - Editor support. The Go answer is the existing packages driver. TypeScript
   needs the generated directory materialized into the package, which
   `bsmr build --out` does by hand today.
-- Generators outside the catalog. A `proto_plugin` rule that wraps any
-  executable target would let a repository build its own generator.
+- Generators outside the catalog. A rule already accepts any executable target
+  as `plugin`. The adapter still needs a way to map a `local` command in
+  `buf.gen.yaml` to such a target.
+- Git worktrees. The baseline action reads `<project root>/.git` as a
+  repository, which a linked worktree does not have.
 - One Node catalog. The pnpm frontend holds Node digests in the binary and this
   RFC pins one Node release for `protoc-gen-es`. They should share one table.
 
