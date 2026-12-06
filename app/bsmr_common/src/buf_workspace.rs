@@ -331,7 +331,7 @@ fn quote(value: &str) -> String {
 /// Renders one rule call per plugin entry, each over the workspace library.
 fn render_outputs(outputs: Vec<Output>) -> bsmr_error::Result<String> {
     let mut rules = String::from(
-        "load(\"@prelude//protobuf:defs.bzl\", \"connect_go_proto\", \"es_proto\", \"go_proto\", \"unsupported_proto_output\")\nload(\"@prelude//toolchains:protobuf.bzl\", \"pinned_protobuf_tool\")\n",
+        "load(\"@prelude//protobuf:defs.bzl\", \"connect_go_proto\", \"es_proto\", \"go_proto\", \"pinned_protobuf_tool\", \"unsupported_proto_output\")\n",
     );
     for output in outputs {
         let name = quote(&output.name);
