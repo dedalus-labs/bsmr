@@ -3,13 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Translates `buf.yaml` into a protobuf library target.
+// Translates `buf.yaml` and `buf.gen.yaml` into protobuf library and generator targets.
 
 //! A directory that holds `buf.yaml` is a native package.
 //!
 //! Its modules become one `proto_library` named `proto`, because buf resolves imports across
 //! every module of a workspace and nothing here parses `.proto` files to learn which module
-//! imports which.
+//! imports which. Each `buf.gen.yaml` plugin entry becomes one generator target.
 
 use std::collections::BTreeMap;
 
@@ -25,6 +25,7 @@ use crate::package_listing::listing::PackageListing;
 
 /// The manifest that makes a directory a native protobuf package.
 pub const BUF_YAML: &str = "buf.yaml";
+const BUF_GEN_YAML: &str = "buf.gen.yaml";
 
 /// Configuration that cannot become targets, named by file and field.
 #[derive(Debug, bsmr_error::Error)]
@@ -50,6 +51,48 @@ enum BufWorkspaceError {
     OverlappingModules(String, String),
     #[error("`buf.yaml` modules declare `{0}` twice")]
     DuplicateImport(String),
+}
+
+/// A generator the catalog pins, by its Buf Schema Registry reference and its program name.
+pub struct Generator {
+    remote: &'static str,
+    /// The catalog tool, which is also the name a `local` entry uses.
+    pub tool: &'static str,
+    rule: &'static str,
+    /// Whether the rule places its output directory in a consumer's source tree.
+    places_out: bool,
+}
+
+const GENERATORS: [Generator; 3] = [
+    Generator {
+        remote: "buf.build/protocolbuffers/go",
+        tool: "protoc-gen-go",
+        rule: "go_proto",
+        places_out: false,
+    },
+    Generator {
+        remote: "buf.build/connectrpc/go",
+        tool: "protoc-gen-connect-go",
+        rule: "connect_go_proto",
+        places_out: false,
+    },
+    Generator {
+        remote: "buf.build/bufbuild/es",
+        tool: "protoc-gen-es",
+        rule: "es_proto",
+        places_out: true,
+    },
+];
+
+/// One `buf.gen.yaml` plugin entry.
+pub struct Output {
+    /// The target's name within the `buf.yaml` package.
+    pub name: String,
+    /// The pinned generator and its exact version, or why the entry cannot be built.
+    pub generator: Result<(&'static Generator, Option<String>), String>,
+    opts: Vec<String>,
+    /// The output directory relative to the cell root.
+    pub out: String,
 }
 
 /// Reads `source` as one YAML mapping that declares `version: v2`.
@@ -171,12 +214,134 @@ fn sources(
     Ok(sources)
 }
 
+/// Names the generator of one plugin entry: the pinned one, or the reason none is pinned.
+fn generator(entry: &Yaml) -> (String, Result<(&'static Generator, Option<String>), String>) {
+    let program = match (&entry["remote"], &entry["local"]) {
+        (Yaml::String(remote), Yaml::BadValue) => remote.clone(),
+        (Yaml::BadValue, Yaml::String(local)) => local.clone(),
+        (Yaml::BadValue, Yaml::Array(command)) => {
+            let words = command.iter().filter_map(Yaml::as_str);
+            words.collect::<Vec<_>>().join(" ")
+        }
+        _ => entry["protoc_builtin"]
+            .as_str()
+            .unwrap_or("plugin")
+            .to_owned(),
+    };
+    // `owner/plugin:v1.2.3` and `module/cmd@v1.2.3` both end in an exact version.
+    let (reference, version) = match program.rsplit_once([':', '@']) {
+        Some((reference, version)) if !version.contains(['/', ' ']) => (reference, Some(version)),
+        _ => (program.as_str(), None),
+    };
+    let keys = entry.as_hash().into_iter().flat_map(|entry| entry.keys());
+    let unsupported = keys
+        .filter_map(Yaml::as_str)
+        .find(|key| !["remote", "local", "out", "opt"].contains(key));
+    for pinned in &GENERATORS {
+        if reference == pinned.remote || reference == pinned.tool {
+            let name = pinned.tool.trim_start_matches("protoc-gen-").to_owned();
+            let version = version.map(|version| version.trim_start_matches('v').to_owned());
+            return match unsupported {
+                Some(key) => (name, Err(format!("`{key}` is not supported"))),
+                None => (name, Ok((pinned, version))),
+            };
+        }
+    }
+    let name = reference.rsplit([' ', '/']).next().unwrap_or(reference);
+    let reason = format!("no pinned generator matches `{program}`");
+    (
+        name.trim_start_matches("protoc-gen-").to_owned(),
+        Err(reason),
+    )
+}
+
+/// Reads the plugin entries of a `buf.gen.yaml` that sits in `directory`, relative to the cell root.
+pub fn outputs(directory: &ForwardRelativePath, source: &str) -> bsmr_error::Result<Vec<Output>> {
+    let config = document(BUF_GEN_YAML, source)?;
+    only(BUF_GEN_YAML, "", &config, &["version", "clean", "plugins"])?;
+    let mut outputs = Vec::new();
+    let mut repeated = BTreeMap::<String, usize>::new();
+    for (index, entry) in config["plugins"].as_vec().into_iter().flatten().enumerate() {
+        let invalid = |field: &str, expected| BufWorkspaceError::Invalid {
+            file: BUF_GEN_YAML,
+            field: format!("plugins[{index}].{field}"),
+            expected,
+        };
+        let out = entry["out"]
+            .as_str()
+            .ok_or_else(|| invalid("out", "a directory"))?;
+        let out = directory
+            .join_normalized(out)
+            .map_err(|_| invalid("out", "a directory inside the project"))?;
+        let opts = match &entry["opt"] {
+            Yaml::BadValue => Vec::new(),
+            Yaml::String(opt) => vec![opt.clone()],
+            Yaml::Array(opts) => opts
+                .iter()
+                .map(|opt| opt.as_str().map(str::to_owned))
+                .collect::<Option<_>>()
+                .ok_or_else(|| invalid("opt", "a string or a list of strings"))?,
+            _ => return Err(invalid("opt", "a string or a list of strings").into()),
+        };
+        let (name, generator) = generator(entry);
+        // A repeated generator keeps one target per entry: `go`, then `go-2`.
+        let repeats = repeated.entry(name.clone()).or_insert(0);
+        *repeats += 1;
+        let name = if *repeats == 1 {
+            name
+        } else {
+            format!("{name}-{repeats}")
+        };
+        outputs.push(Output {
+            name,
+            generator,
+            opts,
+            out: out.as_str().to_owned(),
+        });
+    }
+    Ok(outputs)
+}
+
 /// Quotes `value` as a Starlark string literal.
 fn quote(value: &str) -> String {
     serde_json::Value::from(value).to_string()
 }
 
-/// Renders the library target of the `buf.yaml` package `package`.
+/// Renders one rule call per plugin entry, each over the workspace library.
+fn render_outputs(outputs: Vec<Output>) -> bsmr_error::Result<String> {
+    let mut rules = String::from(
+        "load(\"@prelude//protobuf:defs.bzl\", \"connect_go_proto\", \"es_proto\", \"go_proto\", \"unsupported_proto_output\")\nload(\"@prelude//toolchains:protobuf.bzl\", \"pinned_protobuf_tool\")\n",
+    );
+    for output in outputs {
+        let name = quote(&output.name);
+        match output.generator {
+            Ok((generator, version)) => {
+                let version = version.map_or("None".to_owned(), |version| quote(&version));
+                let out = if generator.places_out {
+                    format!(", out = {}", quote(&output.out))
+                } else {
+                    String::new()
+                };
+                rules.push_str(&format!(
+                    "{}(name = {name}, opts = {}, plugin = pinned_protobuf_tool({}, {version}), protos = [\":proto\"], visibility = [\"PUBLIC\"]{out})\n",
+                    generator.rule,
+                    serde_json::to_string(&output.opts)?,
+                    quote(generator.tool),
+                ));
+            }
+            Err(reason) => rules.push_str(&format!(
+                "unsupported_proto_output(name = {name}, reason = {})\n",
+                quote(&format!(
+                    "`{BUF_GEN_YAML}` plugin `{}` cannot be built: {reason}",
+                    output.name
+                )),
+            )),
+        }
+    }
+    Ok(rules)
+}
+
+/// Renders the library and generator targets of the `buf.yaml` package `package`.
 pub async fn render(
     ctx: &mut DiceComputations<'_>,
     package: PackageLabel,
@@ -198,5 +363,11 @@ pub async fn render(
         rules.push_str(&format!("    {}: {},\n", quote(&import), quote(&file)));
     }
     rules.push_str("}, visibility = [\"PUBLIC\"])\n");
+    if let Some(source) =
+        DiceFileComputations::read_file_if_exists(ctx, path(BUF_GEN_YAML).as_ref()).await?
+    {
+        let directory = package.cell_relative_path().as_forward_relative_path();
+        rules.push_str(&render_outputs(outputs(directory, &source)?)?);
+    }
     Ok(rules)
 }

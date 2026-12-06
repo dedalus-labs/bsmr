@@ -138,3 +138,12 @@ es_proto = rule(
     },
     doc = "Generates TypeScript messages and service descriptors (`*_pb.ts`) as sources of a TypeScript package.",
 )
+
+def _unsupported_proto_output_impl(ctx: AnalysisContext) -> list[Provider]:
+    fail(ctx.attrs.reason)
+
+unsupported_proto_output = rule(
+    impl = _unsupported_proto_output_impl,
+    attrs = {"reason": attrs.string()},
+    doc = "Stands in for a generator entry that cannot be built, and fails with the reason when requested.",
+)
