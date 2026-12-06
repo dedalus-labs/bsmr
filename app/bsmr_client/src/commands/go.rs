@@ -347,7 +347,8 @@ async fn sync_module(
         go_sum: &c.go_sum,
         zip_urls: &c.zip_urls,
     });
-    let graph = GoGraph::from_go_list_with_modules(&output, &cell_root, "", ext_ctx.as_ref())?;
+    let graph =
+        GoGraph::from_go_list_with_modules(&output, &cell_root, "", ext_ctx.as_ref(), &scope, &[])?;
     refuse_in_tree_manifests(&cell_root, &buildfile, &graph)?;
     let rendered = render_manifests(&cell_name, &graph, tags, cgo, target)?;
     let report = sync_manifests(
