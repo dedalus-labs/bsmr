@@ -3,9 +3,50 @@
 # SPDX-License-Identifier: Apache-2.0
 # ===----------------------------------------------------------------------===
 
-# Parses Rust libtest listings and execution results for InternalRunnerTestInfo.
+# Parses Rust libtest listings and execution results and validates rust.* sharding options.
 
-def make_libtest_listing_parser(target_prefix: str):
+_RUST_TEST_THREADS = read_root_config("rust", "test_threads", None)
+_RUST_PARTITION = read_root_config("rust", "partition", None)
+
+def _parse_test_threads(raw: str | None) -> str | None:
+    """Validate root rust.test_threads as a positive integer string."""
+    if raw == None:
+        return None
+    value = raw.strip()
+    if not value.isdigit() or int(value) < 1:
+        fail("Invalid rust.test_threads config value '{}': expected a positive integer".format(raw))
+    return str(int(value))
+
+def rust_test_threads() -> str | None:
+    """Return validated root rust.test_threads when configured."""
+    return _parse_test_threads(_RUST_TEST_THREADS)
+
+def _parse_test_partition(raw: str | None) -> (str, int, int) | None:
+    """Validate nextest-style rust.partition (count:m/n or hash:m/n)."""
+    if raw == None:
+        return None
+    value = raw.strip()
+    parts = value.split(":", 1)
+    if len(parts) != 2 or parts[0] not in ("count", "hash"):
+        fail("Invalid rust.partition config value '{}': expected 'count:<m>/<n>' or 'hash:<m>/<n>'".format(raw))
+    strategy = parts[0]
+    fraction = parts[1].split("/", 1)
+    if len(fraction) != 2 or not fraction[0].isdigit() or not fraction[1].isdigit():
+        fail("Invalid rust.partition config value '{}': expected 'count:<m>/<n>' or 'hash:<m>/<n>'".format(raw))
+    index = int(fraction[0])
+    total = int(fraction[1])
+    if total < 1 or index < 1 or index > total:
+        fail("Invalid rust.partition config value '{}': shard index must satisfy 1 <= m <= n".format(raw))
+    return (strategy, index, total)
+
+def rust_test_partition() -> (str, int, int) | None:
+    """Return validated nextest-style rust.partition when configured."""
+    return _parse_test_partition(_RUST_PARTITION)
+
+def make_libtest_listing_parser(
+    target_prefix: str,
+    partition: (str, int, int) | None = None,
+):
     """Build a Starlark callback that parses libtest --list --format terse output."""
 
     def _parse_listing(stdout: str) -> list[dict[str, str]]:
@@ -20,6 +61,21 @@ def make_libtest_listing_parser(target_prefix: str):
             names.append(name)
 
         names = sorted(names)
+        if partition != None:
+            strategy, index, total = partition
+            selected = []
+            for pos, name in enumerate(names):
+                if strategy == "count":
+                    bucket = pos % total
+                else:
+                    digest = hash(target_prefix + "::" + name)
+                    if digest < 0:
+                        digest = -digest
+                    bucket = digest % total
+                if bucket == index - 1:
+                    selected.append(name)
+            names = selected
+
         return [
             {
                 "name": target_prefix + " - " + name,

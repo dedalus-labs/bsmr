@@ -83,7 +83,13 @@ load(
     "process_env",
     "rust_compile",
 )
-load(":test_runner.bzl", "make_libtest_listing_parser", "make_libtest_result_parser")
+load(
+    ":test_runner.bzl",
+    "make_libtest_listing_parser",
+    "make_libtest_result_parser",
+    "rust_test_partition",
+    "rust_test_threads",
+)
 load(
     ":build_params.bzl",
     "BuildParams",  # @unused Used as a type
@@ -620,9 +626,15 @@ def rust_test_impl(ctx: AnalysisContext) -> list[Provider]:
             cmd_args(args, relative_to = ctx.attrs.run_cwd),
         )
 
+    test_threads = rust_test_threads()
+    partition = rust_test_partition()
+    external_command = [args]
+    if ctx.attrs.framework and test_threads != None:
+        external_command.append("--test-threads=" + test_threads)
+
     external_test_info = ExternalRunnerTestInfo(
         type = "rust",
-        command = [args],
+        command = external_command,
         env = test_env,
         labels = ctx.attrs.labels,
         contacts = ctx.attrs.contacts,
@@ -635,12 +647,18 @@ def rust_test_impl(ctx: AnalysisContext) -> list[Provider]:
     test_providers = inject_test_run_info(ctx, external_test_info)
     if ctx.attrs.framework:
         target_prefix = str(ctx.label.raw_target())
+        internal_command = [args, "--exact"]
+        if test_threads != None:
+            internal_command.append("--test-threads=" + test_threads)
         test_providers.append(
             InternalRunnerTestInfo(
                 type = "rust",
-                command = [args, "--exact"],
+                command = internal_command,
                 listing_command = [args, "--list", "--format", "terse"],
-                parse_test_listing = make_libtest_listing_parser(target_prefix = target_prefix),
+                parse_test_listing = make_libtest_listing_parser(
+                    target_prefix = target_prefix,
+                    partition = partition,
+                ),
                 parse_test_result = make_libtest_result_parser(target_prefix = target_prefix),
                 env = test_env,
                 labels = ctx.attrs.labels,

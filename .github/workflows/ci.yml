@@ -383,6 +383,9 @@ jobs:
       - name: Verify native Rust test reporting
         run: node test/rust/test_reporting.ts target/debug/bsmr
         shell: bash
+      - name: Verify Rust test sharding
+        run: node test/rust/test_sharding.ts target/debug/bsmr
+        shell: bash
       - name: Verify stale daemon records
         run: python3 test/daemon/stale.py target/debug/bsmr
         shell: bash
