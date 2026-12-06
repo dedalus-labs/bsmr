@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use bsmr_core::package::PackageLabel;
+use bsmr_core::package::package_relative_path::PackageRelativePath;
 use bsmr_fs::paths::forward_rel_path::ForwardRelativePath;
 use dice::DiceComputations;
 use yaml_rust2::Yaml;
@@ -367,4 +368,41 @@ pub async fn render(
         rules.push_str(&render_outputs(outputs(directory, &source)?)?);
     }
     Ok(rules)
+}
+
+/// Returns the workspace path and label of each output that a `buf.gen.yaml` in `listing`, the
+/// listing of the cell root `root`, places in a consumer's source tree.
+pub async fn placed_outputs(
+    ctx: &mut DiceComputations<'_>,
+    root: PackageLabel,
+    listing: &PackageListing,
+) -> bsmr_error::Result<Vec<(String, String)>> {
+    let mut placed = Vec::new();
+    for file in listing.files().files() {
+        let directory = match file.as_str().strip_suffix(BUF_GEN_YAML) {
+            Some("") => "",
+            Some(directory) if directory.ends_with('/') => directory.trim_end_matches('/'),
+            _ => continue,
+        };
+        // Only a `buf.yaml` package declares the output targets.
+        let directory = ForwardRelativePath::new(directory)?;
+        let manifest = directory.join(ForwardRelativePath::unchecked_new(BUF_YAML));
+        if listing
+            .get_file(PackageRelativePath::new(manifest.as_str())?)
+            .is_none()
+        {
+            continue;
+        }
+        let path = root.to_cell_path().join(file.as_forward_rel_path());
+        let source = DiceFileComputations::read_file(ctx, path.as_ref())
+            .await
+            .with_package_context_information(root.to_string())?;
+        for output in outputs(directory, &source)? {
+            if matches!(&output.generator, Ok((generator, _)) if generator.places_out) {
+                let label = format!("{}//{directory}:{}", root.cell_name(), output.name);
+                placed.push((output.out, label));
+            }
+        }
+    }
+    Ok(placed)
 }

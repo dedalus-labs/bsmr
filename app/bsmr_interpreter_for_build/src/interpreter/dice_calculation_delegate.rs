@@ -411,11 +411,13 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                             .get_pnpm_workspace_graph(package.cell_name())
                             .await?;
                         let extra_test_sources = self.typescript_test_inputs(package).await?;
+                        let generated = self.placed_protobuf_outputs(package).await?;
                         if let Some(typescript) = render_typescript_build_file_with_test_inputs(
                             &graph,
                             package.as_cell_path().path().to_owned(),
                             listing,
                             &extra_test_sources,
+                            &generated,
                         )? {
                             source.push_str(&typescript);
                         }
@@ -762,6 +764,19 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                 .push(rel);
         }
         Ok(grouped)
+    }
+
+    /// Lists the generated sources that `buf.gen.yaml` files place in this cell's packages.
+    async fn placed_protobuf_outputs(
+        &mut self,
+        package: PackageLabel,
+    ) -> bsmr_error::Result<Vec<(String, String)>> {
+        let root_path = CellRelativePathBuf::unchecked_new(String::new());
+        let root = PackageLabel::new(package.cell_name(), &root_path)?;
+        let listing = DicePackageListingResolver(self.ctx)
+            .resolve_package_listing(root)
+            .await?;
+        bsmr_common::buf_workspace::placed_outputs(self.ctx, root, &listing).await
     }
 
     /// Tests the root pnpm contract without promoting incidental package metadata.
