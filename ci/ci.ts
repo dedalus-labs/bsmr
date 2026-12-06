@@ -540,6 +540,10 @@ export const ci = workflow({
 					name: "Verify pinned protobuf tools",
 					run: command({ file: "node", args: ["test/protobuf/toolchain.ts", "target/debug/bsmr"] }),
 				},
+				{
+					name: "Verify protobuf libraries",
+					run: command({ file: "node", args: ["test/protobuf/library.ts", "target/debug/bsmr"] }),
+				},
 				...installImg.map((step) => ({ ...step, if: eq(expr<string>("matrix.architecture"), "x64") })),
 				uses(ociCache, {
 					if: eq(expr<string>("matrix.architecture"), "x64"),
