@@ -63,7 +63,7 @@ Dedalus already has two adjacent contracts to reuse:
 
 - the Dedalus Compute Service (DCS) artifact manifest binds the guest contract,
   kernel digest, root filesystem, capabilities, and snapshot topology; and
-- Furl stores an immutable release receipt reference containing an Amazon
+- Furl stores an immutable receipt reference containing an Amazon
   Simple Storage Service (S3) object version and SHA-256 digest, a 256-bit
   cryptographic content hash, then deploys an already-built Open Container
   Initiative (OCI) image digest.
@@ -107,7 +107,7 @@ separate compatibility rules.
 | --- | --- | --- |
 | Rules | What may Bessemer select? | DependencySet component manifests |
 | Resolution | Which exact bytes satisfy those rules? | `bsmr.lock` |
-| Certification | Did this resolution pass required evidence? | Immutable release receipt |
+| Certification | Did this resolution pass required evidence? | Immutable receipt |
 
 A full Git commit hash is an exact source locator. A SHA-256 tree or artifact
 digest is the content identity admitted to Bessemer's content-addressed store
@@ -270,7 +270,7 @@ An external component patch has two states:
 2. an ordered patch blob recorded by digest in `bsmr.lock`, usable for shared
    cache entries and certification.
 
-A release receipt rejects an uncommitted overlay. This preserves rapid local
+A receipt rejects an uncommitted overlay. This preserves rapid local
 iteration without letting an unreviewed working tree impersonate a deployable
 dependency resolution.
 
@@ -280,7 +280,7 @@ artifact, toolchain, platform, and policy nodes in its reachable closure. An
 unrelated Lynx update must not invalidate a web package that does not depend on
 Lynx.
 
-### Release receipt
+### Receipt
 
 A successful certification job writes one canonical receipt containing:
 
@@ -293,7 +293,7 @@ A successful certification job writes one canonical receipt containing:
 - provenance or attestation references.
 
 The receipt is stored as an immutable object. Furl's existing
-`ReleaseReceiptReference` already identifies an S3 URI, object version, and
+`ReceiptReference` already identifies an S3 URI, object version, and
 SHA-256 digest. Furl should verify a supported receipt schema and policy before
 accepting rollout intent, persist the reference, and deploy only the OCI digest
 named by the receipt. Furl never runs Bessemer's resolver.

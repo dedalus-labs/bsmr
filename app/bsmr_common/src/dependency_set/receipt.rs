@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Generates and verifies immutable release receipts.
+// Generates and verifies immutable receipts.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -16,13 +16,14 @@ use serde::Serialize;
 use super::DependencyLock;
 use super::DependencySetError;
 use super::LockedDependency;
-use super::RELEASE_RECEIPT_FORMAT;
+use super::RECEIPT_FORMAT;
+use super::RECEIPT_FORMAT_NAME;
 use super::Resolution;
 use super::domain_digest;
 use super::validate_git_object;
 use super::validate_sha256_digest;
 
-/// Outcome of a build or test action recorded in a release receipt.
+/// Outcome of a build or test action recorded in a receipt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ActionOutcome {
@@ -32,7 +33,7 @@ pub enum ActionOutcome {
     Failed,
 }
 
-/// One produced artifact attested by a release receipt.
+/// One produced artifact attested by a receipt.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptArtifact {
@@ -51,7 +52,7 @@ pub struct ReceiptArtifact {
     pub action_digest: Option<String>,
 }
 
-/// One required build or test action recorded in a release receipt.
+/// One required build or test action recorded in a receipt.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionEvidence {
@@ -80,13 +81,11 @@ pub struct BuilderProvenance {
     pub build_url: Option<String>,
 }
 
-/// Immutable release receipt binding a project manifest, its exact lock, and produced artifacts.
+/// Immutable receipt binding a project manifest, its exact lock, and produced artifacts.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReleaseReceipt {
-    /// Schema version. Must be `1`.
-    pub schema: u32,
-    /// Canonical format identifier (`bsmr.release-receipt.v1`).
+pub struct Receipt {
+    /// Document type identifier (`bsmr.receipt`).
     pub format: String,
     /// Identity of the project's `bsmr.toml`.
     pub manifest_digest: String,
@@ -108,8 +107,8 @@ pub struct ReleaseReceipt {
     pub attestations: Vec<String>,
 }
 
-impl ReleaseReceipt {
-    /// Creates a release receipt from a verified resolution and its build evidence.
+impl Receipt {
+    /// Creates a receipt from a verified resolution and its build evidence.
     ///
     /// Fails closed if any dependency is a local `dir`, any required action
     /// failed, or any field is invalid.
@@ -124,8 +123,7 @@ impl ReleaseReceipt {
         actions.sort_by(|a, b| a.name.cmp(&b.name));
 
         let receipt = Self {
-            schema: 1,
-            format: "bsmr.release-receipt.v1".to_owned(),
+            format: RECEIPT_FORMAT_NAME.to_owned(),
             manifest_digest: resolution.manifest_digest.clone(),
             dependency_lock_digest: resolution.lock_digest.clone(),
             lock_object_digest: resolution.lock.file_digest()?,
@@ -139,7 +137,7 @@ impl ReleaseReceipt {
         Ok(receipt)
     }
 
-    /// Parses and validates a release receipt from JSON text.
+    /// Parses and validates a receipt from JSON text.
     pub fn from_json_str(text: &str) -> Result<Self, DependencySetError> {
         let receipt: Self = serde_json::from_str(text)
             .map_err(|err| DependencySetError::InvalidReceipt(err.to_string()))?;
@@ -147,27 +145,21 @@ impl ReleaseReceipt {
         Ok(receipt)
     }
 
-    /// Reads, parses, and validates a release receipt from disk.
+    /// Reads, parses, and validates a receipt from disk.
     pub fn from_path(path: &Path) -> Result<Self, DependencySetError> {
         let text = fs::read_to_string(path).map_err(|err| DependencySetError::Io {
-            operation: "read release receipt",
+            operation: "read receipt",
             path: path.display().to_string(),
             message: err.to_string(),
         })?;
         Self::from_json_str(&text)
     }
 
-    /// Validates receipt schema, digests, component cleanliness, artifacts, actions, and builder provenance.
+    /// Validates receipt format, digests, component cleanliness, artifacts, actions, and builder provenance.
     pub fn validate(&self) -> Result<(), DependencySetError> {
-        if self.schema != 1 {
+        if self.format != RECEIPT_FORMAT_NAME {
             return Err(DependencySetError::InvalidReceipt(format!(
-                "unsupported receipt schema {}; expected 1",
-                self.schema
-            )));
-        }
-        if self.format != "bsmr.release-receipt.v1" {
-            return Err(DependencySetError::InvalidReceipt(format!(
-                "unsupported receipt format `{}`",
+                "The receipt format `{}` is not supported. bsmr reads only `{RECEIPT_FORMAT_NAME}`.",
                 self.format
             )));
         }
@@ -209,7 +201,7 @@ impl ReleaseReceipt {
 
         if self.artifacts.is_empty() {
             return Err(DependencySetError::InvalidReceipt(
-                "release receipt must attest at least one produced artifact".to_owned(),
+                "receipt must attest at least one produced artifact".to_owned(),
             ));
         }
         let mut seen_targets = BTreeSet::new();
@@ -323,7 +315,7 @@ impl ReleaseReceipt {
         self.validate()?;
         let body = serde_json::to_vec(self)
             .map_err(|err| DependencySetError::InvalidReceipt(err.to_string()))?;
-        Ok(domain_digest(RELEASE_RECEIPT_FORMAT, &body))
+        Ok(domain_digest(RECEIPT_FORMAT, &body))
     }
 
     /// Publishes receipt JSON bytes once without ever overwriting an existing file.
