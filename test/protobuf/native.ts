@@ -94,7 +94,7 @@ try {
 	await rejects("proto/buf.yaml", "version: v1\n", /`buf\.yaml` must declare `version: v2`; run `buf config migrate` to convert it/);
 	await rejects("proto/buf.yaml", `${workspace}deps:\n  - buf.build/googleapis/googleapis\n`, /`buf\.yaml` depends on `buf\.build\/googleapis\/googleapis` from the Buf Schema Registry/);
 	await rejects("proto/buf.yaml", `${workspace}    excludes:\n      - types/acme\n`, /`buf\.yaml` field `modules\[1\]\.excludes` is not supported/);
-	await rejects("proto/buf.yaml", "version: v2\nmodules:\n  - path: api\n  - path: api/greet\n", /`buf\.yaml` modules `api` and `api\/greet` overlap/);
+	await rejects("proto/buf.yaml", "version: v2\nmodules:\n  - path: api\n  - path: api-next\n  - path: api/greet\n", /`buf\.yaml` modules `api` and `api\/greet` overlap/);
 	await rejects("proto/buf.gen.yaml", generators.replace("v1.36.11", "v1.0.0"), /protoc-gen-go 1\.0\.0 is not a pinned version; choose one of \["1\.36\.11", "1\.36\.12"\]/);
 	await rejects("proto/buf.gen.yaml", generators.replace("out: ../gen", "out: ../../gen"), /`buf\.gen\.yaml` field `plugins\[0\]\.out` must be a directory inside the project/);
 	await rejects("proto/buf.gen.yaml", `${generators}managed:\n  enabled: true\n`, /`buf\.gen\.yaml` field `managed` is not supported/);
