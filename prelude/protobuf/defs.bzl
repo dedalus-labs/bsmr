@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # ===----------------------------------------------------------------------===
 
-# Defines protobuf libraries that compile `.proto` sources to descriptor sets with buf.
+# Defines protobuf libraries and the generators that turn their descriptor sets into source code.
 
 load("@prelude//:paths.bzl", "paths")
 
@@ -69,4 +69,50 @@ proto_library = rule(
         "_buf": attrs.exec_dep(providers = [RunInfo], default = "toolchains//:buf"),
     },
     doc = "Compiles `.proto` sources to one descriptor set that holds them and marks their imports.",
+)
+
+def _generate(ctx: AnalysisContext) -> Artifact:
+    """Runs one generator over the libraries' own files and returns the directory it wrote."""
+    if not ctx.attrs.protos:
+        fail("`protos` must name at least one `proto_library`")
+    template = ctx.actions.write_json(
+        "buf.gen.json",
+        {
+            "inputs": [{"binary_image": proto[ProtoInfo].descriptor_set} for proto in ctx.attrs.protos],
+            "plugins": [{"local": ctx.attrs.plugin[RunInfo].args, "opt": ctx.attrs.opts, "out": "."}],
+            "version": "v2",
+        },
+        with_inputs = True,
+    )
+    output = ctx.actions.declare_output(ctx.label.name, dir = True, has_content_based_path = True)
+    ctx.actions.run(
+        cmd_args(ctx.attrs._buf[RunInfo], "generate", "--template", template, cmd_args(output.as_output(), format = "--output={}")),
+        category = "buf_generate",
+        identifier = ctx.label.name,
+        allow_cache_upload = True,
+    )
+    return output
+
+def _generated_impl(ctx: AnalysisContext) -> list[Provider]:
+    return [DefaultInfo(default_output = _generate(ctx))]
+
+def _generator_attrs(plugin: str) -> dict:
+    """Returns the attributes every generator rule shares, with `plugin` as its pinned default."""
+    return {
+        "opts": attrs.list(attrs.string(), default = [], doc = "Options passed to the generator, such as `paths=source_relative`."),
+        "plugin": attrs.exec_dep(providers = [RunInfo], default = plugin, doc = "The executable that speaks the protoc plugin protocol."),
+        "protos": attrs.list(attrs.dep(providers = [ProtoInfo]), doc = "Libraries whose own files are generated. Imports are not."),
+        "_buf": attrs.exec_dep(providers = [RunInfo], default = "toolchains//:buf"),
+    }
+
+go_proto = rule(
+    impl = _generated_impl,
+    attrs = _generator_attrs("toolchains//:protoc-gen-go"),
+    doc = "Generates Go message code (`*.pb.go`) into one directory.",
+)
+
+connect_go_proto = rule(
+    impl = _generated_impl,
+    attrs = _generator_attrs("toolchains//:protoc-gen-connect-go"),
+    doc = "Generates Connect clients and handlers for Go (`*.connect.go`) into one directory.",
 )
