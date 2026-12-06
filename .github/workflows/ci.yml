@@ -333,7 +333,7 @@ jobs:
         run: node test/native-rust-build.ts target/debug/bsmr
         shell: bash
       - name: Install stable Rust test toolchain
-        run: rustup toolchain install 1.97.1 1.100.1 --profile minimal --no-self-update
+        run: rustup toolchain install 1.97.1 1.100.1 --profile minimal --component clippy --no-self-update
         shell: bash
       - name: Verify stable Rust feature gates
         run: node test/rust/stable.ts target/debug/bsmr
@@ -364,6 +364,9 @@ jobs:
         shell: bash
       - name: Verify Rust library formats
         run: node test/rust/libraries.ts target/debug/bsmr
+        shell: bash
+      - name: Verify Clippy driver wrapper
+        run: node test/rust/clippy_wrapper.ts target/debug/bsmr
         shell: bash
       - name: Verify Cargo integration tests
         run: python3 test/rust/tests.py target/debug/bsmr
