@@ -28,16 +28,6 @@ use super::validate_git_object;
 use super::validate_sha256_digest;
 use super::verify_contracts;
 
-/// Outcome of a build or test action recorded in a receipt.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ActionOutcome {
-    /// Required action succeeded.
-    Passed,
-    /// Required action failed.
-    Failed,
-}
-
 /// One produced artifact attested by a receipt.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -72,18 +62,6 @@ impl ReceiptArtifact {
     pub fn contract_name(&self) -> &str {
         self.component.as_deref().unwrap_or(&self.target)
     }
-}
-
-/// One required build or test action recorded in a receipt.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ActionEvidence {
-    /// Logical action or test suite name.
-    pub name: String,
-    /// Action digest (`sha256:<64hex>`).
-    pub digest: String,
-    /// Observed execution result.
-    pub outcome: ActionOutcome,
 }
 
 /// Provenance identifying the exact build execution that certified a release.
@@ -122,33 +100,23 @@ pub struct Receipt {
     pub contracts: Vec<LockedContract>,
     /// Produced artifacts sorted canonically by `target`.
     pub artifacts: Vec<ReceiptArtifact>,
-    /// Required build and test action evidence sorted canonically by `name`.
-    #[serde(default)]
-    pub actions: Vec<ActionEvidence>,
     /// Builder provenance for the certification run.
     pub builder: BuilderProvenance,
-    /// Optional external provenance or attestation references.
-    #[serde(default)]
-    pub attestations: Vec<String>,
 }
 
 impl Receipt {
-    /// Creates a receipt from a verified resolution and its build evidence.
+    /// Creates a receipt from a verified resolution and its build artifacts.
     ///
-    /// Fails closed if any dependency is a local `dir`, any required action
-    /// failed, or any field is invalid.
+    /// Fails closed if any dependency is a local `dir` or any field is invalid.
     pub fn create(
         resolution: &Resolution,
         mut artifacts: Vec<ReceiptArtifact>,
-        mut actions: Vec<ActionEvidence>,
         builder: BuilderProvenance,
-        attestations: Vec<String>,
     ) -> Result<Self, DependencySetError> {
         for artifact in &mut artifacts {
             attach_component_contracts(artifact, &resolution.components)?;
         }
         artifacts.sort_by(|a, b| a.target.cmp(&b.target));
-        actions.sort_by(|a, b| a.name.cmp(&b.name));
 
         let receipt = Self {
             format: RECEIPT_FORMAT_NAME.to_owned(),
@@ -158,9 +126,7 @@ impl Receipt {
             deps: resolution.lock.deps.clone(),
             contracts: resolution.lock.contracts.clone(),
             artifacts,
-            actions,
             builder,
-            attestations,
         };
         receipt.validate()?;
         Ok(receipt)
@@ -184,7 +150,7 @@ impl Receipt {
         Self::from_json_str(&text)
     }
 
-    /// Validates receipt format, digests, component cleanliness, artifacts, actions, and builder provenance.
+    /// Validates receipt format, digests, component cleanliness, artifacts, and builder provenance.
     pub fn validate(&self) -> Result<(), DependencySetError> {
         if self.format != RECEIPT_FORMAT_NAME {
             return Err(DependencySetError::InvalidReceipt(format!(
@@ -281,21 +247,6 @@ impl Receipt {
             )
         }))?;
 
-        for action in &self.actions {
-            if action.name.trim().is_empty() {
-                return Err(DependencySetError::InvalidReceipt(
-                    "action evidence name must not be empty".to_owned(),
-                ));
-            }
-            validate_sha256_digest("action.digest", &action.digest)?;
-            if action.outcome != ActionOutcome::Passed {
-                return Err(DependencySetError::InvalidReceipt(format!(
-                    "required action `{}` did not pass",
-                    action.name
-                )));
-            }
-        }
-
         if self.builder.identity.trim().is_empty() {
             return Err(DependencySetError::InvalidReceipt(
                 "builder.identity must not be empty".to_owned(),
@@ -312,14 +263,6 @@ impl Receipt {
             ));
         }
         validate_git_object(&self.builder.source_commit)?;
-
-        for attestation in &self.attestations {
-            if attestation.trim().is_empty() {
-                return Err(DependencySetError::InvalidReceipt(
-                    "attestation reference must not be empty".to_owned(),
-                ));
-            }
-        }
 
         Ok(())
     }
