@@ -87,6 +87,7 @@ load(
     ":test_runner.bzl",
     "make_libtest_listing_parser",
     "make_libtest_result_parser",
+    "rust_test_filter",
     "rust_test_partition",
     "rust_test_threads",
 )
@@ -627,6 +628,7 @@ def rust_test_impl(ctx: AnalysisContext) -> list[Provider]:
         )
 
     test_threads = rust_test_threads()
+    test_filter = rust_test_filter()
     partition = rust_test_partition()
     external_command = [args]
     if ctx.attrs.framework and test_threads != None:
@@ -658,6 +660,7 @@ def rust_test_impl(ctx: AnalysisContext) -> list[Provider]:
                 parse_test_listing = make_libtest_listing_parser(
                     target_prefix = target_prefix,
                     partition = partition,
+                    test_filter = test_filter,
                 ),
                 parse_test_result = make_libtest_result_parser(target_prefix = target_prefix),
                 env = test_env,

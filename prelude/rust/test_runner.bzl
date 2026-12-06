@@ -3,10 +3,38 @@
 # SPDX-License-Identifier: Apache-2.0
 # ===----------------------------------------------------------------------===
 
-# Parses Rust libtest listings and execution results and validates rust.* sharding options.
+# Parses Rust libtest listings and execution results and validates rust.* test options.
 
+_RUST_COVERAGE = read_root_config("rust", "coverage", None)
 _RUST_TEST_THREADS = read_root_config("rust", "test_threads", None)
+_RUST_TEST_FILTER = read_root_config("rust", "test_filter", None)
 _RUST_PARTITION = read_root_config("rust", "partition", None)
+
+def _parse_bool_config(property: str, raw: str | None) -> bool:
+    """Strictly validate a boolean property from the root [rust] section."""
+    if raw == None:
+        return False
+    value = raw.strip().lower()
+    if value in ("true", "1"):
+        return True
+    if value in ("false", "0"):
+        return False
+    fail("Invalid rust.{} config value '{}': expected 'true' or 'false'".format(property, raw))
+
+def rust_coverage_enabled() -> bool:
+    """Return whether root configuration enables Rust LLVM source coverage."""
+    return _parse_bool_config("coverage", _RUST_COVERAGE)
+
+def _parse_test_filter(raw: str | None) -> str | None:
+    """Normalize an optional substring filter for focused Rust test execution."""
+    if raw == None:
+        return None
+    value = raw.strip()
+    return value if value else None
+
+def rust_test_filter() -> str | None:
+    """Return an optional substring filter for focused Rust test execution."""
+    return _parse_test_filter(_RUST_TEST_FILTER)
 
 def _parse_test_threads(raw: str | None) -> str | None:
     """Validate root rust.test_threads as a positive integer string."""
@@ -46,6 +74,7 @@ def rust_test_partition() -> (str, int, int) | None:
 def make_libtest_listing_parser(
     target_prefix: str,
     partition: (str, int, int) | None = None,
+    test_filter: str | None = None,
 ):
     """Build a Starlark callback that parses libtest --list --format terse output."""
 
@@ -57,6 +86,8 @@ def make_libtest_listing_parser(
                 continue
             name = line[:-len(": test")].strip()
             if not name:
+                continue
+            if test_filter != None and test_filter not in name:
                 continue
             names.append(name)
 
