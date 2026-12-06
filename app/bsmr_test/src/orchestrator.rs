@@ -196,14 +196,20 @@ const MAX_SUFFIX_LEN: usize = 1024;
 /// `command.rs::test_target()`.
 pub(crate) enum OwnedTestInfo {
     External(OwnedFrozenValueTyped<FrozenExternalRunnerTestInfo>),
-    Internal(OwnedFrozenValueTyped<FrozenInternalRunnerTestInfo>),
+    Internal {
+        info: OwnedFrozenValueTyped<FrozenInternalRunnerTestInfo>,
+        supports_test_execution_caching: bool,
+    },
 }
 
 impl OwnedTestInfo {
     fn supports_test_execution_caching(&self) -> bool {
         match self {
             Self::External(info) => info.supports_test_execution_caching(),
-            Self::Internal(_) => false,
+            Self::Internal {
+                supports_test_execution_caching,
+                ..
+            } => *supports_test_execution_caching,
         }
     }
 
@@ -215,25 +221,25 @@ impl OwnedTestInfo {
             }
         };
         match (self, stage) {
-            (Self::Internal(info), TestStage::Listing { .. }) => {
+            (Self::Internal { info, .. }, TestStage::Listing { .. }) => {
                 info.listing_command().filter_map(filter).collect()
             }
             (Self::External(info), _) => info.command().filter_map(filter).collect(),
-            (Self::Internal(info), _) => info.command().filter_map(filter).collect(),
+            (Self::Internal { info, .. }, _) => info.command().filter_map(filter).collect(),
         }
     }
 
     fn env_args<'v>(&self) -> StdBsmrHashMap<&'v str, &'v dyn CommandLineArgLike<'v>> {
         match self {
             Self::External(info) => info.env().collect(),
-            Self::Internal(info) => info.env().collect(),
+            Self::Internal { info, .. } => info.env().collect(),
         }
     }
 
     fn local_resources(&self) -> BsmrIndexMap<&str, Option<&ConfiguredProvidersLabel>> {
         match self {
             Self::External(info) => info.local_resources(),
-            Self::Internal(info) => info.local_resources(),
+            Self::Internal { info, .. } => info.local_resources(),
         }
     }
 
@@ -248,7 +254,7 @@ impl OwnedTestInfo {
                 .filter(|r| filter(r))
                 .map(|r| r.name.as_str())
                 .collect(),
-            Self::Internal(info) => info
+            Self::Internal { info, .. } => info
                 .required_local_resources()
                 .filter(|r| filter(r))
                 .map(|r| r.name.as_str())
@@ -263,49 +269,49 @@ impl OwnedTestInfo {
     fn executor_override(&self, key: &str) -> Option<&StarlarkCommandExecutorConfig> {
         match self {
             Self::External(info) => info.executor_override(key),
-            Self::Internal(info) => info.executor_override(key),
+            Self::Internal { info, .. } => info.executor_override(key),
         }
     }
 
     fn has_executor_overrides(&self) -> bool {
         match self {
             Self::External(info) => info.has_executor_overrides(),
-            Self::Internal(info) => info.has_executor_overrides(),
+            Self::Internal { info, .. } => info.has_executor_overrides(),
         }
     }
 
     fn default_executor(&self) -> Option<&StarlarkCommandExecutorConfig> {
         match self {
             Self::External(info) => info.default_executor(),
-            Self::Internal(info) => info.default_executor(),
+            Self::Internal { info, .. } => info.default_executor(),
         }
     }
 
     fn run_from_project_root(&self) -> bool {
         match self {
             Self::External(info) => info.run_from_project_root(),
-            Self::Internal(info) => info.run_from_project_root(),
+            Self::Internal { info, .. } => info.run_from_project_root(),
         }
     }
 
     fn use_project_relative_paths(&self) -> bool {
         match self {
             Self::External(info) => info.use_project_relative_paths(),
-            Self::Internal(info) => info.use_project_relative_paths(),
+            Self::Internal { info, .. } => info.use_project_relative_paths(),
         }
     }
 
     fn worker(&self) -> Option<&WorkerInfo<'_>> {
         match self {
             Self::External(info) => info.worker(),
-            Self::Internal(info) => info.worker(),
+            Self::Internal { info, .. } => info.worker(),
         }
     }
 
     fn has_static_listing_label(&self) -> bool {
         match self {
             Self::External(info) => info.labels().any(|l| l == "static-listing"),
-            Self::Internal(info) => info.labels().any(|l| l == "static-listing"),
+            Self::Internal { info, .. } => info.labels().any(|l| l == "static-listing"),
         }
     }
 }
@@ -326,6 +332,9 @@ pub struct BsmrTestOrchestrator<'a: 'static> {
     cancellations: &'a CancellationContext,
     re_client: Arc<remote_storage::ReClientWithCache>,
     internal_runner_config: InternalRunnerConfig,
+    /// When false, dropping this orchestrator does not send an incomplete-stream
+    /// error on `results_channel` because another orchestrator owns `end_of_test_results`.
+    notify_incomplete_on_drop: bool,
 }
 
 impl<'a> BsmrTestOrchestrator<'a> {
@@ -372,7 +381,15 @@ impl<'a> BsmrTestOrchestrator<'a> {
             cancellations,
             re_client,
             internal_runner_config,
+            notify_incomplete_on_drop: true,
         }
+    }
+
+    /// Disables the incomplete-stream drop notification for an internal-runner
+    /// orchestrator sharing a results channel with the primary test orchestrator.
+    pub(crate) fn without_incomplete_drop_notification(mut self) -> Self {
+        self.notify_incomplete_on_drop = false;
+        self
     }
 
     async fn require_alive(
@@ -1601,12 +1618,21 @@ impl BsmrTestOrchestrator<'_> {
         // selection in command.rs::test_target(). Without this check
         // the orchestrator could resolve fields from the Internal
         // provider while TPX was set up with the External one.
+        let external_supports_caching = providers
+            .value
+            .as_ref()
+            .builtin_provider::<FrozenExternalRunnerTestInfo>()
+            .is_some_and(|e| e.supports_test_execution_caching());
+
         if let Some(internal) = providers.value.maybe_map(|c| {
             c.as_ref()
                 .builtin_provider_value::<FrozenInternalRunnerTestInfo>()
         }) {
             if internal_runner_config.should_use(internal.test_type()) {
-                return Ok(OwnedTestInfo::Internal(internal));
+                return Ok(OwnedTestInfo::Internal {
+                    info: internal,
+                    supports_test_execution_caching: external_supports_caching,
+                });
             }
         }
 
@@ -2076,6 +2102,9 @@ impl BsmrTestOrchestrator<'_> {
 
 impl Drop for BsmrTestOrchestrator<'_> {
     fn drop(&mut self) {
+        if !self.notify_incomplete_on_drop {
+            return;
+        }
         // If we didn't close the sender yet, then notify the receiver that our stream is
         // incomplete.
         drop(
@@ -2741,6 +2770,19 @@ mod tests {
 
         let res = channel.try_collect::<Vec<_>>().await;
         assert!(res.is_err());
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_internal_orchestrator_drop_does_not_fail_shared_channel() -> bsmr_error::Result<()>
+    {
+        let (orchestrator, channel) = make().await?;
+        let internal = orchestrator.without_incomplete_drop_notification();
+        drop(internal);
+
+        let results = channel.try_collect::<Vec<_>>().await?;
+        assert!(results.is_empty());
 
         Ok(())
     }

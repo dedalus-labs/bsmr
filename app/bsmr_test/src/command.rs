@@ -34,6 +34,7 @@ use bsmr_build_api::build::ProvidersToBuild;
 use bsmr_build_api::build::build_configured_label;
 use bsmr_build_api::build::build_report::build_report_opts;
 use bsmr_build_api::build::build_report::write_build_report;
+use bsmr_build_api::interpreter::rule_defs::provider::builtin::external_runner_test_info::FrozenExternalRunnerTestInfo;
 use bsmr_build_api::interpreter::rule_defs::provider::builtin::internal_runner_test_info::FrozenInternalRunnerTestInfo;
 use bsmr_build_api::interpreter::rule_defs::provider::builtin::run_info::FrozenRunInfo;
 use bsmr_build_api::interpreter::rule_defs::provider::collection::FrozenProviderCollectionValue;
@@ -99,6 +100,7 @@ use bsmr_server_ctx::partial_result_dispatcher::PartialResultDispatcher;
 use bsmr_server_ctx::template::ServerCommandTemplate;
 use bsmr_server_ctx::template::run_server_command;
 use bsmr_server_ctx::test_command::TEST_COMMAND;
+use bsmr_test_api::data::RunVerdict;
 use bsmr_test_api::data::TestResult;
 use bsmr_test_api::data::TestStatus;
 use bsmr_test_api::protocol::TestExecutor;
@@ -138,10 +140,16 @@ struct TestOutcome {
 }
 
 impl TestOutcome {
+    /// Returns the effective test-runner exit code, accounting for in-process failures.
     fn exit_code(&self) -> bsmr_error::Result<i32> {
-        self.executor_report
+        let code = self
+            .executor_report
             .exit_code
-            .ok_or_else(|| internal_error!("Test executor did not provide an exit code"))
+            .ok_or_else(|| internal_error!("Test executor did not provide an exit code"))?;
+        if code == RunVerdict::Pass.exit_code() && self.executor_report.statuses.has_failures() {
+            return Ok(RunVerdict::Fail.exit_code());
+        }
+        Ok(code)
     }
 }
 
@@ -228,6 +236,15 @@ impl TestStatuses {
             TestStatus::LISTING_SUCCESS => self.listing_success.add(&result.name),
             TestStatus::LISTING_FAILED => self.listing_failed.add(&result.name),
         }
+    }
+
+    /// Returns true if any reported test failed, timed out, crashed, or failed listing.
+    fn has_failures(&self) -> bool {
+        self.failed.count > 0
+            || self.timed_out.count > 0
+            || self.infra_failure.count > 0
+            || self.fatals.count > 0
+            || self.listing_failed.count > 0
     }
 }
 
@@ -1525,7 +1542,8 @@ async fn test_target<'a, 'e>(
                         driver_state.internal_runner_config.clone(),
                     )
                     .await
-                    .bsmr_error_context("Failed to create internal BsmrTestOrchestrator")?;
+                    .bsmr_error_context("Failed to create internal BsmrTestOrchestrator")?
+                    .without_incomplete_drop_notification();
                     Ok::<_, bsmr_error::Error>(
                         Arc::new(orchestrator) as Arc<dyn TestOrchestrator + Send + Sync>
                     )
@@ -1565,7 +1583,18 @@ async fn test_target<'a, 'e>(
         }
     }
 
-    let fut = match <dyn TestProvider>::from_collection(collection) {
+    // Match orchestrator::get_test_info when InternalRunnerTestInfo is disabled by config.
+    let external_test_info: Option<&dyn TestProvider> = if collection
+        .builtin_provider::<FrozenInternalRunnerTestInfo>()
+        .is_some()
+    {
+        collection
+            .builtin_provider::<FrozenExternalRunnerTestInfo>()
+            .map(|p| p.as_ref() as &dyn TestProvider)
+    } else {
+        <dyn TestProvider>::from_collection(collection)
+    };
+    let fut = match external_test_info {
         Some(test_info) => {
             if label_filtering.is_excluded(test_info.labels()) {
                 return Ok(None);
@@ -1848,11 +1877,15 @@ fn post_process_test_executor(s: &str) -> bsmr_error::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use bsmr_build_api::build::BuildTargetResult;
     use bsmr_cli_proto::RepresentativeConfigFlag;
     use bsmr_cli_proto::representative_config_flag;
+    use bsmr_test_api::data::RunVerdict;
 
+    use crate::command::ExecutorReport;
     use crate::command::InternalRunnerConfig;
     use crate::command::TestLabelFiltering;
+    use crate::command::TestOutcome;
     use crate::command::generate_config_entry_args;
 
     #[test]
@@ -2119,5 +2152,42 @@ mod tests {
     fn internal_runner_config_empty_string_disables() {
         let config = InternalRunnerConfig::parse(Some(""));
         assert!(!config.should_use("rust"));
+    }
+
+    #[test]
+    fn test_outcome_exit_code_fails_on_internal_runner_failures() -> bsmr_error::Result<()> {
+        let mut report = ExecutorReport {
+            exit_code: Some(RunVerdict::Pass.exit_code()),
+            ..Default::default()
+        };
+        report.statuses.failed.add("crate::tests::failing");
+        let outcome = TestOutcome {
+            errors: Vec::new(),
+            executor_report: report,
+            executor_stdout: String::new(),
+            executor_stderr: String::new(),
+            build_target_result: BuildTargetResult::new(),
+        };
+        assert_eq!(outcome.exit_code()?, RunVerdict::Fail.exit_code());
+        Ok(())
+    }
+
+    #[test]
+    fn test_outcome_exit_code_passes_when_only_pass_and_skip() -> bsmr_error::Result<()> {
+        let mut report = ExecutorReport {
+            exit_code: Some(RunVerdict::Pass.exit_code()),
+            ..Default::default()
+        };
+        report.statuses.passed.add("crate::tests::passing");
+        report.statuses.skipped.add("crate::tests::ignored");
+        let outcome = TestOutcome {
+            errors: Vec::new(),
+            executor_report: report,
+            executor_stdout: String::new(),
+            executor_stderr: String::new(),
+            build_target_result: BuildTargetResult::new(),
+        };
+        assert_eq!(outcome.exit_code()?, RunVerdict::Pass.exit_code());
+        Ok(())
     }
 }
