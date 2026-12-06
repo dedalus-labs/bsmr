@@ -180,6 +180,18 @@ pub fn render_typescript_build_file_with_test_inputs(
         .map_err(NativeTypeScriptBuildError::Render)?;
     }
     writeln!(output, "    ],").map_err(NativeTypeScriptBuildError::Render)?;
+    if !project.missing_dependencies().is_empty() {
+        writeln!(output, "    missing_deps = {{").map_err(NativeTypeScriptBuildError::Render)?;
+        for (dependency, path) in project.missing_dependencies() {
+            let missing_path = match path {
+                Some(path) => path.as_str(),
+                None => "",
+            };
+            writeln!(output, "        {dependency:?}: {missing_path:?},")
+                .map_err(NativeTypeScriptBuildError::Render)?;
+        }
+        writeln!(output, "    }},").map_err(NativeTypeScriptBuildError::Render)?;
+    }
     writeln!(output, "    visibility = [\"PUBLIC\"],")
         .map_err(NativeTypeScriptBuildError::Render)?;
     writeln!(output, ")\n").map_err(NativeTypeScriptBuildError::Render)?;
