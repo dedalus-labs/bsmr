@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -43,14 +49,22 @@ RustcOutput = record(
     link_output = RustcLinkOutput | None,
 )
 
-def output_as_diag_subtargets(o: RustcOutput, clippy: RustcOutput) -> dict[str, Artifact]:
-    return {
+def output_as_diag_subtargets(
+    o: RustcOutput,
+    clippy: RustcOutput,
+    clippy_strict: RustcOutput | None = None,
+) -> dict[str, Artifact]:
+    """Build diagnostic and fallible Clippy subtarget mappings from compile outputs."""
+    subtargets = {
         "check": o.output,
         "clippy.json": clippy.compile_output.diag_json,
         "clippy.txt": clippy.compile_output.diag_txt,
         "diag.json": o.compile_output.diag_json,
         "diag.txt": o.compile_output.diag_txt,
     }
+    if clippy_strict != None:
+        subtargets["clippy"] = clippy_strict.output
+    return subtargets
 
 # Access to additional outputs from Rust compilation.
 #

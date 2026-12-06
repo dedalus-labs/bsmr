@@ -398,6 +398,17 @@ def _rust_binary_common(
             incremental_enabled = incr,
             transformation_spec_context = transformation_spec_context,
         )
+    clippy_strict = rust_compile(
+        ctx = ctx,
+        compile_ctx = compile_ctx,
+        emit = Emit("clippy"),
+        params = strategy_param[DEFAULT_STATIC_LINK_STRATEGY],
+        default_roots = default_roots,
+        extra_flags = extra_flags,
+        infallible_diagnostics = False,
+        incremental_enabled = ctx.attrs.incremental_enabled,
+        transformation_spec_context = transformation_spec_context,
+    )
 
     providers = [
         RustcExtraOutputsInfo(
@@ -410,7 +421,13 @@ def _rust_binary_common(
     ]
 
     incr_enabled = ctx.attrs.incremental_enabled
-    extra_compiled_targets.update(output_as_diag_subtargets(diag_artifacts[incr_enabled], clippy_artifacts[incr_enabled]))
+    extra_compiled_targets.update(
+        output_as_diag_subtargets(
+            diag_artifacts[incr_enabled],
+            clippy_artifacts[incr_enabled],
+            clippy_strict = clippy_strict,
+        )
+    )
 
     # Add remarks subtargets (lazy - only built when subtarget requested)
     # Uses `params` to match the actual binary's link strategy

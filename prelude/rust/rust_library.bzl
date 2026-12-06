@@ -422,6 +422,15 @@ def rust_library_impl(ctx: AnalysisContext) -> list[Provider]:
             infallible_diagnostics = True,
             incremental_enabled = incr,
         )
+    clippy_strict = rust_compile(
+        ctx = ctx,
+        compile_ctx = compile_ctx,
+        emit = Emit("clippy"),
+        params = meta_params,
+        default_roots = _DEFAULT_ROOTS,
+        infallible_diagnostics = False,
+        incremental_enabled = ctx.attrs.incremental_enabled,
+    )
 
     # Generate single remarks artifact (lazy - only built when subtarget requested)
     # Uses meta_params to share configuration with diag/clippy builds
@@ -447,7 +456,11 @@ def rust_library_impl(ctx: AnalysisContext) -> list[Provider]:
         rustdoc = rustdoc,
         rustdoc_test = rustdoc_test,
         doctests_enabled = doctests_enabled,
-        check_artifacts = output_as_diag_subtargets(diag_artifacts[incr_enabled], clippy_artifacts[incr_enabled]),
+        check_artifacts = output_as_diag_subtargets(
+            diag_artifacts[incr_enabled],
+            clippy_artifacts[incr_enabled],
+            clippy_strict = clippy_strict,
+        ),
         expand = expand.output,
         sources = compile_ctx.symlinked_srcs,
         rustdoc_coverage = rustdoc_coverage,
