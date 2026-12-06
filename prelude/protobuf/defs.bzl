@@ -6,6 +6,7 @@
 # Defines protobuf libraries and the generators that turn their descriptor sets into source code.
 
 load("@prelude//:paths.bzl", "paths")
+load("@prelude//typescript:defs.bzl", "TypescriptSourcesInfo")
 
 ProtoInfo = provider(fields = {
     "descriptor_set": provider_field(Artifact),
@@ -115,4 +116,18 @@ connect_go_proto = rule(
     impl = _generated_impl,
     attrs = _generator_attrs("toolchains//:protoc-gen-connect-go"),
     doc = "Generates Connect clients and handlers for Go (`*.connect.go`) into one directory.",
+)
+
+def _es_proto_impl(ctx: AnalysisContext) -> list[Provider]:
+    output = _generate(ctx)
+
+    # A TypeScript package sees the directory at `out`, where `buf generate` would write it.
+    return [DefaultInfo(default_output = output), TypescriptSourcesInfo(files = {ctx.attrs.out: output})]
+
+es_proto = rule(
+    impl = _es_proto_impl,
+    attrs = _generator_attrs("toolchains//:protoc-gen-es") | {
+        "out": attrs.string(doc = "Workspace-relative directory where TypeScript packages read the generated files."),
+    },
+    doc = "Generates TypeScript messages and service descriptors (`*_pb.ts`) as sources of a TypeScript package.",
 )
