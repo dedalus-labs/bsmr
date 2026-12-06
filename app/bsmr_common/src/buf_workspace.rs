@@ -169,13 +169,16 @@ fn module_paths(config: &Yaml) -> Result<Vec<String>, BufWorkspaceError> {
         });
     }
     paths.sort();
-    for pair in paths.windows(2) {
-        if pair[0].is_empty() || pair[1].starts_with(&format!("{}/", pair[0])) || pair[0] == pair[1]
-        {
-            return Err(BufWorkspaceError::OverlappingModules(
-                pair[0].clone(),
-                pair[1].clone(),
-            ));
+    // Sorting does not put a directory beside everything below it: `a-b` sorts between `a` and
+    // `a/b`, so every pair is compared.
+    for (index, outer) in paths.iter().enumerate() {
+        for inner in &paths[index + 1..] {
+            if outer.is_empty() || outer == inner || inner.starts_with(&format!("{outer}/")) {
+                return Err(BufWorkspaceError::OverlappingModules(
+                    outer.clone(),
+                    inner.clone(),
+                ));
+            }
         }
     }
     Ok(paths)
