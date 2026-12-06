@@ -561,6 +561,10 @@ export const ci = workflow({
 					run: command({ file: "node", args: ["test/protobuf/openapi.ts", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify Buf Schema Registry dependencies",
+					run: command({ file: "node", args: ["test/protobuf/registry.ts", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify generated TypeScript in a pnpm package",
 					run: command({ file: "node", args: ["test/protobuf/web.ts", "target/debug/bsmr"] }),
 				},

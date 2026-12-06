@@ -90,11 +90,11 @@ try {
 	await assert.rejects(build("//proto:docs"), /`buf\.gen\.yaml` plugin `docs` cannot be built: no pinned generator matches `go run example\.com\/tools\/protoc-gen-docs@v1\.2\.3`/);
 	await assert.rejects(build("//proto:go-2"), /`buf\.gen\.yaml` plugin `go-2` cannot be built: `include_imports` is not supported/);
 
-	// A Buf Schema Registry dependency fails the library and every output over it, and the package still loads.
+	// A dependency without a buf.lock fails the library and every output over it, and the package still loads.
 	writeFileSync(join(cwd, "proto/buf.yaml"), `${workspace}deps:\n  - buf.build/googleapis/googleapis\n`);
 	await run(binary, ["targets", "//proto:"], options);
 	for (const target of ["//proto:proto", "//proto:go"]) {
-		await assert.rejects(build(target), /`buf\.yaml` depends on `buf\.build\/googleapis\/googleapis` from the Buf Schema Registry/);
+		await assert.rejects(build(target), /`buf\.yaml` depends on `buf\.build\/googleapis\/googleapis` and `buf\.lock` is missing/);
 	}
 	writeFileSync(join(cwd, "proto/buf.yaml"), workspace);
 
