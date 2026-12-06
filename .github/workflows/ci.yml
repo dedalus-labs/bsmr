@@ -426,6 +426,9 @@ jobs:
       - name: Verify the Connect OpenAPI generator
         run: node test/protobuf/openapi.ts target/debug/bsmr
         shell: bash
+      - name: Verify Buf Schema Registry dependencies
+        run: node test/protobuf/registry.ts target/debug/bsmr
+        shell: bash
       - name: Verify generated TypeScript in a pnpm package
         run: node test/protobuf/web.ts target/debug/bsmr
         shell: bash

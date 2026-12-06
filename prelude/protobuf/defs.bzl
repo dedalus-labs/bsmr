@@ -15,9 +15,50 @@ ProtoInfo = provider(fields = {
     "sources": provider_field(dict[str, Artifact]),
 })
 
-# Naming the source tree as the only module stops buf from adopting a `buf.yaml` in a parent
-# directory, which would move the import root to wherever that file lives.
-_MODULE = '--config={"version":"v2","modules":[{"path":"{}"}]}'
+BufRegistryInfo = provider(fields = {
+    # buf's module cache, holding every locked dependency after its digest was checked.
+    "cache": provider_field(Artifact),
+    "deps": provider_field(list[str]),
+    "lock": provider_field(Artifact),
+})
+
+def _buf_registry_modules_impl(ctx: AnalysisContext) -> list[Provider]:
+    """Downloads the modules `buf.lock` pins and keeps them as buf's module cache."""
+
+    # buf fetches a workspace's dependencies when it compiles the workspace, and refuses a
+    # module whose content does not match the digest in `buf.lock`. A workspace needs one file.
+    workspace = ctx.actions.symlinked_dir("workspace", {
+        "bsmr/placeholder.proto": ctx.actions.write("placeholder.proto", "syntax = \"proto3\";\npackage bsmr.placeholder;\n"),
+        "buf.lock": ctx.attrs.lock,
+        "buf.yaml": ctx.actions.write_json("buf.yaml", {"deps": ctx.attrs.deps, "version": "v2"}),
+    })
+    cache = ctx.actions.declare_output("cache", dir = True)
+    probe = ctx.actions.declare_output("probe.binpb")
+
+    # The download is the one step that reads the network, so it stays local. Its output is
+    # verified content, so it is cached and shared like any other.
+    ctx.actions.run(
+        cmd_args(ctx.attrs._buf[RunInfo], "build", workspace, cmd_args(probe.as_output(), format = "--output={}")),
+        env = {"BUF_CACHE_DIR": cache.as_output()},
+        category = "buf_fetch",
+        identifier = ctx.label.name,
+        local_only = True,
+        allow_cache_upload = True,
+    )
+    return [
+        DefaultInfo(default_output = cache),
+        BufRegistryInfo(cache = cache, deps = ctx.attrs.deps, lock = ctx.attrs.lock),
+    ]
+
+buf_registry_modules = rule(
+    impl = _buf_registry_modules_impl,
+    attrs = {
+        "deps": attrs.list(attrs.string(), doc = "The Buf Schema Registry modules that `buf.yaml` depends on."),
+        "lock": attrs.source(doc = "The `buf.lock` that pins each module by commit and digest."),
+        "_buf": attrs.exec_dep(providers = [RunInfo], default = "toolchains//:buf"),
+    },
+    doc = "Fetches the modules `buf.lock` pins from the Buf Schema Registry, checked against their digests.",
+)
 
 def _import_path(ctx: AnalysisContext, src: Artifact) -> str:
     """Returns the path other `.proto` files import `src` by."""
@@ -44,17 +85,25 @@ def _proto_library_impl(ctx: AnalysisContext) -> list[Provider]:
             sources[path] = src
 
     # buf resolves imports against one root, so the library and its dependencies share a tree.
-    tree = ctx.actions.symlinked_dir("__{}_protos__".format(ctx.label.name), sources, has_content_based_path = True)
+    # The tree's own `buf.yaml` makes it the workspace, so buf adopts no `buf.yaml` from a
+    # parent directory, which would move the import root to wherever that file lives.
+    registry = ctx.attrs.registry[BufRegistryInfo] if ctx.attrs.registry else None
+    workspace = dict(sources)
+    workspace["buf.yaml"] = ctx.actions.write_json("buf.yaml", {"deps": registry.deps if registry else [], "version": "v2"})
+    if registry:
+        workspace["buf.lock"] = registry.lock
+    tree = ctx.actions.symlinked_dir("__{}_protos__".format(ctx.label.name), workspace, has_content_based_path = True)
     descriptor_set = ctx.actions.declare_output(ctx.label.name + ".binpb", has_content_based_path = True)
     ctx.actions.run(
         cmd_args(
             ctx.attrs._buf[RunInfo],
             "build",
             tree,
-            cmd_args(tree, format = _MODULE),
             [cmd_args(tree, format = "--path={}/" + path) for path in own],
             cmd_args(descriptor_set.as_output(), format = "--output={}"),
         ),
+        # Registry modules are read from the fetched cache. The compile reaches no network.
+        env = {"BUF_CACHE_DIR": registry.cache} if registry else {},
         category = "buf_build",
         identifier = ctx.label.name,
         allow_cache_upload = True,
@@ -90,6 +139,7 @@ proto_library = rule(
         "config": attrs.option(attrs.source(), default = None, doc = "The `buf.yaml` whose `lint` and `breaking` sections configure the checks."),
         "deps": attrs.list(attrs.dep(providers = [ProtoInfo]), default = [], doc = "Libraries whose files this library's sources import."),
         "import_prefix": attrs.string(default = "", doc = "Directory prepended to every source's import path."),
+        "registry": attrs.option(attrs.dep(providers = [BufRegistryInfo]), default = None, doc = "The fetched Buf Schema Registry modules whose files the sources import."),
         "srcs": attrs.one_of(
             attrs.list(attrs.source()),
             attrs.dict(attrs.string(), attrs.source()),

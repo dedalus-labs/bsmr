@@ -111,9 +111,9 @@ platform, isolation and cache eligibility. No adapter option grants network
 access or cache writes.
 
 Unsupported or ambiguous configuration fails with an error that names the file
-and the field: `buf.yaml` version 1, a module dependency on the Buf Schema
-Registry, a module field other than `path` and `name`, overlapping module
-paths, `managed` mode, and an `out` that leaves the project.
+and the field: `buf.yaml` version 1, a module field other than `path` and
+`name`, overlapping module paths, `managed` mode, and an `out` that leaves the
+project. A dependency without a `buf.lock` fails the library.
 
 Two boundaries use a host tool, as existing rules do. `http_archive` extracts
 the pinned archives with the host `tar`, and the breaking-change baseline reads
@@ -235,6 +235,35 @@ the same file still build.
   generated package needs `bsmr go sync`, as any new import does, and so does a
   `.proto` file that is added or removed.
 
+### Registry dependencies
+
+`deps` in `buf.yaml` names modules on the Buf Schema Registry, and `buf.lock`
+pins each one by commit and digest. Bessemer fetches them in one action and
+compiles against them in another.
+
+- `buf_registry_modules` runs `buf` over a workspace that holds only the
+  dependency list, `buf.lock` and a placeholder file, with `BUF_CACHE_DIR` set
+  to its output directory. buf downloads each locked module and refuses one
+  whose content does not match the digest in `buf.lock`. This is the only
+  action that reads the network. Its key is `buf.lock` and the dependency list,
+  so the fetch runs once per lock and is restored from the cache after that.
+- `proto_library` takes that target as `registry`. Its compile action reads the
+  modules from the fetched directory through `BUF_CACHE_DIR` and reaches no
+  network. Editing a `.proto` file does not fetch again.
+
+A dependency's files are imports in the descriptor set. No output generates
+code for them and no check lints them, as with `buf generate` and `buf lint`.
+Generated Go code imports the packages that the dependency's own `go_package`
+options name, which the consumer's `go.mod` requires.
+
+The alternative was one action that compiles and fetches together, the way
+`pnpm_install` owns a frozen install. It needs the network on every interface
+change. A plain directory of the dependency's files would avoid buf's cache
+format, but `buf export` verifies no digest for a module named by commit.
+
+`buf.yaml` with `deps` and no `buf.lock` fails the library and names
+`buf dep update`.
+
 ### Checks
 
 Every `proto_library` has two fallible subtargets. Neither is part of the
@@ -314,12 +343,9 @@ arm64.
 
 ## Open questions
 
-- Buf Schema Registry dependencies. `buf.lock` pins each dependency by commit
-  and digest. The likely answer is an acquisition action in which `buf`
-  downloads and verifies the locked modules, the way `pnpm_install` owns a
-  frozen install, and the library marks their files as imports. Until then a
-  dependency's files can be added as a module, but a module's files are the
-  library's own, so they are linted and generated too.
+- Registry dependencies of the breaking-change baseline. `proto_baseline`
+  compiles a commit through buf's Git input, and buf fetches that commit's
+  dependencies itself. The baseline should take the same fetched modules.
 - Managed mode. `buf generate` applies `managed` overrides from the template,
   so passing the section through should be enough. The Go overlay already
   follows whatever layout the options produce.

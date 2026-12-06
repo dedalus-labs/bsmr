@@ -31,6 +31,7 @@ use crate::package_listing::listing::PackageListing;
 /// The manifest that makes a directory a native protobuf package.
 pub const BUF_YAML: &str = "buf.yaml";
 const BUF_GEN_YAML: &str = "buf.gen.yaml";
+const BUF_LOCK: &str = "buf.lock";
 
 /// Configuration that cannot become targets, named by file and field.
 #[derive(Debug, bsmr_error::Error)]
@@ -49,9 +50,9 @@ enum BufWorkspaceError {
         expected: &'static str,
     },
     #[error(
-        "`buf.yaml` depends on `{0}` from the Buf Schema Registry, which is not supported; add its files as a module of this workspace"
+        "`buf.yaml` depends on `{0}` and `buf.lock` is missing, so nothing pins the dependency; run `buf dep update`"
     )]
-    RegistryDependency(String),
+    UnlockedDependency(String),
     #[error("`buf.yaml` modules `{0}` and `{1}` overlap")]
     OverlappingModules(String, String),
     #[error("`buf.yaml` modules declare `{0}` twice")]
@@ -468,23 +469,35 @@ pub async fn render(
     let config = document(BUF_YAML, &config)?;
     let modules = module_paths(&config)?;
     let mut rules = String::from(
-        "load(\"@prelude//protobuf:defs.bzl\", \"proto_baseline\", \"proto_library\", \"unsupported_proto_output\")\n",
+        "load(\"@prelude//protobuf:defs.bzl\", \"buf_registry_modules\", \"proto_baseline\", \"proto_library\", \"unsupported_proto_output\")\n",
     );
-    if let Some(dependency) = config["deps"].as_vec().and_then(|deps| deps.first()) {
+    let deps = config["deps"].as_vec().into_iter().flatten();
+    let deps = deps.filter_map(Yaml::as_str).collect::<Vec<_>>();
+    let locked = listing
+        .get_file(PackageRelativePath::new(BUF_LOCK)?)
+        .is_some();
+    if let (Some(dependency), false) = (deps.first(), locked) {
         // The package still loads. Its library fails when requested, and so does every output
         // over it, so nothing beside the workspace breaks.
-        let name = dependency.as_str().unwrap_or("deps").to_owned();
         rules.push_str(&format!(
             "unsupported_proto_output(name = \"proto\", reason = {}, visibility = [\"PUBLIC\"])\n",
-            quote(&BufWorkspaceError::RegistryDependency(name).to_string()),
+            quote(&BufWorkspaceError::UnlockedDependency((*dependency).to_owned()).to_string()),
         ));
     } else {
+        let mut registry = String::new();
+        if !deps.is_empty() {
+            rules.push_str(&format!(
+                "buf_registry_modules(name = \"__bsmr_buf_registry\", deps = {}, lock = \"{BUF_LOCK}\")\n",
+                serde_json::to_string(&deps)?,
+            ));
+            registry.push_str(", registry = \":__bsmr_buf_registry\"");
+        }
         rules.push_str("proto_library(name = \"proto\", config = \"buf.yaml\", srcs = {\n");
         for (import, file) in sources(listing, &modules)? {
             rules.push_str(&format!("    {}: {},\n", quote(&import), quote(&file)));
         }
         rules.push_str(&format!(
-            "}}, visibility = [\"PUBLIC\"]{})\n",
+            "}}, visibility = [\"PUBLIC\"]{registry}{})\n",
             baseline(ctx, package).await?
         ));
     }
