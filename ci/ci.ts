@@ -564,6 +564,10 @@ export const ci = workflow({
 					name: "Verify generated Go in a Go module",
 					run: command({ file: "node", args: ["test/protobuf/go-module.ts", "target/debug/bsmr"] }),
 				},
+				{
+					name: "Verify protobuf lint and breaking checks",
+					run: command({ file: "node", args: ["test/protobuf/checks.ts", "target/debug/bsmr"] }),
+				},
 				...installImg.map((step) => ({ ...step, if: eq(expr<string>("matrix.architecture"), "x64") })),
 				uses(ociCache, {
 					if: eq(expr<string>("matrix.architecture"), "x64"),
