@@ -295,31 +295,41 @@ fn assign_external_labels<'a>(
     let mut grouped = BTreeMap::new();
     for ((mod_path, mod_ver), pkgs) in by_module {
         let virtual_dir = external_module_dir(ext.module_scope, &mod_path, &mod_ver)?;
-        let dir_str = virtual_dir.to_string_lossy().replace('\\', "/");
-        let mut used_names = BTreeSet::from(["module".to_owned()]);
-        let mut mod_pkgs = Vec::with_capacity(pkgs.len());
-        for (package, subpath) in pkgs {
-            let base = external_target_name(&subpath, package.name == "main");
-            let target_name = if used_names.insert(base.clone()) {
-                base
-            } else {
-                let disambiguated = format!("{base}_{}", short_key_hash(&subpath));
-                used_names.insert(disambiguated.clone());
-                disambiguated
-            };
-            labels.insert(
-                package.import_path.clone(),
-                ExternalLabel {
-                    subpath,
-                    full_label: format!("//{dir_str}:{target_name}"),
-                    target_name,
-                },
-            );
-            mod_pkgs.push(package);
-        }
+        let mod_pkgs = label_packages(&virtual_dir, pkgs, &mut labels);
         grouped.insert((mod_path, mod_ver), (virtual_dir, mod_pkgs));
     }
     Ok((labels, grouped))
+}
+
+/// Names each package of one virtual manifest after its subpath and records its label.
+fn label_packages<'a>(
+    virtual_dir: &Path,
+    packages: Vec<(&'a ListedPackage, String)>,
+    labels: &mut BTreeMap<String, ExternalLabel>,
+) -> Vec<&'a ListedPackage> {
+    let dir_str = virtual_dir.to_string_lossy().replace('\\', "/");
+    let mut used_names = BTreeSet::from(["module".to_owned()]);
+    let mut listed = Vec::with_capacity(packages.len());
+    for (package, subpath) in packages {
+        let base = external_target_name(&subpath, package.name == "main");
+        let target_name = if used_names.insert(base.clone()) {
+            base
+        } else {
+            let disambiguated = format!("{base}_{}", short_key_hash(&subpath));
+            used_names.insert(disambiguated.clone());
+            disambiguated
+        };
+        labels.insert(
+            package.import_path.clone(),
+            ExternalLabel {
+                subpath,
+                full_label: format!("//{dir_str}:{target_name}"),
+                target_name,
+            },
+        );
+        listed.push(package);
+    }
+    listed
 }
 
 /// Replaces non-identifier characters in a Go path segment for safe virtual package/target names.
@@ -443,56 +453,7 @@ fn lower_external_modules(
             .ok_or_else(missing)?
             .to_owned();
         let url = ext.zip_urls.get(&key).ok_or_else(missing)?.clone();
-
-        let mut all_rel_paths = BTreeSet::new();
-        let mut prepared = Vec::with_capacity(pkg_list.len());
-        for package in pkg_list {
-            let ext_label = &root.external_labels[&package.import_path];
-            reject_unsupported_sources(package)?;
-            let sources = package_sources(package);
-            validate_package_sources(package, &sources)?;
-            let map_rels = |files: &[String]| -> Vec<String> {
-                files
-                    .iter()
-                    .map(|f| join_module_rel(&ext_label.subpath, f))
-                    .collect()
-            };
-            let src_rels = map_rels(&sources);
-            let embed_rels = map_rels(&package.embed_files);
-            all_rel_paths.extend(src_rels.iter().chain(&embed_rels).cloned());
-            let deps = dependency_labels(package, &package.imports, listed, root)?;
-            prepared.push((package, ext_label, src_rels, embed_rels, deps));
-        }
-
-        let mut path_to_key = BTreeMap::new();
-        let mut files = BTreeMap::new();
-        for (index, rel) in all_rel_paths.into_iter().enumerate() {
-            let key = format!("f{index}");
-            path_to_key.insert(rel.clone(), key.clone());
-            files.insert(key, rel);
-        }
-
-        let subtarget_refs = |rels: &[String]| {
-            rels.iter()
-                .map(|r| format!(":module[{}]", path_to_key[r]))
-                .collect()
-        };
-        let packages = prepared
-            .into_iter()
-            .map(
-                |(package, ext_label, src_rels, embed_rels, dependencies)| ExternalGoPackage {
-                    target_name: ext_label.target_name.clone(),
-                    import_path: package.import_path.clone(),
-                    is_main: package.name == "main",
-                    package_root: join_module_rel("src", &ext_label.subpath),
-                    srcs: subtarget_refs(&src_rels),
-                    embed_srcs: subtarget_refs(&embed_rels),
-                    dependencies,
-                    modules: build_info::module_lines(package),
-                },
-            )
-            .collect();
-
+        let (files, packages) = lower_virtual_packages(listed, root, pkg_list)?;
         modules.push(ExternalGoModule {
             relative_dir: virtual_dir,
             module: mod_path,
@@ -504,6 +465,63 @@ fn lower_external_modules(
         });
     }
     Ok(modules)
+}
+
+/// Lowers the packages of one virtual manifest and keys every file they compile.
+fn lower_virtual_packages(
+    listed: &BTreeMap<String, ListedPackage>,
+    root: &SyncRoot<'_>,
+    pkg_list: Vec<&ListedPackage>,
+) -> Result<(BTreeMap<String, String>, Vec<ExternalGoPackage>), GoGraphError> {
+    let mut all_rel_paths = BTreeSet::new();
+    let mut prepared = Vec::with_capacity(pkg_list.len());
+    for package in pkg_list {
+        let ext_label = &root.external_labels[&package.import_path];
+        reject_unsupported_sources(package)?;
+        let sources = package_sources(package);
+        validate_package_sources(package, &sources)?;
+        let map_rels = |files: &[String]| -> Vec<String> {
+            files
+                .iter()
+                .map(|f| join_module_rel(&ext_label.subpath, f))
+                .collect()
+        };
+        let src_rels = map_rels(&sources);
+        let embed_rels = map_rels(&package.embed_files);
+        all_rel_paths.extend(src_rels.iter().chain(&embed_rels).cloned());
+        let deps = dependency_labels(package, &package.imports, listed, root)?;
+        prepared.push((package, ext_label, src_rels, embed_rels, deps));
+    }
+
+    let mut path_to_key = BTreeMap::new();
+    let mut files = BTreeMap::new();
+    for (index, rel) in all_rel_paths.into_iter().enumerate() {
+        let key = format!("f{index}");
+        path_to_key.insert(rel.clone(), key.clone());
+        files.insert(key, rel);
+    }
+
+    let subtarget_refs = |rels: &[String]| {
+        rels.iter()
+            .map(|r| format!(":module[{}]", path_to_key[r]))
+            .collect()
+    };
+    let packages = prepared
+        .into_iter()
+        .map(
+            |(package, ext_label, src_rels, embed_rels, dependencies)| ExternalGoPackage {
+                target_name: ext_label.target_name.clone(),
+                import_path: package.import_path.clone(),
+                is_main: package.name == "main",
+                package_root: join_module_rel("src", &ext_label.subpath),
+                srcs: subtarget_refs(&src_rels),
+                embed_srcs: subtarget_refs(&embed_rels),
+                dependencies,
+                modules: build_info::module_lines(package),
+            },
+        )
+        .collect();
+    Ok((files, packages))
 }
 
 /// Joins a non-empty prefix with a relative path component.
