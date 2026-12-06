@@ -481,6 +481,10 @@ export const ci = workflow({
 					run: command({ file: "node", args: ["test/rust/required_features.ts", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify Rust compile-time include inputs",
+					run: command({ file: "node", args: ["test/rust/include_inputs.ts", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify joint Cargo selections",
 					run: command({ file: "python3", args: ["test/rust/roots.py", "target/debug/bsmr"] }),
 				},

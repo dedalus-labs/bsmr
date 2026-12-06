@@ -71,7 +71,11 @@ try {
 	const bsmrConfig = readFileSync(join(root, ".bsmr"), "utf8");
 	const sharedInput = join(root, "unrelated/shared.txt");
 	writeFileSync(sharedInput, "shared");
-	writeFileSync(join(root, "app/src/main.rs"), files["app/src/main.rs"]!.replace("../data.txt", "../../unrelated/shared.txt"));
+	writeFileSync(
+		join(root, "app/src/main.rs"),
+		'macro_rules! dynamic_include { ($p:expr) => { include_str!($p) }; }\n' +
+			files["app/src/main.rs"]!.replace('include_str!("../data.txt")', 'dynamic_include!("../../unrelated/shared.txt")'),
+	);
 	await assert.rejects(build("shared"), /couldn't read|No such file/);
 	await build("shared", "-c", 'rust.sources={"app":["unrelated/shared.txt"]}');
 	writeFileSync(join(root, ".bsmr"), bsmrConfig + '\n[rust]\nsources = {"app":["unrelated/shared.txt"]}\n');

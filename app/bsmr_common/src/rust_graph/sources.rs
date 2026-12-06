@@ -36,7 +36,11 @@ pub(super) struct Source {
 
 impl<'a> Sources<'a> {
     /// Share source acquisition across differently configured units of the same package.
-    pub fn render(graph: &'a Graph, checkout: &str) -> Result<Self, RustGraphError> {
+    pub fn render(
+        graph: &'a Graph,
+        checkout: &str,
+        auto_sources: &BTreeMap<String, Vec<String>>,
+    ) -> Result<Self, RustGraphError> {
         let boundaries = graph
             .workspace_packages
             .iter()
@@ -62,12 +66,22 @@ impl<'a> Sources<'a> {
                         .root
                         .strip_prefix(&graph.workspace_root)
                         .map_err(|_| RustGraphError::Outside(unit.source.root.clone()))?;
+                    let package_rel = package.to_string_lossy().replace('\\', "/");
+                    let discovered = auto_sources
+                        .get(&package_rel)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    let extra = if discovered.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", auto_sources = {}", json(discovered)?)
+                    };
                     sources.rules.push_str(&format!(
                         "load(\"@prelude//rust:checkout.bzl\", \"cargo_source\")\n\
-                         cargo_source(name = {}, checkout = {}, package = {}, boundaries = {})\n",
+                         cargo_source(name = {}, checkout = {}, package = {}, boundaries = {}{extra})\n",
                         json(&name)?,
                         json(checkout)?,
-                        json(&package.to_string_lossy().replace('\\', "/"))?,
+                        json(&package_rel)?,
                         json(&boundaries)?,
                     ));
                     Source {

@@ -67,6 +67,9 @@ def _source(ctx: AnalysisContext) -> list[Provider]:
             # A file outside every package belongs to this one only on its path: ancestors
             # hold the workspace manifests and Cargo configuration Cargo reads.
             sources[path] = source
+    for path in ctx.attrs.auto_sources:
+        if path in declared:
+            sources[path] = declared[path]
     for path in ctx.attrs.sources.get(package or ".", []):
         if path not in declared:
             fail("extra source {} is not a declared workspace file".format(path))
@@ -103,6 +106,7 @@ cargo_source = rule(
         "checkout": attrs.dep(providers = [CheckoutSources]),
         "package": attrs.string(),
         "boundaries": attrs.list(attrs.string(), doc = "Cargo-declared package paths relative to the workspace."),
+        "auto_sources": attrs.list(attrs.string(), default = [], doc = "Workspace-relative files discovered from Rust include macros and path attributes."),
         "sources": attrs.default_only(attrs.dict(
             attrs.string(),
             attrs.list(attrs.string()),

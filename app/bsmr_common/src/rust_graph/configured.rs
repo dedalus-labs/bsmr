@@ -47,6 +47,7 @@ pub(super) fn render(
     bytes: &[u8],
     root: &Path,
     toolchain: &str,
+    auto_sources: &BTreeMap<String, Vec<String>>,
     execution: CodeExecution,
 ) -> Result<String, RustGraphError> {
     let graph = Graph::parse(bytes)?;
@@ -68,7 +69,11 @@ pub(super) fn render(
     let checkout_root = toolchain
         .rsplit_once(':')
         .map_or(toolchain, |(package, _)| package);
-    let sources = Sources::render(&graph, &format!("{checkout_root}:__bsmr_checkout"))?;
+    let sources = Sources::render(
+        &graph,
+        &format!("{checkout_root}:__bsmr_checkout"),
+        auto_sources,
+    )?;
     let renderer = Renderer {
         graph: &graph,
         sources: &sources.targets,
@@ -507,6 +512,7 @@ mod tests {
             GRAPH,
             Path::new("/workspace"),
             "root//:rust",
+            &BTreeMap::new(),
             CodeExecution::CompilerOnly,
         )
         .unwrap();
@@ -523,6 +529,7 @@ mod tests {
                 GRAPH,
                 Path::new("/other"),
                 "root//:rust",
+                &BTreeMap::new(),
                 CodeExecution::CompilerOnly
             )
             .is_err()
@@ -538,6 +545,7 @@ mod tests {
                     &serde_json::to_vec(&graph).unwrap(),
                     Path::new("/workspace"),
                     "root//:rust",
+                    &BTreeMap::new(),
                     CodeExecution::CompilerOnly,
                 )
                 .is_err()
@@ -558,6 +566,7 @@ mod tests {
                 &bytes,
                 Path::new("/workspace"),
                 "root//:rust",
+                &BTreeMap::new(),
                 execution,
             )
         };
@@ -583,6 +592,7 @@ mod tests {
             &serde_json::to_vec(&graph).unwrap(),
             Path::new("/workspace"),
             "root//:rust",
+            &BTreeMap::new(),
             CodeExecution::CompilerOnly,
         )
         .unwrap();
@@ -598,8 +608,15 @@ mod tests {
             graph["units"][0]["linker"] = linker;
             graph["units"][0]["rustflags"] = rustflags;
             let bytes = serde_json::to_vec(&graph).unwrap();
-            let render =
-                |execution| render(&bytes, Path::new("/workspace"), "root//:rust", execution);
+            let render = |execution| {
+                render(
+                    &bytes,
+                    Path::new("/workspace"),
+                    "root//:rust",
+                    &BTreeMap::new(),
+                    execution,
+                )
+            };
             assert!(render(CodeExecution::CompilerOnly).is_err());
             assert!(render(CodeExecution::DeclaredInputs).is_ok());
         }

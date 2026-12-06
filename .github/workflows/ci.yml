@@ -359,6 +359,9 @@ jobs:
       - name: Verify required-features pattern filtering
         run: node test/rust/required_features.ts target/debug/bsmr
         shell: bash
+      - name: Verify Rust compile-time include inputs
+        run: node test/rust/include_inputs.ts target/debug/bsmr
+        shell: bash
       - name: Verify joint Cargo selections
         run: python3 test/rust/roots.py target/debug/bsmr
         shell: bash

@@ -31,6 +31,7 @@ pub mod dice;
 pub mod entry;
 mod error;
 pub mod git;
+mod includes;
 pub mod invocation;
 mod libraries;
 mod planner;
