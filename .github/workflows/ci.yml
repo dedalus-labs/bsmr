@@ -374,6 +374,9 @@ jobs:
       - name: Verify fallible Clippy subtarget
         run: node test/rust/clippy_subtarget.ts target/debug/bsmr
         shell: bash
+      - name: Verify toolchain Clippy lint levels
+        run: node test/rust/clippy_lints.ts target/debug/bsmr
+        shell: bash
       - name: Verify Cargo integration tests
         run: python3 test/rust/tests.py target/debug/bsmr
         shell: bash

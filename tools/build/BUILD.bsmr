@@ -11,6 +11,7 @@
 # License, Version 2.0 found in the LICENSE-APACHE file in the root directory
 # of this source tree.
 
+load("@bsmr//:lint_levels.bzl", "CLIPPY_ALLOW", "CLIPPY_AUTOFIX", "CLIPPY_DENY")
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load("@prelude//toolchains:cxx.bzl", "system_cxx_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
@@ -90,6 +91,8 @@ system_python_bootstrap_toolchain(
 
 system_rust_toolchain(
     name = "rust",
+    clippy_allow_lints = CLIPPY_ALLOW + CLIPPY_AUTOFIX,
+    clippy_deny_lints = CLIPPY_DENY,
     default_edition = "2024",
     release_channel = "nightly",
     verify_compiler = select({"config//os:linux": True, "DEFAULT": False}),

@@ -1015,13 +1015,19 @@ def _dynamic_dirs(
         format = "@{}/dirs",
     )
 
+def _is_clippy_lint(lint: str | ResolvedStringWithMacros) -> bool:
+    """Return whether a lint name belongs to Clippy."""
+    text = str(lint)
+    return text.startswith("clippy::") or text.startswith('"clippy::')
+
 def _lintify(flag: str, clippy: bool, lints: list[str | ResolvedStringWithMacros]) -> cmd_args:
     return cmd_args(
-        [lint for lint in lints if clippy or not str(lint).startswith('"clippy::')],
+        [lint for lint in lints if clippy or not _is_clippy_lint(lint)],
         format = "-{}{{}}".format(flag),
     )
 
 def _lint_flags(compile_ctx: CompileContext, infallible_diagnostics: bool, is_clippy: bool) -> cmd_args:
+    """Emit upstream rustc lint flags followed by Clippy-specific toolchain overrides."""
     toolchain_info = compile_ctx.toolchain_info
 
     return cmd_args(
@@ -1029,6 +1035,8 @@ def _lint_flags(compile_ctx: CompileContext, infallible_diagnostics: bool, is_cl
         _lintify("D", is_clippy, toolchain_info.deny_lints),
         _lintify("D" if infallible_diagnostics else "W", is_clippy, toolchain_info.deny_on_check_lints),
         _lintify("W", is_clippy, toolchain_info.warn_lints),
+        _lintify("D", is_clippy, toolchain_info.clippy_deny_lints) if is_clippy else [],
+        _lintify("A", is_clippy, toolchain_info.clippy_allow_lints) if is_clippy else [],
     )
 
 def _check_restricted_rustc_flags(flags: list[str | ResolvedStringWithMacros | Artifact], toolchain_info: RustToolchainInfo):

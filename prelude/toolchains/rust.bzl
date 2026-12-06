@@ -83,6 +83,8 @@ def _system_rust_toolchain_impl(ctx):
         RustToolchainInfo(
             allow_lints = ctx.attrs.allow_lints,
             allow_local_cache_upload = ctx.attrs.verify_compiler,
+            clippy_allow_lints = ctx.attrs.clippy_allow_lints,
+            clippy_deny_lints = ctx.attrs.clippy_deny_lints,
             clippy_driver = clippy_driver,
             clippy_toml = ctx.attrs.clippy_toml[DefaultInfo].default_outputs[0] if ctx.attrs.clippy_toml else None,
             codegen_backend = ctx.attrs.codegen_backend,
@@ -108,6 +110,8 @@ system_rust_toolchain = rule(
     impl = _system_rust_toolchain_impl,
     attrs = {
         "allow_lints": attrs.list(attrs.string(), default = []),
+        "clippy_allow_lints": attrs.list(attrs.string(), default = []),
+        "clippy_deny_lints": attrs.list(attrs.string(), default = []),
         "clippy_toml": attrs.option(attrs.dep(providers = [DefaultInfo]), default = None),
         "codegen_backend": attrs.option(attrs.source(), default = None),
         "default_edition": attrs.option(attrs.string(), default = None),
