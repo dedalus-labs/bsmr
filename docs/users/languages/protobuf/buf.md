@@ -62,6 +62,11 @@ version that is not pinned is an error that lists the pinned ones. A reference
 without a version, or a `local` name, selects the default, which is the newest
 pinned release unless `.bsmr` names another.
 
+`protoc-gen-connect-go` has no default. Version 2 generates code against
+`connectrpc.com/connect/v2`, so an entry must name the version that matches the
+module's `go.mod`, or `.bsmr` must. An entry that names none fails with the
+pinned versions to choose from.
+
 `protoc-gen-es` version 2 writes the service descriptors that
 `@connectrpc/connect` version 2 uses, so Connect for TypeScript needs no second
 plugin.

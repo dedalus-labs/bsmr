@@ -28,7 +28,7 @@ const generators = [
 	"    out: ../gen",
 	"    opt:",
 	"      - paths=source_relative",
-	"  - remote: buf.build/connectrpc/go",
+	"  - remote: buf.build/connectrpc/go:v1.21.1",
 	"    out: ../gen",
 	"    opt: paths=source_relative",
 	"  - local: protoc-gen-es",
@@ -83,7 +83,7 @@ try {
 
 	// A versioned reference selects that pinned release. A bare reference and a local name select the default.
 	assert.match(readFileSync(join(await build("//proto:go"), "greet/v1/greet.pb.go"), "utf8"), /^\/\/ \tprotoc-gen-go v1\.36\.11$/m);
-	assert.match(readFileSync(join(await build("//proto:connect-go"), "greet/v1/greetv1connect/greet.connect.go"), "utf8"), /connectrpc\.com\/connect\/v2/);
+	assert.match(readFileSync(join(await build("//proto:connect-go"), "greet/v1/greetv1connect/greet.connect.go"), "utf8"), /"connectrpc\.com\/connect"$/m);
 	assert.match(readFileSync(join(await build("//proto:es"), "greet/v1/greet_pb.ts"), "utf8"), /protoc-gen-es v2\.17\.0 with parameter "target=ts"/);
 
 	// An entry that cannot be built is a target that fails when requested and says why.
@@ -102,6 +102,15 @@ try {
 	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators.replace("v1.36.11", "v1.0.0"));
 	await assert.rejects(build("//proto:go"), /protoc-gen-go 1\.0\.0 is not a pinned version; choose one of \["1\.36\.11", "1\.36\.12"\]/);
 	await build("//proto:connect-go");
+	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators);
+
+	// A generator whose pinned majors differ has no default: an entry without a version fails that output alone.
+	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators.replace("connectrpc/go:v1.21.1", "connectrpc/go"));
+	await assert.rejects(build("//proto:connect-go"), /protoc-gen-connect-go has no default version[^]*set `\[protobuf\] protoc-gen-connect-go = <version>` in `\.bsmr`/);
+	await build("//proto:go");
+	const selected = await run(binary, ["build", "//proto:connect-go", "-c", "protobuf.protoc-gen-connect-go=2.0.2", "--show-output=json", "--console", "simple"], options);
+	const connect = Object.values(JSON.parse(selected.stdout) as Record<string, string>)[0]!;
+	assert.match(readFileSync(join(connect, "greet/v1/greetv1connect/greet.connect.go"), "utf8"), /connectrpc\.com\/connect\/v2/);
 	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators);
 
 	// Unsupported or invalid configuration fails at load time and names the file and the field.
