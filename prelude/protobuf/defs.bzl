@@ -31,7 +31,10 @@ def _import_path(ctx: AnalysisContext, src: Artifact) -> str:
 def _proto_library_impl(ctx: AnalysisContext) -> list[Provider]:
     if not ctx.attrs.srcs:
         fail("`srcs` must name at least one `.proto` file")
-    own = {_import_path(ctx, src): src for src in ctx.attrs.srcs}
+    if type(ctx.attrs.srcs) == type([]):
+        own = {_import_path(ctx, src): src for src in ctx.attrs.srcs}
+    else:
+        own = ctx.attrs.srcs
     sources = dict(own)
     for dep in ctx.attrs.deps:
         for path, src in dep[ProtoInfo].sources.items():
@@ -65,7 +68,11 @@ proto_library = rule(
     attrs = {
         "deps": attrs.list(attrs.dep(providers = [ProtoInfo]), default = [], doc = "Libraries whose files this library's sources import."),
         "import_prefix": attrs.string(default = "", doc = "Directory prepended to every source's import path."),
-        "srcs": attrs.list(attrs.source(), doc = "The `.proto` files this library compiles."),
+        "srcs": attrs.one_of(
+            attrs.list(attrs.source()),
+            attrs.dict(attrs.string(), attrs.source()),
+            doc = "The `.proto` files this library compiles, optionally keyed by explicit import path.",
+        ),
         "strip_import_prefix": attrs.string(default = "", doc = "Package-relative directory removed from every source's import path."),
         "_buf": attrs.exec_dep(providers = [RunInfo], default = "toolchains//:buf"),
     },

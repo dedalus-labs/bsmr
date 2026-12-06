@@ -26,7 +26,12 @@ pub enum PackageBuildSource {
 }
 
 /// Native manifests that define a package root without a Starlark build file, in precedence order.
-const NATIVE_MANIFESTS: [&str; 3] = ["pyproject.toml", "Cargo.toml", "package.json"];
+const NATIVE_MANIFESTS: [&str; 4] = [
+    "pyproject.toml",
+    "Cargo.toml",
+    "package.json",
+    crate::buf_workspace::BUF_YAML,
+];
 
 /// Go root files that define a package last and only at a cell root.
 ///
