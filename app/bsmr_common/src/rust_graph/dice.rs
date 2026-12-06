@@ -701,10 +701,56 @@ impl Key for RustPlanKey {
         } else {
             super::configured::CodeExecution::CompilerOnly
         };
+        let mut auto_sources = BTreeMap::new();
+        let ws_prefix = if workspace_rel.is_empty() {
+            String::new()
+        } else {
+            format!("{workspace_rel}/")
+        };
+        for unit in &graph.units {
+            if !matches!(
+                unit.source.artifact,
+                super::units::SourceArtifact::Workspace
+            ) {
+                continue;
+            }
+            let cell_rel = unit
+                .source
+                .root
+                .strip_prefix(&root)
+                .map_err(|_| super::RustGraphError::Outside(unit.source.root.clone()))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let ws_rel = unit
+                .source
+                .root
+                .strip_prefix(&workspace_root)
+                .map_err(|_| super::RustGraphError::Outside(unit.source.root.clone()))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if auto_sources.contains_key(&ws_rel) {
+                continue;
+            }
+            let discovered = super::includes::discover(ctx, cell, &cell_rel).await?;
+            let mapped: Vec<String> = discovered
+                .iter()
+                .filter_map(|path| {
+                    if ws_prefix.is_empty() {
+                        Some(path.clone())
+                    } else {
+                        path.strip_prefix(&ws_prefix).map(ToOwned::to_owned)
+                    }
+                })
+                .collect();
+            if !mapped.is_empty() {
+                auto_sources.insert(ws_rel, mapped);
+            }
+        }
         let source = super::configured::render(
             &bytes,
             &workspace_root,
             &format!("{cell}//{workspace_rel}:__bsmr_rust"),
+            &auto_sources,
             execution,
         )?;
         Ok(Arc::new(Plan { roots, source }))

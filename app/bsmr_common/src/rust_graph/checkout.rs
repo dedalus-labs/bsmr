@@ -66,7 +66,10 @@ pub async fn render(
                 .expect("descendant package starts with workspace prefix")
                 .to_owned()
         };
-        if !matches!(listing.build_source(), PackageBuildSource::Native) {
+        if !matches!(
+            listing.build_source(),
+            PackageBuildSource::Native | PackageBuildSource::GoManifest
+        ) {
             unavailable.push(relative);
             continue;
         }
