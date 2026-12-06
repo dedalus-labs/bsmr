@@ -20,9 +20,10 @@ use bsmr_common::dependency_set::DependencySetError;
 use bsmr_common::dependency_set::LockedDependency;
 use bsmr_common::dependency_set::PROJECT_MANIFEST_FILE;
 use bsmr_common::dependency_set::ProjectManifest;
+use bsmr_common::dependency_set::RatchetBaseline;
 use bsmr_common::dependency_set::Resolution;
 use bsmr_common::dependency_set::resolve;
-use bsmr_common::dependency_set::verify;
+use bsmr_common::dependency_set::verify_against;
 
 use self::receipt::DepsReceiptCommand;
 
@@ -40,7 +41,7 @@ pub struct DepsCommand {
 #[derive(Debug, clap::Subcommand)]
 enum DepsSubcommand {
     /// Check `bsmr.lock` against the dependency checkouts on disk.
-    Verify(DepsOutputOptions),
+    Verify(DepsVerifyCommand),
 
     /// Resolve every dependency, the only step that reads registries and releases, and write `bsmr.lock`.
     Update(DepsUpdateCommand),
@@ -58,6 +59,17 @@ struct DepsOutputOptions {
     /// Print machine-readable JSON output.
     #[clap(long)]
     json: bool,
+}
+
+/// Options for `bsmr deps verify`.
+#[derive(Debug, clap::Parser)]
+struct DepsVerifyCommand {
+    /// Git revision whose `bsmr.lock` supplies the ratchet floor (for example, `git merge-base HEAD origin/main`).
+    #[clap(long, value_name = "REV", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    against: Option<String>,
+
+    #[clap(flatten)]
+    output: DepsOutputOptions,
 }
 
 /// Options for `bsmr deps show`.
@@ -90,7 +102,7 @@ impl DepsCommand {
     ) -> bsmr_error::Result<()> {
         let root = resolve_root(&ctx);
         match self.command {
-            DepsSubcommand::Verify(output) => run_verify(&root, &output),
+            DepsSubcommand::Verify(cmd) => run_verify(&root, &cmd),
             DepsSubcommand::Update(cmd) => run_update(&root, &cmd),
             DepsSubcommand::Show(cmd) => run_show(&root, &cmd),
             DepsSubcommand::Receipt(cmd) => cmd.exec(&root),
@@ -111,14 +123,16 @@ fn resolve_root(ctx: &ClientCommandContext<'_>) -> PathBuf {
     }
 }
 
-/// Reads `bsmr.lock`, or returns an empty lock when `bsmr.toml` declares no `[deps]`.
+/// Reads `bsmr.lock`, or returns an empty lock when `bsmr.toml` declares no `[deps]` and no ratchets.
 fn read_lock_for_verify(root: &Path) -> bsmr_error::Result<DependencyLock> {
     let lock_path = root.join(DEPENDENCY_LOCK_FILE);
     if lock_path.is_file() {
         return Ok(DependencyLock::read(&lock_path)?);
     }
     match ProjectManifest::read_if_present(&root.join(PROJECT_MANIFEST_FILE))? {
-        Some(manifest) if manifest.deps.is_empty() => Ok(DependencyLock::new(Vec::new())?),
+        Some(manifest) if manifest.deps.is_empty() && !manifest.has_ratchets() => {
+            Ok(DependencyLock::new(Vec::new())?)
+        }
         Some(_) => Err(DependencySetError::MissingLockfile {
             lock_path: lock_path.display().to_string(),
         }
@@ -128,10 +142,10 @@ fn read_lock_for_verify(root: &Path) -> bsmr_error::Result<DependencyLock> {
 }
 
 /// Runs `bsmr deps verify`.
-fn run_verify(root: &Path, output: &DepsOutputOptions) -> bsmr_error::Result<()> {
+fn run_verify(root: &Path, cmd: &DepsVerifyCommand) -> bsmr_error::Result<()> {
     let lock = read_lock_for_verify(root)?;
-    let resolution = verify(root, &lock)?;
-    print(&resolution, output, "Verified")
+    let resolution = verify_against(root, &lock, cmd.against.as_deref())?;
+    print(&resolution, &cmd.output, "Verified")
 }
 
 /// Runs `bsmr deps update`.
@@ -163,6 +177,9 @@ fn print(
             ""
         };
         bsmr_client_ctx::println!("{} {} {}{}", verb, dep.name(), dep.describe(), dirty)?;
+    }
+    if let Some(RatchetBaseline::NoBaseline { rev, reason }) = &resolution.baseline {
+        bsmr_client_ctx::println!("Baseline ({}): no baseline ({})", rev, reason)?;
     }
     bsmr_client_ctx::println!("DependencyLock: {}", resolution.lock_digest)?;
     Ok(())

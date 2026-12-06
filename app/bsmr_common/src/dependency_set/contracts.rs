@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Models component interface contracts, provider windows, and compatibility checks.
+// Models component interface contracts, provider windows, ratchets, and verification.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -11,7 +11,9 @@ use std::fmt;
 use serde::Deserialize;
 use serde::Serialize;
 
+use super::Component;
 use super::DependencySetError;
+use super::LockedContract;
 
 /// Inclusive integer version window declared by an interface provider (`min <= c <= max`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -21,6 +23,9 @@ pub struct ContractWindow {
     pub min: u32,
     /// Inclusive upper bound of supported interface versions.
     pub max: u32,
+    /// Marks a durable-state provider whose window may only move up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ratchet: bool,
 }
 
 impl ContractWindow {
@@ -182,5 +187,70 @@ pub fn verify_contracts<'a>(
         }
     }
 
+    Ok(())
+}
+
+/// Collects every `ratchet = true` provided contract window for persistence in `bsmr.lock`.
+#[must_use]
+pub fn ratcheted_contracts(components: &BTreeMap<String, Component>) -> Vec<LockedContract> {
+    let mut locked = Vec::new();
+    for (component_name, component) in components {
+        for (interface, window) in &component.provides {
+            if window.ratchet {
+                locked.push(LockedContract {
+                    component: component_name.clone(),
+                    interface: interface.clone(),
+                    min: window.min,
+                    max: window.max,
+                });
+            }
+        }
+    }
+    locked
+}
+
+/// Rejects any ratcheted contract whose `min` or `max` moved down relative to `previous`.
+///
+/// Removing a previously ratcheted provider or clearing `ratchet = true` also fails.
+pub fn verify_ratchets(
+    previous: &[LockedContract],
+    components: &BTreeMap<String, Component>,
+) -> Result<(), DependencySetError> {
+    for locked in previous {
+        let current = components
+            .get(&locked.component)
+            .and_then(|component| component.provides.get(&locked.interface));
+        match current {
+            Some(window)
+                if window.ratchet && window.min >= locked.min && window.max >= locked.max => {}
+            Some(window) if !window.ratchet => {
+                return Err(DependencySetError::RatchetRegression {
+                    component: locked.component.clone(),
+                    interface: locked.interface.clone(),
+                    previous_min: locked.min,
+                    previous_max: locked.max,
+                    current: format!("{window} with ratchet = false"),
+                });
+            }
+            Some(window) => {
+                return Err(DependencySetError::RatchetRegression {
+                    component: locked.component.clone(),
+                    interface: locked.interface.clone(),
+                    previous_min: locked.min,
+                    previous_max: locked.max,
+                    current: window.to_string(),
+                });
+            }
+            None => {
+                return Err(DependencySetError::RatchetRegression {
+                    component: locked.component.clone(),
+                    interface: locked.interface.clone(),
+                    previous_min: locked.min,
+                    previous_max: locked.max,
+                    current: "absent".to_owned(),
+                });
+            }
+        }
+    }
     Ok(())
 }

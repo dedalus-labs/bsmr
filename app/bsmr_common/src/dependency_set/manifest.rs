@@ -221,6 +221,14 @@ impl ProjectManifest {
         }
     }
 
+    /// Returns whether any component declares a `ratchet = true` provided contract.
+    #[must_use]
+    pub fn has_ratchets(&self) -> bool {
+        self.components
+            .values()
+            .any(|component| component.provides.values().any(|window| window.ratchet))
+    }
+
     /// Returns the formatting-independent `sha256:` identity of this manifest.
     pub fn sha256_digest(&self) -> Result<String, DependencySetError> {
         let body = serde_json::to_vec(self).map_err(|err| DependencySetError::InvalidManifest {
