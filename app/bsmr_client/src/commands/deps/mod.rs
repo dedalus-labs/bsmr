@@ -124,7 +124,7 @@ fn resolve_root(ctx: &ClientCommandContext<'_>) -> PathBuf {
 }
 
 /// Reads `bsmr.lock`, or returns an empty lock when `bsmr.toml` declares no `[deps]` and no ratchets.
-fn read_lock_for_verify(root: &Path) -> bsmr_error::Result<DependencyLock> {
+pub(super) fn read_lock_for_verify(root: &Path) -> bsmr_error::Result<DependencyLock> {
     let lock_path = root.join(DEPENDENCY_LOCK_FILE);
     if lock_path.is_file() {
         return Ok(DependencyLock::read(&lock_path)?);
