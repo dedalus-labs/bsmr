@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Generates and verifies immutable release receipts.
+// Generates and verifies immutable receipts.
 
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -13,16 +14,21 @@ use std::path::Path;
 use serde::Deserialize;
 use serde::Serialize;
 
+use super::Component;
+use super::ContractWindow;
 use super::DependencyLock;
 use super::DependencySetError;
+use super::LockedContract;
 use super::LockedDependency;
-use super::RELEASE_RECEIPT_FORMAT;
+use super::RECEIPT_FORMAT;
+use super::RECEIPT_FORMAT_NAME;
 use super::Resolution;
 use super::domain_digest;
 use super::validate_git_object;
 use super::validate_sha256_digest;
+use super::verify_contracts;
 
-/// Outcome of a build or test action recorded in a release receipt.
+/// Outcome of a build or test action recorded in a receipt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ActionOutcome {
@@ -32,12 +38,15 @@ pub enum ActionOutcome {
     Failed,
 }
 
-/// One produced artifact attested by a release receipt.
+/// One produced artifact attested by a receipt.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptArtifact {
-    /// Logical target or service name (for example `api` or `worker`).
+    /// Logical target or service name (for example `api` or `//svc-a:image`).
     pub target: String,
+    /// Optional component name declared under `[components]` in `bsmr.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
     /// Content digest (`sha256:<64hex>`).
     pub digest: String,
     /// Optional immutable OCI image reference (`repo@sha256:<64hex>`).
@@ -49,9 +58,23 @@ pub struct ReceiptArtifact {
     /// Optional build action digest that produced this artifact.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_digest: Option<String>,
+    /// Interface windows this artifact provides (`<interface> -> {min, max, ratchet?}`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provides: BTreeMap<String, ContractWindow>,
+    /// Interface versions this artifact requires (`<interface> -> <u32>`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub requires: BTreeMap<String, u32>,
 }
 
-/// One required build or test action recorded in a release receipt.
+impl ReceiptArtifact {
+    /// Returns the component name used in contract verification diagnostics.
+    #[must_use]
+    pub fn contract_name(&self) -> &str {
+        self.component.as_deref().unwrap_or(&self.target)
+    }
+}
+
+/// One required build or test action recorded in a receipt.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionEvidence {
@@ -80,13 +103,11 @@ pub struct BuilderProvenance {
     pub build_url: Option<String>,
 }
 
-/// Immutable release receipt binding a project manifest, its exact lock, and produced artifacts.
+/// Immutable receipt binding a project manifest, its exact lock, and produced artifacts.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReleaseReceipt {
-    /// Schema version. Must be `1`.
-    pub schema: u32,
-    /// Canonical format identifier (`bsmr.release-receipt.v1`).
+pub struct Receipt {
+    /// Document type identifier (`bsmr.receipt`).
     pub format: String,
     /// Identity of the project's `bsmr.toml`.
     pub manifest_digest: String,
@@ -96,6 +117,9 @@ pub struct ReleaseReceipt {
     pub lock_object_digest: String,
     /// Exact dependency commits, all fetched from Git.
     pub deps: Vec<LockedDependency>,
+    /// Locked ratcheted durable-state contract windows from `bsmr.lock`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<LockedContract>,
     /// Produced artifacts sorted canonically by `target`.
     pub artifacts: Vec<ReceiptArtifact>,
     /// Required build and test action evidence sorted canonically by `name`.
@@ -108,8 +132,8 @@ pub struct ReleaseReceipt {
     pub attestations: Vec<String>,
 }
 
-impl ReleaseReceipt {
-    /// Creates a release receipt from a verified resolution and its build evidence.
+impl Receipt {
+    /// Creates a receipt from a verified resolution and its build evidence.
     ///
     /// Fails closed if any dependency is a local `dir`, any required action
     /// failed, or any field is invalid.
@@ -120,16 +144,19 @@ impl ReleaseReceipt {
         builder: BuilderProvenance,
         attestations: Vec<String>,
     ) -> Result<Self, DependencySetError> {
+        for artifact in &mut artifacts {
+            attach_component_contracts(artifact, &resolution.components)?;
+        }
         artifacts.sort_by(|a, b| a.target.cmp(&b.target));
         actions.sort_by(|a, b| a.name.cmp(&b.name));
 
         let receipt = Self {
-            schema: 1,
-            format: "bsmr.release-receipt.v1".to_owned(),
+            format: RECEIPT_FORMAT_NAME.to_owned(),
             manifest_digest: resolution.manifest_digest.clone(),
             dependency_lock_digest: resolution.lock_digest.clone(),
             lock_object_digest: resolution.lock.file_digest()?,
             deps: resolution.lock.deps.clone(),
+            contracts: resolution.lock.contracts.clone(),
             artifacts,
             actions,
             builder,
@@ -139,7 +166,7 @@ impl ReleaseReceipt {
         Ok(receipt)
     }
 
-    /// Parses and validates a release receipt from JSON text.
+    /// Parses and validates a receipt from JSON text.
     pub fn from_json_str(text: &str) -> Result<Self, DependencySetError> {
         let receipt: Self = serde_json::from_str(text)
             .map_err(|err| DependencySetError::InvalidReceipt(err.to_string()))?;
@@ -147,27 +174,21 @@ impl ReleaseReceipt {
         Ok(receipt)
     }
 
-    /// Reads, parses, and validates a release receipt from disk.
+    /// Reads, parses, and validates a receipt from disk.
     pub fn from_path(path: &Path) -> Result<Self, DependencySetError> {
         let text = fs::read_to_string(path).map_err(|err| DependencySetError::Io {
-            operation: "read release receipt",
+            operation: "read receipt",
             path: path.display().to_string(),
             message: err.to_string(),
         })?;
         Self::from_json_str(&text)
     }
 
-    /// Validates receipt schema, digests, component cleanliness, artifacts, actions, and builder provenance.
+    /// Validates receipt format, digests, component cleanliness, artifacts, actions, and builder provenance.
     pub fn validate(&self) -> Result<(), DependencySetError> {
-        if self.schema != 1 {
+        if self.format != RECEIPT_FORMAT_NAME {
             return Err(DependencySetError::InvalidReceipt(format!(
-                "unsupported receipt schema {}; expected 1",
-                self.schema
-            )));
-        }
-        if self.format != "bsmr.release-receipt.v1" {
-            return Err(DependencySetError::InvalidReceipt(format!(
-                "unsupported receipt format `{}`",
+                "unsupported receipt format `{}`; expected `{RECEIPT_FORMAT_NAME}`",
                 self.format
             )));
         }
@@ -186,10 +207,15 @@ impl ReleaseReceipt {
                 dependencies: local.join(", "),
             });
         }
-        let lock = DependencyLock::new(self.deps.clone())?;
+        let lock = DependencyLock::with_contracts(self.deps.clone(), self.contracts.clone())?;
         if lock.deps != self.deps {
             return Err(DependencySetError::InvalidReceipt(
                 "deps must be sorted by name".to_owned(),
+            ));
+        }
+        if lock.contracts != self.contracts {
+            return Err(DependencySetError::InvalidReceipt(
+                "contracts must be sorted by component and interface".to_owned(),
             ));
         }
         let actual_lock_digest = lock.sha256_digest()?;
@@ -209,7 +235,7 @@ impl ReleaseReceipt {
 
         if self.artifacts.is_empty() {
             return Err(DependencySetError::InvalidReceipt(
-                "release receipt must attest at least one produced artifact".to_owned(),
+                "receipt must attest at least one produced artifact".to_owned(),
             ));
         }
         let mut seen_targets = BTreeSet::new();
@@ -235,10 +261,25 @@ impl ReleaseReceipt {
                     )));
                 }
             }
+            if let Some(component) = &artifact.component
+                && component.trim().is_empty()
+            {
+                return Err(DependencySetError::InvalidReceipt(format!(
+                    "artifact `{}` component must not be empty",
+                    artifact.target
+                )));
+            }
             if let Some(action_digest) = &artifact.action_digest {
                 validate_sha256_digest("artifact.action_digest", action_digest)?;
             }
         }
+        verify_contracts(self.artifacts.iter().map(|artifact| {
+            (
+                artifact.contract_name(),
+                &artifact.provides,
+                &artifact.requires,
+            )
+        }))?;
 
         for action in &self.actions {
             if action.name.trim().is_empty() {
@@ -323,7 +364,7 @@ impl ReleaseReceipt {
         self.validate()?;
         let body = serde_json::to_vec(self)
             .map_err(|err| DependencySetError::InvalidReceipt(err.to_string()))?;
-        Ok(domain_digest(RELEASE_RECEIPT_FORMAT, &body))
+        Ok(domain_digest(RECEIPT_FORMAT, &body))
     }
 
     /// Publishes receipt JSON bytes once without ever overwriting an existing file.
@@ -364,4 +405,52 @@ impl ReleaseReceipt {
             })?;
         Ok(())
     }
+}
+
+/// Binds an artifact to its matching `[components]` entry in `bsmr.toml`, if any.
+fn attach_component_contracts(
+    artifact: &mut ReceiptArtifact,
+    components: &BTreeMap<String, Component>,
+) -> Result<(), DependencySetError> {
+    let matched = if let Some(name) = artifact.component.as_deref() {
+        components.get(name).map(|component| (name, component))
+    } else if let Some(component) = components.get(artifact.target.as_str()) {
+        Some((artifact.target.as_str(), component))
+    } else {
+        components
+            .iter()
+            .find(|(_, component)| component.target.as_deref() == Some(artifact.target.as_str()))
+            .map(|(name, component)| (name.as_str(), component))
+    };
+    let Some((name, component)) = matched else {
+        return Ok(());
+    };
+    if artifact.provides.is_empty() {
+        artifact.provides = component.provides.clone();
+    } else if artifact.provides != component.provides {
+        return Err(DependencySetError::InvalidReceipt(format!(
+            "artifact `{}` provides does not match component `{name}` in `bsmr.toml`",
+            artifact.target
+        )));
+    }
+    if artifact.requires.is_empty() {
+        artifact.requires = component.requires.clone();
+    } else if artifact.requires != component.requires {
+        return Err(DependencySetError::InvalidReceipt(format!(
+            "artifact `{}` requires does not match component `{name}` in `bsmr.toml`",
+            artifact.target
+        )));
+    }
+    match (&artifact.task_definition, &component.task_definition) {
+        (None, Some(td)) => artifact.task_definition = Some(td.clone()),
+        (Some(existing), Some(expected)) if existing != expected => {
+            return Err(DependencySetError::InvalidReceipt(format!(
+                "artifact `{}` task_definition `{existing}` does not match component `{name}` \
+                 task_definition `{expected}` in `bsmr.toml`",
+                artifact.target
+            )));
+        }
+        _ => {}
+    }
+    Ok(())
 }

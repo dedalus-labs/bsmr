@@ -281,7 +281,7 @@ def verify_git_dependency(cli: CliRunner, workspace: Path) -> None:
     assert locked[0]["tag"] == "v6.19.1"
     assert "dir" not in locked[0]
 
-    receipt = project / "release-receipt.json"
+    receipt = project / "receipt.json"
     app.run(*receipt_args(project), "--output", str(receipt))
     app.run(*receipt_args(project), "--output", str(receipt), expect_ok=False)
     verified = app.json("deps", "receipt", "verify", str(receipt))
@@ -745,7 +745,7 @@ def verify_release_cache_and_tamper(
         server.stop()
         fresh.run("deps", "verify")
         fresh.run("build", "//:ok")
-        receipt = project / "release-receipt.json"
+        receipt = project / "receipt.json"
         fresh.run(*receipt_args(project), "--output", str(receipt))
         fresh.run("deps", "receipt", "verify", str(receipt))
     finally:
