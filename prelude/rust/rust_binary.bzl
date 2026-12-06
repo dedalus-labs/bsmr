@@ -83,6 +83,7 @@ load(
     "process_env",
     "rust_compile",
 )
+load(":test_runner.bzl", "make_libtest_listing_parser", "make_libtest_result_parser")
 load(
     ":build_params.bzl",
     "BuildParams",  # @unused Used as a type
@@ -619,12 +620,28 @@ def rust_test_impl(ctx: AnalysisContext) -> list[Provider]:
             cmd_args(args, relative_to = ctx.attrs.run_cwd),
         )
 
-    return (
-        inject_test_run_info(
-            ctx,
-            ExternalRunnerTestInfo(
+    external_test_info = ExternalRunnerTestInfo(
+        type = "rust",
+        command = [args],
+        env = test_env,
+        labels = ctx.attrs.labels,
+        contacts = ctx.attrs.contacts,
+        default_executor = re_executors.default_executor,
+        executor_overrides = re_executors.executor_overrides,
+        run_from_project_root = True,
+        supports_test_execution_caching = True,
+        use_project_relative_paths = True,
+    )
+    test_providers = inject_test_run_info(ctx, external_test_info)
+    if ctx.attrs.framework:
+        target_prefix = str(ctx.label.raw_target())
+        test_providers.append(
+            InternalRunnerTestInfo(
                 type = "rust",
-                command = [args],
+                command = [args, "--exact"],
+                listing_command = [args, "--list", "--format", "terse"],
+                parse_test_listing = make_libtest_listing_parser(target_prefix = target_prefix),
+                parse_test_result = make_libtest_result_parser(target_prefix = target_prefix),
                 env = test_env,
                 labels = ctx.attrs.labels,
                 contacts = ctx.attrs.contacts,
@@ -634,5 +651,5 @@ def rust_test_impl(ctx: AnalysisContext) -> list[Provider]:
                 use_project_relative_paths = True,
             ),
         )
-        + providers
-    )
+
+    return test_providers + providers

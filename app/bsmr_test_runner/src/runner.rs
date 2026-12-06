@@ -27,6 +27,7 @@ use bsmr_test_api::data::ExecutionStatus;
 use bsmr_test_api::data::ExternalRunnerSpec;
 use bsmr_test_api::data::ExternalRunnerSpecValue;
 use bsmr_test_api::data::RequiredLocalResources;
+use bsmr_test_api::data::RunVerdict;
 use bsmr_test_api::data::TestResult;
 use bsmr_test_api::data::TestStage;
 use bsmr_test_api::data::TestStatus;
@@ -245,19 +246,4 @@ fn get_test_result(
         max_memory_used_bytes: execution_result.max_memory_used_bytes,
         attempt: Some(attempt),
     })
-}
-
-#[derive(Debug)]
-enum RunVerdict {
-    Pass,
-    Fail,
-}
-
-impl RunVerdict {
-    fn exit_code(&self) -> i32 {
-        match self {
-            RunVerdict::Pass => 0,
-            RunVerdict::Fail => 32,
-        }
-    }
 }
