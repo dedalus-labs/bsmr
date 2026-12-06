@@ -3,7 +3,7 @@ rfc: "0006"
 title: "Generate protobuf and Connect clients at build time"
 authors: ["@windsornguyen"]
 state: discussion
-discussion: null
+discussion: "https://github.com/dedalus-labs/bsmr/pull/707"
 labels: ["protobuf", "connect", "ecosystems", "codegen", "hermeticity"]
 ---
 <!-- ===----------------------------------------------------------------------=== -->
