@@ -9,6 +9,12 @@
 In these folders are some examples on how to get bsmr working with your
 favorite languages and tools.
 
+## connect-microservices
+
+Two Go services and a TypeScript client whose Connect code is generated at build
+time from one shared `proto/` directory, with lint and breaking-change checks.
+It needs no build file and no symlinked prelude.
+
 ## with_prelude
 
 Examples taking advantage of the prelude to create toolchain-independent build

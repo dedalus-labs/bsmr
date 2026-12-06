@@ -432,6 +432,9 @@ jobs:
       - name: Verify protobuf lint and breaking checks
         run: node test/protobuf/checks.ts target/debug/bsmr
         shell: bash
+      - name: Verify the Connect microservices example
+        run: node test/protobuf/example.ts target/debug/bsmr
+        shell: bash
       - name: Download pinned OCI encoder
         run: curl --proto =https --tlsv1.2 --fail --location --silent --show-error https://github.com/bazel-contrib/rules_img/releases/download/v0.3.22/img_linux_amd64 --output "$HOLLYWOOD_COMMAND_ARG_9"
         if: ${{ matrix.architecture == 'x64' }}
