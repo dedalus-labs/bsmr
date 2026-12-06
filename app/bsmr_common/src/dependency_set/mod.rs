@@ -39,6 +39,7 @@ pub use self::contracts::validate_component_contracts;
 pub use self::contracts::validate_interface_name;
 pub use self::contracts::verify_contracts;
 pub use self::contracts::verify_ratchets;
+pub use self::git::clean_head_commit;
 pub use self::lock::DependencyLock;
 pub use self::lock::LockedContract;
 pub use self::lock::LockedDependency;
@@ -47,8 +48,6 @@ pub use self::manifest::Component;
 pub use self::manifest::Dependency;
 pub use self::manifest::ProjectManifest;
 pub use self::manifest::Source;
-pub use self::receipt::ActionEvidence;
-pub use self::receipt::ActionOutcome;
 pub use self::receipt::BuilderProvenance;
 pub use self::receipt::Receipt;
 pub use self::receipt::ReceiptArtifact;
@@ -57,6 +56,7 @@ pub use self::resolve::Resolution;
 pub use self::resolve::resolve;
 pub use self::resolve::verify;
 pub use self::resolve::verify_against;
+pub use self::resolve::verify_for_receipt;
 pub use self::resolve::verify_project_before_build;
 use crate::cas_digest::RawDigest;
 
@@ -304,6 +304,13 @@ pub enum DependencySetError {
         "cannot certify a release that builds against local `dir` dependencies: {dependencies}"
     )]
     LocalDependency { dependencies: String },
+
+    /// Certification needs a clean working tree so `source_commit` matches the built sources.
+    #[error(
+        "cannot emit a receipt from dirty working tree `{dir}`; \
+         commit or discard uncommitted changes first"
+    )]
+    DirtyWorkingTree { dir: String },
 
     /// An interface contract name failed canonical dot-separated identifier validation.
     #[error("invalid interface name `{name}`: {reason}")]

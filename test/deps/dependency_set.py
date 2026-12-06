@@ -20,13 +20,10 @@ from pathlib import Path
 
 from contracts import run_contract_tests
 
-SOURCE_COMMIT = "1" * 40
-# registry:2.8.3, pinned by its multi-platform index digest.
 REGISTRY_IMAGE = (
     "registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
 )
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
-ARTIFACT_DIGEST = "sha256:" + "3" * 64
 
 
 @dataclass(frozen=True)
@@ -187,33 +184,13 @@ def verify_stale_lock(cli: CliRunner, workspace: Path) -> None:
     cli.run("build", "//:ok")
 
 
-def receipt_args(root: Path) -> tuple[str, ...]:
-    """Return `deps receipt create` arguments for one artifact written under `root`."""
-    artifacts = root / "artifacts.json"
-    artifacts.write_text(
-        json.dumps(
-            [
-                {
-                    "target": "api",
-                    "digest": ARTIFACT_DIGEST,
-                    "image": f"registry.example.com/app@{ARTIFACT_DIGEST}",
-                }
-            ]
-        )
-    )
-    return (
-        "deps",
-        "receipt",
-        "create",
-        "--artifacts",
-        str(artifacts),
-        "--source-commit",
-        SOURCE_COMMIT,
-        "--builder",
-        "ci-runner",
-        "--workflow",
-        "build",
-    )
+def init_git_repo(repo: Path) -> str:
+    """Initialize a Git repository at `repo`, commit all files, and return `HEAD`."""
+    git(repo, "init", "-q")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    head = git_output(repo, "rev-parse", "HEAD").strip()
+    return head
 
 
 def verify_local_dependencies(cli: CliRunner, workspace: Path) -> None:
@@ -223,7 +200,20 @@ def verify_local_dependencies(cli: CliRunner, workspace: Path) -> None:
     assert cli.json("deps", "verify")["dirty"] == ["kernel"]
     cli.run("build", "//:ok")
     git(kernel, "restore", "lib.txt")
-    local = cli.run(*receipt_args(cli.root), expect_ok=False)
+    init_git_repo(cli.root)
+    local = cli.run(
+        "build",
+        "--receipt",
+        str(workspace / "local-receipt.json"),
+        "--receipt-builder",
+        "ci-runner",
+        "--receipt-workflow",
+        "test",
+        "--receipt-run-attempt",
+        "1",
+        "//:ok",
+        expect_ok=False,
+    )
     assert "local `dir` dependencies" in local.stderr, local.stderr
 
     manifest = cli.root / "bsmr.toml"
@@ -281,17 +271,30 @@ def verify_git_dependency(cli: CliRunner, workspace: Path) -> None:
     assert locked[0]["tag"] == "v6.19.1"
     assert "dir" not in locked[0]
 
-    receipt = project / "receipt.json"
-    app.run(*receipt_args(project), "--output", str(receipt))
-    app.run(*receipt_args(project), "--output", str(receipt), expect_ok=False)
-    verified = app.json("deps", "receipt", "verify", str(receipt))
-    assert verified["source_commit"] == SOURCE_COMMIT
-    assert len(verified["artifacts"]) == 1
-
-    # A fresh clone with an empty cache fetches the locked commit and builds.
+    # Commit project files before emitting a build receipt and testing a fresh clone.
     git(project, "init", "-q")
     git(project, "add", "bsmr.toml", "bsmr.lock", "BUILD.bsmr", "ok.bzl", ".bsmr")
     git(project, "commit", "-q", "-m", "app")
+    head_sha = git_output(project, "rev-parse", "HEAD").strip()
+
+    receipt = workspace / "git-receipt.json"
+    receipt_flags = (
+        "--receipt",
+        str(receipt),
+        "--receipt-builder",
+        "ci-runner",
+        "--receipt-workflow",
+        "test",
+        "--receipt-run-attempt",
+        "1",
+    )
+    app.run("build", *receipt_flags, "//:ok")
+    app.run("build", *receipt_flags, "//:ok", expect_ok=False)
+    verified = app.json("deps", "receipt", "verify", str(receipt))
+    assert verified["source_commit"] == head_sha
+    assert len(verified["artifacts"]) == 1
+
+    # A fresh clone with an empty cache fetches the locked commit and builds.
     fresh = workspace / "fresh" / "gitapp"
     git(workspace, "clone", "-q", str(project), str(fresh))
     home = workspace / "fresh-home"
@@ -745,8 +748,19 @@ def verify_release_cache_and_tamper(
         server.stop()
         fresh.run("deps", "verify")
         fresh.run("build", "//:ok")
-        receipt = project / "receipt.json"
-        fresh.run(*receipt_args(project), "--output", str(receipt))
+        receipt = workspace / "receipt.json"
+        fresh.run(
+            "build",
+            "--receipt",
+            str(receipt),
+            "--receipt-builder",
+            "ci-runner",
+            "--receipt-workflow",
+            "test",
+            "--receipt-run-attempt",
+            "1",
+            "//:ok",
+        )
         fresh.run("deps", "receipt", "verify", str(receipt))
     finally:
         kill_daemon(fresh)
@@ -771,6 +785,7 @@ def verify_release_dependency(cli: CliRunner, workspace: Path) -> None:
         manifest.write_text(declared)
         app.run("init")
         updated = json.loads(app.run("deps", "update", "--json").stdout)
+        init_git_repo(project)
         locked = {entry["name"]: entry for entry in updated["lock"]["deps"]}
         assert len(locked["tool"]["archives"]) == 4, locked["tool"]
         assert len(locked["terraform"]["archives"]) == 4, locked["terraform"]
