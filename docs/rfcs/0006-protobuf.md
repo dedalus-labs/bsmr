@@ -230,9 +230,9 @@ the same file still build.
   lowers each generated package to a `go_library` whose sources are projections
   of the output directories. A package that imports generated code gets an
   ordinary dependency edge. `go list` stays the authority for package names,
-  files and imports ([RFC 0003](0003-native-go-builds.md)). Adding or removing
-  a `.proto` file changes the package graph and needs a synchronization, as
-  adding a Go package does.
+  files and imports ([RFC 0003](0003-native-go-builds.md)). A new import of a
+  generated package needs `bsmr go sync`, as any new import does, and so does a
+  `.proto` file that is added or removed.
 
 ### Checks
 
@@ -331,8 +331,6 @@ arm64.
 - Generators outside the catalog. A rule already accepts any executable target
   as `plugin`. The adapter still needs a way to map a `local` command in
   `buf.gen.yaml` to such a target.
-- Git worktrees. The baseline action reads `<project root>/.git` as a
-  repository, which a linked worktree does not have.
 - One Node catalog. The pnpm frontend holds Node digests in the binary and this
   RFC pins one Node release for `protoc-gen-es`. They should share one table.
 
