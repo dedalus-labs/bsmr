@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from contracts import run_contract_tests
+
 SOURCE_COMMIT = "1" * 40
 # registry:2.8.3, pinned by its multi-platform index digest.
 REGISTRY_IMAGE = (
@@ -832,9 +834,10 @@ def main() -> None:
             verify_git_dependency(cli, workspace)
             verify_images_and_managed(cli, workspace)
             verify_release_dependency(cli, workspace)
+            run_contract_tests(binary=binary, workspace=workspace, env=env)
             print(
                 "PASS: dir, git, image, managed and release locks, versions, one source per name, "
-                "build gate, deps show, receipts"
+                "build gate, deps show, contracts, receipts"
             )
         finally:
             subprocess.run(

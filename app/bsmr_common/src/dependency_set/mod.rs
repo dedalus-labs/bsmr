@@ -20,6 +20,7 @@
 //! pins with `bsmr deps show`. A release receipt certifies one verified lock
 //! and the artifacts built from it.
 
+mod contracts;
 mod git;
 mod kinds;
 mod lock;
@@ -32,9 +33,14 @@ mod resolve;
 use sha2::Digest;
 use sha2::Sha256;
 
+pub use self::contracts::ContractWindow;
+pub use self::contracts::validate_component_contracts;
+pub use self::contracts::validate_interface_name;
+pub use self::contracts::verify_contracts;
 pub use self::lock::DependencyLock;
 pub use self::lock::LockedDependency;
 pub use self::lock::ReleaseArchive;
+pub use self::manifest::Component;
 pub use self::manifest::Dependency;
 pub use self::manifest::ProjectManifest;
 pub use self::manifest::Source;
@@ -55,8 +61,14 @@ pub const PROJECT_MANIFEST_FILE: &str = "bsmr.toml";
 /// Lockfile filename at a repository root.
 pub const DEPENDENCY_LOCK_FILE: &str = "bsmr.lock";
 
-/// Supported schema version for locks and receipts.
+/// Supported schema version for dependency locks.
 pub const SCHEMA_VERSION: u32 = 1;
+
+/// Supported schema version for release receipts.
+pub const RECEIPT_SCHEMA_VERSION: u32 = 1;
+
+/// Canonical format identifier for release receipts.
+pub const RELEASE_RECEIPT_FORMAT_NAME: &str = "bsmr.release-receipt.v1";
 
 /// Domain prefix for canonical project manifest bytes.
 const PROJECT_MANIFEST_FORMAT: &[u8] = b"bsmr.project.v1\0";
@@ -290,6 +302,65 @@ pub enum DependencySetError {
         "cannot certify a release that builds against local `dir` dependencies: {dependencies}"
     )]
     LocalDependency { dependencies: String },
+
+    /// An interface contract name failed canonical dot-separated identifier validation.
+    #[error("invalid interface name `{name}`: {reason}")]
+    InvalidInterfaceName { name: String, reason: String },
+
+    /// A component's provided contract window has `min > max`.
+    #[error(
+        "component `{component}` provides invalid window for interface `{interface}`: \
+         `min` ({min}) must not exceed `max` ({max})"
+    )]
+    InvalidContractWindow {
+        component: String,
+        interface: String,
+        min: u32,
+        max: u32,
+    },
+
+    /// A component requires an interface that it also provides.
+    #[error("component `{component}` cannot both provide and require interface `{interface}`")]
+    SelfContractRequirement {
+        component: String,
+        interface: String,
+    },
+
+    /// Two components in the same release provide the same interface.
+    #[error("interface `{interface}` is provided by both `{first}` and `{second}`")]
+    DuplicateContractProvider {
+        interface: String,
+        first: String,
+        second: String,
+    },
+
+    /// A component requires an interface that no component in the release provides.
+    #[error(
+        "component `{requirer}` requires interface `{interface}` version {required}, \
+         but no component provides `{interface}`"
+    )]
+    MissingContractProvider {
+        requirer: String,
+        interface: String,
+        required: u32,
+    },
+
+    /// A consumer requires an interface version outside the provider's supported window.
+    #[error(
+        "component `{requirer}` requires interface `{interface}` version {required}, \
+         but `{provider}` provides window {window}"
+    )]
+    IncompatibleContract {
+        interface: String,
+        provider: String,
+        window: ContractWindow,
+        requirer: String,
+        required: u32,
+    },
+
+    /// A component declaration failed field validation.
+    #[error("invalid component `{name}`: {reason}")]
+    InvalidComponent { name: String, reason: String },
 }
 
 /// Validates a dependency name: lowercase ASCII letters, digits, `-` and `_`.

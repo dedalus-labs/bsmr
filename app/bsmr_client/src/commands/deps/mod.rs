@@ -18,6 +18,8 @@ use bsmr_common::dependency_set::DEPENDENCY_LOCK_FILE;
 use bsmr_common::dependency_set::DependencyLock;
 use bsmr_common::dependency_set::DependencySetError;
 use bsmr_common::dependency_set::LockedDependency;
+use bsmr_common::dependency_set::PROJECT_MANIFEST_FILE;
+use bsmr_common::dependency_set::ProjectManifest;
 use bsmr_common::dependency_set::Resolution;
 use bsmr_common::dependency_set::resolve;
 use bsmr_common::dependency_set::verify;
@@ -109,9 +111,25 @@ fn resolve_root(ctx: &ClientCommandContext<'_>) -> PathBuf {
     }
 }
 
+/// Reads `bsmr.lock`, or returns an empty lock when `bsmr.toml` declares no `[deps]`.
+fn read_lock_for_verify(root: &Path) -> bsmr_error::Result<DependencyLock> {
+    let lock_path = root.join(DEPENDENCY_LOCK_FILE);
+    if lock_path.is_file() {
+        return Ok(DependencyLock::read(&lock_path)?);
+    }
+    match ProjectManifest::read_if_present(&root.join(PROJECT_MANIFEST_FILE))? {
+        Some(manifest) if manifest.deps.is_empty() => Ok(DependencyLock::new(Vec::new())?),
+        Some(_) => Err(DependencySetError::MissingLockfile {
+            lock_path: lock_path.display().to_string(),
+        }
+        .into()),
+        None => Ok(DependencyLock::read(&lock_path)?),
+    }
+}
+
 /// Runs `bsmr deps verify`.
 fn run_verify(root: &Path, output: &DepsOutputOptions) -> bsmr_error::Result<()> {
-    let lock = DependencyLock::read(&root.join(DEPENDENCY_LOCK_FILE))?;
+    let lock = read_lock_for_verify(root)?;
     let resolution = verify(root, &lock)?;
     print(&resolution, output, "Verified")
 }
