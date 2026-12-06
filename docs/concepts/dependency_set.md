@@ -57,6 +57,42 @@ HTTPS. `bsmr deps update` resolves all four supported execution hosts
 (`darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`) and writes each
 archive URL, SHA-256 digest and byte size to `bsmr.lock`.
 
+## Interface contracts
+
+Deployable components declare provided interface windows and required version
+points under `[components.<name>]` in `bsmr.toml`:
+
+```toml
+[components.svc-a]
+target = "//svc-a:image"
+provides = { "example.v1" = { min = 2, max = 3 } }
+
+[components.svc-b]
+target = "//svc-b:image"
+requires = { "example.v1" = 3 }
+
+[components.db]
+target = "//db:image"
+provides = { "schema.v1" = { min = 2, max = 3, ratchet = true } }
+```
+
+A provider window `{ min, max }` and a consumer version `c` are compatible when
+`min <= c <= max`. Each interface name must contain at least two dot-separated
+lowercase segments (such as `example.v1`). Validation rejects inverted windows
+(`min > max`), invalid interface names, duplicate providers, missing providers
+for required interfaces, and any component that requires an interface it also
+provides.
+
+Durable-state providers marked `ratchet = true` are pinned in `bsmr.lock` under
+`[[contracts]]`. `bsmr deps verify` and `bsmr deps update` reject any downward
+move of `min` or `max` against both the on-disk `bsmr.lock` and
+`HEAD:./bsmr.lock`. To prevent commit-through regressions, CI must check
+ratchets against the target branch merge base:
+
+```console
+bsmr deps verify --against "$(git merge-base HEAD origin/main)"
+```
+
 ## Lock
 
 ```console
@@ -158,23 +194,30 @@ services:
 
 ## Receipts
 
-A receipt binds the `bsmr.toml` digest, the exact lock, produced artifact
-digests, action evidence, and builder provenance:
+`bsmr build --receipt <path>` writes an immutable `bsmr.receipt`
+JSON document binding the `bsmr.toml` digest, the exact lock, built artifact
+digests, action digests, optional task definitions, component interface
+contracts (`provides` and `requires`), and explicit builder provenance:
 
 ```console
-bsmr deps receipt create \
-  --artifacts artifacts.json \
-  --source-commit <40-hex-sha> \
-  --builder ci-runner \
-  --workflow build \
-  --output receipt.json
-bsmr deps receipt verify receipt.json
+bsmr build \
+  --receipt ../receipt.json \
+  --receipt-builder ci-runner \
+  --receipt-workflow release \
+  --receipt-run-attempt 1 \
+  //svc-a:image //svc-b:image
+bsmr deps receipt verify ../receipt.json
 ```
 
-`bsmr deps receipt create` fails if any dependency is a `dir` checkout, so a
-release builds only from fetched commits, or if the output path already exists. Deployment systems verify the
-receipt and deploy its exact artifact digests without resolving dependencies or
-rebuilding.
+Write the receipt outside the repository so the output file does not dirty the
+working tree for subsequent `--receipt` builds. `bsmr build --receipt` requires
+explicit provenance flags (`--receipt-builder`, `--receipt-workflow`, and
+`--receipt-run-attempt >= 1`, with optional `--receipt-build-url`) and a clean
+Git working tree so `source_commit` matches the built sources. It fails if any
+dependency is a `dir` checkout, if the output path already exists, or if any
+required interface lacks a compatible provider among the receipt's artifacts.
+Deployment systems verify the receipt and deploy its exact artifact digests
+without resolving dependencies or rebuilding.
 
 The [hermetic build core](hermetic_build_core.md) explains how dependency
 inputs enter action keys without invalidating unrelated work.
