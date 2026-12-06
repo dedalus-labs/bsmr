@@ -981,6 +981,14 @@ pub(super) enum GoCommandError {
     MissingToolchainTarget,
     #[error("failed to build the generated Go sources ({status}): {stderr}")]
     GeneratedBuild { status: ExitStatus, stderr: String },
+    #[error(
+        "generator targets `{first}` and `{second}` both write `{path:?}`; give one of them another `out` in `buf.gen.yaml`"
+    )]
+    GeneratedConflict {
+        path: PathBuf,
+        first: String,
+        second: String,
+    },
     #[error("failed to materialize the locked Go SDK ({status}): {stderr}")]
     SdkBuild { status: ExitStatus, stderr: String },
     #[error("Bessemer emitted no unique output for `toolchains//:go_sdk_archive`")]
