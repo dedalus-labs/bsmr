@@ -138,6 +138,7 @@ SHA-256 and byte length.
 | --- | --- | --- |
 | `buf` | Release binary | Linux and macOS, x86-64 and arm64 |
 | `protoc-gen-go` | Release archive | Linux and macOS, x86-64 and arm64 |
+| `protoc-gen-go-grpc` | Release archive | Linux and macOS, x86-64 and arm64 |
 | `protoc-gen-connect-go` | Release archive | Linux and macOS, x86-64 and arm64 |
 | `protoc-gen-es` | Seven npm tarballs, run by a catalog-pinned Node | Every host with a pinned Node |
 
@@ -173,6 +174,7 @@ Language outputs are rules that consume `proto_library` targets:
 | Rule | Plugin | Output |
 | --- | --- | --- |
 | `go_proto` | `protoc-gen-go` | `*.pb.go` |
+| `go_grpc_proto` | `protoc-gen-go-grpc` | `*_grpc.pb.go` |
 | `connect_go_proto` | `protoc-gen-connect-go` | `*.connect.go` |
 | `es_proto` | `protoc-gen-es` | `*_pb.ts`, including service descriptors |
 

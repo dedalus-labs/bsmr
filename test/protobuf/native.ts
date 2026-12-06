@@ -31,6 +31,9 @@ const generators = [
 	"  - remote: buf.build/connectrpc/go:v1.21.1",
 	"    out: ../gen",
 	"    opt: paths=source_relative",
+	"  - remote: buf.build/grpc/go:v1.5.1",
+	"    out: ../gen",
+	"    opt: paths=source_relative",
 	"  - local: protoc-gen-es",
 	"    out: ../web/src/gen",
 	"    opt: target=ts",
@@ -74,7 +77,7 @@ try {
 
 	// A directory with buf.yaml is a package with one library and one target per plugin entry.
 	const targets = (await run(binary, ["targets", "//proto:"], options)).stdout.trim().split("\n").filter((label) => !label.includes("__bsmr_"));
-	assert.deepEqual(targets, ["root//proto:connect-go", "root//proto:docs", "root//proto:es", "root//proto:go", "root//proto:go-2", "root//proto:proto"]);
+	assert.deepEqual(targets, ["root//proto:connect-go", "root//proto:docs", "root//proto:es", "root//proto:go", "root//proto:go-2", "root//proto:go-grpc", "root//proto:proto"]);
 
 	// The library holds every module's files at module-relative import paths, so modules import each other.
 	const describe = await run(binary, ["run", "toolchains//:buf", "--console", "none", "--", "build", await build("//proto:proto"), "--output", "-#format=json"], options);
@@ -85,6 +88,9 @@ try {
 	assert.match(readFileSync(join(await build("//proto:go"), "greet/v1/greet.pb.go"), "utf8"), /^\/\/ \tprotoc-gen-go v1\.36\.11$/m);
 	assert.match(readFileSync(join(await build("//proto:connect-go"), "greet/v1/greetv1connect/greet.connect.go"), "utf8"), /"connectrpc\.com\/connect"$/m);
 	assert.match(readFileSync(join(await build("//proto:es"), "greet/v1/greet_pb.ts"), "utf8"), /protoc-gen-es v2\.17\.0 with parameter "target=ts"/);
+
+	// A generator is named after its tool, so `buf.build/grpc/go` is `go-grpc` and not a second `go`.
+	assert.match(readFileSync(join(await build("//proto:go-grpc"), "greet/v1/greet_grpc.pb.go"), "utf8"), /^\/\/ - protoc-gen-go-grpc v1\.5\.1$/m);
 
 	// An entry that cannot be built is a target that fails when requested and says why.
 	await assert.rejects(build("//proto:docs"), /`buf\.gen\.yaml` plugin `docs` cannot be built: no pinned generator matches `go run example\.com\/tools\/protoc-gen-docs@v1\.2\.3`/);
