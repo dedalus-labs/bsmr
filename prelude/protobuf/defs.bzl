@@ -102,7 +102,10 @@ proto_library = rule(
 
 def _proto_baseline_impl(ctx: AnalysisContext) -> list[Provider]:
     descriptor_set = ctx.actions.declare_output(ctx.label.name + ".binpb", has_content_based_path = True)
-    source = "{}/.git#ref={},subdir={}".format(ctx.attrs.repository, ctx.attrs.commit, ctx.attrs.directory)
+    source = "{}/.git#ref={}".format(ctx.attrs.repository, ctx.attrs.commit)
+    if ctx.attrs.directory:
+        # buf rejects an empty `subdir`, which is what a `buf.yaml` at the repository root has.
+        source += ",subdir=" + ctx.attrs.directory
 
     # buf reads the commit through the host `git`, so the action stays local and out of shared
     # caches. The commit names the content, so the action reruns only when the commit changes.
