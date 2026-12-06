@@ -69,6 +69,8 @@ pub(crate) struct GeneratedTree {
     pub(crate) label: String,
     /// Locates the directory in the module where `buf generate` would write the output.
     pub(crate) out: PathBuf,
+    /// Locates the materialized output, whose content keys the module's graph.
+    pub(crate) directory: PathBuf,
     /// Maps each generated file, relative to `out`, to its materialized path.
     pub(crate) files: BTreeMap<String, PathBuf>,
 }

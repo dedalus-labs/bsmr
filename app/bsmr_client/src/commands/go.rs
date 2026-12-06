@@ -37,11 +37,13 @@ use bsmr_common::go_modules::inputs_fingerprint;
 use bsmr_common::go_modules::trees_digest;
 use bsmr_common::native_toolchains::enclosing_go_module;
 use bsmr_common::native_toolchains::go_sdk_metadata_directory;
+use bsmr_core::bsmr_env;
 use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use bsmr_fs::paths::file_name::FileName;
 
+use crate::commands::go_generated;
 use crate::commands::go_graph::ExternalModuleContext;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_manifest::SharedGraph;
@@ -289,7 +291,15 @@ async fn sync_module(
         .replace(std::path::MAIN_SEPARATOR, "/");
     let state_dir = go_manifests_directory(project_root.root())?;
     let fingerprint = inputs_fingerprint(&root)?;
-    let settings = graph_settings(&go, lock.version(), &cell_name, &scope, tags, cgo, target)?;
+    let generated =
+        go_generated::materialize(&root, &cell_root, &cell_name, config_args, ctx.isolation())?;
+    let mut settings = graph_settings(&go, lock.version(), &cell_name, &scope, tags, cgo, target)?;
+    if !generated.is_empty() {
+        // Generated files are outside the module tree, so the graph's key names their content.
+        let directories = generated.iter().map(|tree| tree.directory.clone());
+        let digest = trees_digest(&directories.collect::<Vec<_>>(), &buildfile)?;
+        settings.push_str(&format!("\ngenerated={digest}"));
+    }
     let shared = shared_graph_path(&graph_digest(&root, &settings, &buildfile)?)?;
     if mode == SyncMode::Write
         && let Some(graph) = load_shared_graph(&shared)?
@@ -340,6 +350,7 @@ async fn sync_module(
             vendored,
             scratch.path(),
             &gomodcache,
+            go_generated::write_overlay(&generated, scratch.path())?.as_deref(),
         )?
     };
     let ext_ctx = verified.as_ref().map(|c| ExternalModuleContext {
@@ -347,8 +358,14 @@ async fn sync_module(
         go_sum: &c.go_sum,
         zip_urls: &c.zip_urls,
     });
-    let graph =
-        GoGraph::from_go_list_with_modules(&output, &cell_root, "", ext_ctx.as_ref(), &scope, &[])?;
+    let graph = GoGraph::from_go_list_with_modules(
+        &output,
+        &cell_root,
+        "",
+        ext_ctx.as_ref(),
+        &scope,
+        &generated,
+    )?;
     refuse_in_tree_manifests(&cell_root, &buildfile, &graph)?;
     let rendered = render_manifests(&cell_name, &graph, tags, cgo, target)?;
     let report = sync_manifests(
@@ -478,6 +495,11 @@ pub(crate) async fn ensure_synced_for_patterns(
             .iter()
             .all(|p| p.starts_with("toolchains//") || p.starts_with("prelude//"))
     {
+        return Ok(());
+    }
+    // Synchronization builds generator targets through a child build, which must not start
+    // the synchronization that is waiting for it.
+    if bsmr_env!("BSMR_GO_SYNC_NESTED", bool, applicability = internal)? {
         return Ok(());
     }
     // Commands invoked outside a Bessemer project root have no checkout state to sync.
@@ -685,9 +707,13 @@ fn run_go_list(
     vendored: bool,
     scratch: &Path,
     gomodcache: &Path,
+    overlay: Option<&Path>,
 ) -> Result<Vec<u8>, GoCommandError> {
     let mut process = Command::new(go);
     process.args(["list", "-deps", "-json", "-test"]);
+    if let Some(overlay) = overlay {
+        process.arg("-overlay").arg(overlay);
+    }
     process.arg(if vendored {
         "-mod=vendor"
     } else {
@@ -953,6 +979,16 @@ pub(super) enum GoCommandError {
         "Go toolchain target `toolchains//:go_sdk_archive` is not defined in the active project root; run `bsmr init` in this Go module directory or configure the Go toolchain in the root `.bsmr` project"
     )]
     MissingToolchainTarget,
+    #[error("failed to build the generated Go sources ({status}): {stderr}")]
+    GeneratedBuild { status: ExitStatus, stderr: String },
+    #[error(
+        "generator targets `{first}` and `{second}` both write `{path:?}`; give one of them another `out` in `buf.gen.yaml`"
+    )]
+    GeneratedConflict {
+        path: PathBuf,
+        first: String,
+        second: String,
+    },
     #[error("failed to materialize the locked Go SDK ({status}): {stderr}")]
     SdkBuild { status: ExitStatus, stderr: String },
     #[error("Bessemer emitted no unique output for `toolchains//:go_sdk_archive`")]
