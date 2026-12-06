@@ -25,6 +25,7 @@ use serde::Serialize;
 
 use crate::commands::go::GoTarget;
 use crate::commands::go_graph::ExternalGoModule;
+use crate::commands::go_graph::ExternalGoPackage;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_graph::GoPackage;
 
@@ -240,36 +241,48 @@ fn render_external_module_manifest(
     render_scalar(&mut out, "url", &module.url)?;
     render_dict(&mut out, "files", &module.files)?;
     out.push_str(")\n");
-    for pkg in &module.packages {
+    render_virtual_packages(&mut out, &module.packages, build_tags, cgo_enabled, target)?;
+    Ok(out)
+}
+
+/// Renders the Go rules of one virtual manifest, whose sources are `:module` sub-targets.
+fn render_virtual_packages(
+    out: &mut String,
+    packages: &[ExternalGoPackage],
+    build_tags: &[String],
+    cgo_enabled: bool,
+    target: GoTarget,
+) -> Result<(), GoManifestError> {
+    for pkg in packages {
         out.push_str(if pkg.is_main {
             "\ngo_binary(\n"
         } else {
             "\ngo_library(\n"
         });
-        render_scalar(&mut out, "name", &pkg.target_name)?;
-        render_scalar(&mut out, "package_name", &pkg.import_path)?;
-        render_scalar(&mut out, "package_root", &pkg.package_root)?;
-        render_list(&mut out, "srcs", &pkg.srcs)?;
-        render_list(&mut out, "embed_srcs", &pkg.embed_srcs)?;
+        render_scalar(out, "name", &pkg.target_name)?;
+        render_scalar(out, "package_name", &pkg.import_path)?;
+        render_scalar(out, "package_root", &pkg.package_root)?;
+        render_list(out, "srcs", &pkg.srcs)?;
+        render_list(out, "embed_srcs", &pkg.embed_srcs)?;
         if cgo_enabled {
-            render_scalar(&mut out, "header_namespace", "")?;
+            render_scalar(out, "header_namespace", "")?;
         }
         if pkg.is_main {
-            render_list(&mut out, "build_tags", build_tags)?;
+            render_list(out, "build_tags", build_tags)?;
         }
-        render_list(&mut out, "modules", &pkg.modules)?;
-        render_list(&mut out, "deps", &pkg.dependencies)?;
+        render_list(out, "modules", &pkg.modules)?;
+        render_list(out, "deps", &pkg.dependencies)?;
         let cgo_attr = if pkg.is_main {
             "cgo_enabled"
         } else {
             "override_cgo_enabled"
         };
-        render_bool(&mut out, cgo_attr, cgo_enabled);
-        render_list(&mut out, "visibility", &["PUBLIC".to_owned()])?;
-        render_list(&mut out, "target_compatible_with", &target.constraints())?;
+        render_bool(out, cgo_attr, cgo_enabled);
+        render_list(out, "visibility", &["PUBLIC".to_owned()])?;
+        render_list(out, "target_compatible_with", &target.constraints())?;
         out.push_str(")\n");
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Validates previously synced state-root manifests without mutating disk.
