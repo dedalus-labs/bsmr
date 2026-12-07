@@ -579,7 +579,7 @@ async fn test(
             None,
             None,
             None,
-            "",
+            None,
         )?
     } else {
         None

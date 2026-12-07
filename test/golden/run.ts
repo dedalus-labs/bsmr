@@ -366,23 +366,35 @@ async function stepDepsCreateLock(): Promise<void> {
 		await run("git", [...git, "commit", "-q", "-m", "init"], kernel);
 		await run("git", ["tag", "v7.2.0"], kernel);
 		await run("git", ["clone", "-q", "--bare", kernel, remote], workRoot);
-		const sourceCommit = "1".repeat(40);
-		const digest = `sha256:${"1".repeat(64)}`;
 		writeFiles(dir, {
 			"bsmr.toml": `version = "0.1.0"\n\n[deps]\nkernel = { git = "file://${remote}", version = "^7" }\n`,
-			"artifacts.json": JSON.stringify([
-				{ target: "api", digest, image: `registry.example.com/app@${digest}` },
-			]),
+			"ok.bzl":
+				'def _impl(ctx):\n    out = ctx.actions.write("ok.txt", "ok\\n")\n    return [DefaultInfo(default_output = out)]\nok_rule = rule(impl = _impl, attrs = {})\n',
+			"BUILD.bsmr": 'load(":ok.bzl", "ok_rule")\nok_rule(name = "ok")\n',
 		});
 		await bsmr(dir, "deps", "update", "--json");
 		assert.ok(existsSync(join(dir, "bsmr.lock")), "deps update must create bsmr.lock when none exists");
 		const verified = JSON.parse((await bsmr(dir, "deps", "verify", "--json")).stdout) as { lock_digest?: string };
 		assert.ok(verified.lock_digest, "deps verify must report lock_digest");
+		await run("git", ["init", "-q"], dir);
+		await run("git", ["add", "-A"], dir);
+		await run("git", [...git, "commit", "-q", "-m", "init"], dir);
+		const sourceCommit = (await run("git", ["rev-parse", "HEAD"], dir)).stdout.trim();
+		const receiptPath = join(workRoot, "deps-receipt.json");
 		await bsmr(
-			dir, "deps", "receipt", "create", "--artifacts", "artifacts.json", "--source-commit", sourceCommit,
-			"--builder", "golden-ci", "--workflow", "golden", "--output", "receipt.json",
+			dir,
+			"build",
+			"--receipt",
+			receiptPath,
+			"--receipt-builder",
+			"golden-ci",
+			"--receipt-workflow",
+			"golden",
+			"--receipt-run-attempt",
+			"1",
+			"//:ok",
 		);
-		const receipt = JSON.parse((await bsmr(dir, "deps", "receipt", "verify", "receipt.json", "--json")).stdout) as {
+		const receipt = JSON.parse((await bsmr(dir, "deps", "receipt", "verify", receiptPath, "--json")).stdout) as {
 			source_commit?: string;
 		};
 		assert.equal(receipt.source_commit, sourceCommit);

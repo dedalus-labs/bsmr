@@ -17,6 +17,7 @@
 use std::io::Write;
 
 use async_trait::async_trait;
+use bsmr_cli_proto::BuildReceiptOptions;
 use bsmr_cli_proto::BuildRequest;
 use bsmr_cli_proto::BuildTarget;
 use bsmr_cli_proto::build_request::BuildProviders;
@@ -61,9 +62,25 @@ mod out;
     long_about = "Build a package and its dependencies. Run from your project root.\n\nExamples:\n\n    bsmr build apps/api\n    bsmr build apps/api --show-output\n\nUse the package directory or an explicit target pattern.\nProject requirements: https://oss.dedaluslabs.ai/bsmr/getting_started/quickstart/"
 )]
 pub struct BuildCommand {
-    /// Capture an experimental file-only dependency lock without replacing an existing file.
+    /// Write an immutable receipt (`bsmr.receipt`) without replacing an existing file.
     #[clap(long, value_name = "PATH", value_parser = clap::builder::NonEmptyStringValueParser::new(), conflicts_with_all = ["build_report", "streaming_build_report"])]
-    snapshot: Option<String>,
+    receipt: Option<String>,
+
+    /// Builder principal or runner identity recorded in `--receipt` provenance.
+    #[clap(long, value_name = "IDENTITY", value_parser = clap::builder::NonEmptyStringValueParser::new(), requires = "receipt")]
+    receipt_builder: Option<String>,
+
+    /// Workflow name or identifier recorded in `--receipt` provenance.
+    #[clap(long, value_name = "WORKFLOW", value_parser = clap::builder::NonEmptyStringValueParser::new(), requires = "receipt")]
+    receipt_workflow: Option<String>,
+
+    /// 1-based execution run attempt recorded in `--receipt` provenance.
+    #[clap(long, value_name = "ATTEMPT", requires = "receipt")]
+    receipt_run_attempt: Option<u64>,
+
+    /// Optional URL linking to the build execution log recorded in `--receipt` provenance.
+    #[clap(long, value_name = "URL", value_parser = clap::builder::NonEmptyStringValueParser::new(), requires = "receipt")]
+    receipt_build_url: Option<String>,
 
     #[clap(flatten)]
     show_output: CommonOutputOptions,
@@ -173,6 +190,75 @@ impl BuildCommand {
         }
         build_providers::Action::Skip
     }
+
+    /// Validates client-side receipt options and required provenance flags.
+    fn receipt_options(&self) -> bsmr_error::Result<Option<BuildReceiptOptions>> {
+        let Some(output_filename) = self.receipt.clone() else {
+            return Ok(None);
+        };
+        if matches!(
+            self.materializations,
+            Some(FinalArtifactMaterializations::None)
+        ) {
+            return Err(BuildReceiptOptionsError::MaterializationsNone.into());
+        }
+        let builder_identity = self
+            .receipt_builder
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or(BuildReceiptOptionsError::MissingProvenance {
+                flag: "--receipt-builder",
+            })?
+            .to_owned();
+        let workflow = self
+            .receipt_workflow
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or(BuildReceiptOptionsError::MissingProvenance {
+                flag: "--receipt-workflow",
+            })?
+            .to_owned();
+        let run_attempt =
+            self.receipt_run_attempt
+                .ok_or(BuildReceiptOptionsError::MissingProvenance {
+                    flag: "--receipt-run-attempt",
+                })?;
+        if run_attempt == 0 {
+            return Err(BuildReceiptOptionsError::InvalidRunAttempt {
+                attempt: run_attempt,
+            }
+            .into());
+        }
+        let build_url = self
+            .receipt_build_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned);
+        Ok(Some(BuildReceiptOptions {
+            output_filename,
+            builder_identity,
+            workflow,
+            run_attempt,
+            build_url,
+        }))
+    }
+}
+
+#[derive(Debug, bsmr_error::Error)]
+#[bsmr(tag = Input)]
+enum BuildReceiptOptionsError {
+    #[error(
+        "`--receipt` requires materialized final artifacts and cannot be combined with \
+         `--materializations none`"
+    )]
+    MaterializationsNone,
+    #[error("`--receipt` requires `{flag}`")]
+    MissingProvenance { flag: &'static str },
+    #[error("`--receipt-run-attempt` must be >= 1, got {attempt}")]
+    InvalidRunAttempt { attempt: u64 },
 }
 
 #[derive(Debug, Clone, Dupe, clap::ValueEnum)]
@@ -247,6 +333,7 @@ impl StreamingCommand for BuildCommand {
         )
         .await?;
         let context = ctx.client_context(matches, &self)?;
+        let receipt_options = self.receipt_options()?;
 
         let result = bsmrd
             .with_flushing()
@@ -271,7 +358,7 @@ impl StreamingCommand for BuildCommand {
                     target_universe: self.target_cfg.target_universe,
                     timeout: self.timeout_options.overall_timeout()?,
                     run_args_missing_separator: false,
-                    snapshot_filename: self.snapshot.clone().unwrap_or_default(),
+                    receipt_options,
                 },
                 events_ctx,
                 ctx.console_interaction_stream(&self.common_opts.console_opts),
