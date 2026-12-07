@@ -11,8 +11,6 @@ use std::path::PathBuf;
 
 use bsmr_common::dependency_set::ActionEvidence;
 use bsmr_common::dependency_set::BuilderProvenance;
-use bsmr_common::dependency_set::DEPENDENCY_LOCK_FILE;
-use bsmr_common::dependency_set::DependencyLock;
 use bsmr_common::dependency_set::DependencySetError;
 use bsmr_common::dependency_set::Receipt;
 use bsmr_common::dependency_set::ReceiptArtifact;
@@ -105,7 +103,7 @@ impl DepsReceiptCommand {
 
 /// Runs `bsmr deps receipt create`.
 fn run_receipt_create(root: &Path, cmd: DepsReceiptCreateCommand) -> bsmr_error::Result<()> {
-    let lock = DependencyLock::read(&root.join(DEPENDENCY_LOCK_FILE))?;
+    let lock = super::read_lock_for_verify(root)?;
     let resolution = verify(root, &lock)?;
 
     let artifacts_path = root.join(&cmd.artifacts);

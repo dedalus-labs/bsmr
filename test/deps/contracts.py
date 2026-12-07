@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # ===----------------------------------------------------------------------===
 
-"""Verify directional interface contracts, ratchets, missing providers, and manifest validation."""
+"""Verify directional interface contracts, ratchets, missing providers, and receipts."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -13,6 +14,10 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
+
+SOURCE_COMMIT = "1" * 40
+DIGEST_A = "sha256:" + "a" * 64
+DIGEST_B = "sha256:" + "b" * 64
 
 
 class BaselineJson(TypedDict, total=False):
@@ -27,6 +32,39 @@ class VerifyJson(TypedDict, total=False):
     """Serialized subset of `bsmr deps verify --json` checked by contract tests."""
 
     baseline: BaselineJson
+
+
+class WindowJson(TypedDict, total=False):
+    """Serialized inclusive provider window."""
+
+    min: int
+    max: int
+    ratchet: bool
+
+
+class ArtifactJson(TypedDict, total=False):
+    """Serialized artifact entry in a receipt."""
+
+    target: str
+    component: str
+    digest: str
+    provides: dict[str, WindowJson]
+    requires: dict[str, int]
+
+
+class ReceiptJson(TypedDict):
+    """Serialized receipt fields checked by this qualification suite."""
+
+    format: str
+    artifacts: list[ArtifactJson]
+
+
+class VerifiedReceiptJson(TypedDict):
+    """Serialized output of `bsmr deps receipt verify --json`."""
+
+    receipt_digest: str
+    source_commit: str
+    artifacts: list[ArtifactJson]
 
 
 @dataclass(frozen=True)
@@ -266,6 +304,90 @@ def verify_ratchet_git_failures(*, binary: str, workspace: Path, env: dict[str, 
         assert token in bare.stderr, bare.stderr
 
 
+def verify_receipt(*, runner: ContractRunner) -> None:
+    """Verify receipt format, digest tag, missing provider rejection, and tamper failure."""
+    manifest = runner.root / "bsmr.toml"
+    manifest.write_text(valid_manifest(required=3))
+    artifacts_path = runner.root / "artifacts.json"
+    artifacts_path.write_text(
+        json.dumps(
+            [
+                {"target": "svc-a", "digest": DIGEST_A},
+                {"target": "svc-b", "digest": DIGEST_B},
+            ]
+        )
+    )
+    receipt_path = runner.root / "receipt.json"
+    runner.run(
+        "deps",
+        "receipt",
+        "create",
+        "--artifacts",
+        str(artifacts_path),
+        "--source-commit",
+        SOURCE_COMMIT,
+        "--builder",
+        "ci-runner",
+        "--workflow",
+        "build",
+        "--output",
+        str(receipt_path),
+    )
+
+    receipt: ReceiptJson = json.loads(receipt_path.read_text())
+    assert "schema" not in receipt, receipt
+    assert receipt["format"] == "bsmr.receipt", receipt
+    by_target = {entry["target"]: entry for entry in receipt["artifacts"]}
+    assert by_target["svc-a"]["provides"] == {"example.v1": {"min": 2, "max": 3}}, by_target[
+        "svc-a"
+    ]
+    assert "requires" not in by_target["svc-a"], by_target["svc-a"]
+    assert by_target["svc-b"]["requires"] == {"example.v1": 3}, by_target["svc-b"]
+    assert "provides" not in by_target["svc-b"], by_target["svc-b"]
+    verified: VerifiedReceiptJson = json.loads(
+        runner.run("deps", "receipt", "verify", str(receipt_path), "--json").stdout
+    )
+    compact = json.dumps(receipt, separators=(",", ":")).encode()
+    expected_digest = "sha256:" + hashlib.sha256(b"bsmr.receipt\0" + compact).hexdigest()
+    assert verified["receipt_digest"] == expected_digest, verified
+
+    bad_format = dict(receipt)
+    bad_format["format"] = "other.document"
+    bad_format_path = runner.root / "receipt-bad-format.json"
+    bad_format_path.write_text(json.dumps(bad_format))
+    rejected = runner.run("deps", "receipt", "verify", str(bad_format_path), expect_ok=False)
+    assert "bsmr reads only `bsmr.receipt`." in rejected.stderr, rejected.stderr
+
+    partial_artifacts = runner.root / "partial-artifacts.json"
+    partial_artifacts.write_text(json.dumps([{"target": "svc-b", "digest": DIGEST_B}]))
+    partial_err = runner.run(
+        "deps",
+        "receipt",
+        "create",
+        "--artifacts",
+        str(partial_artifacts),
+        "--source-commit",
+        SOURCE_COMMIT,
+        "--builder",
+        "ci-runner",
+        "--workflow",
+        "build",
+        expect_ok=False,
+    )
+    for token in ("svc-b", "example.v1", "no component provides"):
+        assert token in partial_err.stderr, partial_err.stderr
+
+    tampered = json.loads(receipt_path.read_text())
+    for entry in tampered["artifacts"]:
+        if entry["target"] == "svc-b":
+            entry["requires"]["example.v1"] = 4
+    tampered_path = runner.root / "receipt-tampered.json"
+    tampered_path.write_text(json.dumps(tampered))
+    tampered_err = runner.run("deps", "receipt", "verify", str(tampered_path), expect_ok=False)
+    for token in ("svc-a", "svc-b", "example.v1", "2..=3", "4"):
+        assert token in tampered_err.stderr, tampered_err.stderr
+
+
 def verify_invalid_manifests(*, runner: ContractRunner) -> None:
     """Verify manifest validation rejects inverted windows, bad names, self-requires, duplicates."""
     manifest = runner.root / "bsmr.toml"
@@ -310,6 +432,7 @@ def run_contract_tests(*, binary: str, workspace: Path, env: dict[str, str]) -> 
     project.mkdir()
     runner = ContractRunner(binary=binary, root=project, env=env)
     verify_directional_window_and_miss(runner=runner)
+    verify_receipt(runner=runner)
     verify_ratchet_monotonicity(binary=binary, workspace=workspace, env=env)
     verify_invalid_manifests(runner=runner)
 
@@ -321,7 +444,7 @@ def main() -> None:
         workspace = Path(temporary)
         env = dict(os.environ, BSMR_LOCAL_CACHE_DIR=str(workspace / "cache"))
         run_contract_tests(binary=binary, workspace=workspace, env=env)
-        print("PASS: directional contracts, ratchets, missing provider")
+        print("PASS: directional contracts, ratchets, missing provider, receipt")
 
 
 if __name__ == "__main__":
