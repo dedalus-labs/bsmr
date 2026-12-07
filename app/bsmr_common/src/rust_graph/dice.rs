@@ -768,15 +768,25 @@ impl Key for RustPlanKey {
         )
         .entrypoints(ctx, &root, &metadata)
         .await?;
-        let packages = self
-            .0
-            .iter()
-            .map(|entry| catalog::package_name(&metadata, &root, &entry.entry))
-            .collect::<Result<Vec<_>, _>>()?;
+        let (mut packages, mut planner_entries) = (Vec::with_capacity(self.0.len()), Vec::new());
+        for request in &self.0 {
+            let (package, target) = catalog::resolve_entry(&metadata, &root, &request.entry)?;
+            packages.push(package);
+            planner_entries.push(Requested {
+                entry: Entry {
+                    target,
+                    ..request.entry.clone()
+                },
+                origin: request.origin,
+            });
+        }
         let cell = first.package.cell_name();
-        let selection = Selection::read(ctx, cell, first.mode).await?;
+        let mut selection = Selection::read(ctx, cell, first.mode).await?;
+        if let Some(explicit) = &first.selection {
+            selection = selection.with_override(explicit);
+        }
         let bytes = Planner::new(&workspace_root, workspace_rel, &toolchain, selection)
-            .resolve(&self.0, &packages)
+            .resolve(&planner_entries, &packages)
             .await?;
         let graph = super::units::Graph::parse(&bytes)?;
         let roots = graph
@@ -786,12 +796,12 @@ impl Key for RustPlanKey {
                 let unit = &graph.units[*index];
                 self.0
                     .iter()
-                    .zip(&packages)
-                    .find(|(request, package)| {
+                    .zip(packages.iter().zip(&planner_entries))
+                    .find(|(_, (package, resolved))| {
                         **package == unit.package_name
-                            && request.entry.target.name() == unit.target.name
-                            && (unit.target.kind == [request.entry.target.kind()]
-                                || (request.entry.target.kind() == "lib"
+                            && resolved.entry.target.name() == unit.target.name
+                            && (unit.target.kind == [resolved.entry.target.kind()]
+                                || (resolved.entry.target.kind() == "lib"
                                     && super::libraries::is_library(&unit.target.kind)))
                     })
                     .map(|(request, _)| request.entry.clone())
@@ -818,14 +828,65 @@ impl Key for RustPlanKey {
         } else {
             super::configured::CodeExecution::CompilerOnly
         };
-        let source = super::configured::render(
+        let mut starlark_sources = BTreeMap::new();
+        for unit in &graph.units {
+            if !matches!(
+                unit.source.artifact,
+                super::units::SourceArtifact::Workspace
+            ) {
+                continue;
+            }
+            let rel = unit
+                .source
+                .root
+                .strip_prefix(&root)
+                .map_err(|_| super::RustGraphError::Outside(unit.source.root.clone()))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if starlark_sources.contains_key(&rel) {
+                continue;
+            }
+            let pkg = PackageLabel::new(cell, &CellRelativePathBuf::try_from(rel.clone())?)?;
+            let listing = DicePackageListingResolver(ctx)
+                .resolve_package_listing(pkg)
+                .await?;
+            if listing.build_source() != crate::package_listing::PackageBuildSource::Native {
+                let target = format!("{cell}//{rel}:__bsmr_checkout_sources");
+                starlark_sources.insert(rel, target);
+            }
+        }
+        let workspace_pkg = PackageLabel::new(
+            cell,
+            &CellRelativePathBuf::try_from(workspace_rel.to_owned())?,
+        )?;
+        let workspace_listing = DicePackageListingResolver(ctx)
+            .resolve_package_listing(workspace_pkg)
+            .await?;
+        let (mut prefix, toolchain_label) = if workspace_listing.build_source()
+            == crate::package_listing::PackageBuildSource::Native
+        {
+            (
+                String::new(),
+                format!("{cell}//{workspace_rel}:__bsmr_rust"),
+            )
+        } else {
+            let mut local = toolchain.rules().to_owned();
+            local.push_str(&super::checkout::render(ctx, workspace_pkg).await?);
+            (local, ":__bsmr_rust".to_owned())
+        };
+        let rendered = super::configured::render(
             &bytes,
             &workspace_root,
             &root,
-            &format!("{cell}//{workspace_rel}:__bsmr_rust"),
+            &toolchain_label,
+            &starlark_sources,
             execution,
         )?;
-        Ok(Arc::new(Plan { roots, source }))
+        prefix.push_str(&rendered);
+        Ok(Arc::new(Plan {
+            roots,
+            source: prefix,
+        }))
     }
 
     /// Reuse only successful byte-identical compilation definitions.
@@ -915,20 +976,27 @@ pub async fn plan_file(
     let workspace_rel = captured
         .workspace_root(package_rel)?
         .unwrap_or_else(|| package_rel.to_owned());
-    let selected = ctx
-        .compute(&CargoRoots(
-            entry.package.cell_name(),
-            entry.mode,
-            workspace_rel.clone(),
-        ))
-        .await??;
-    let requests = if selected.iter().any(|request| request.entry == *entry) {
-        selected.as_ref().clone()
-    } else {
+    let requests = if entry.selection.is_some() {
         vec![Requested {
             entry: entry.clone(),
             origin: Origin::Explicit,
         }]
+    } else {
+        let selected = ctx
+            .compute(&CargoRoots(
+                entry.package.cell_name(),
+                entry.mode,
+                workspace_rel.clone(),
+            ))
+            .await??;
+        if selected.iter().any(|request| request.entry == *entry) {
+            selected.as_ref().clone()
+        } else {
+            vec![Requested {
+                entry: entry.clone(),
+                origin: Origin::Explicit,
+            }]
+        }
     };
     let plan = ctx.compute(&RustPlanKey(requests, workspace_rel)).await??;
     if !plan.roots.contains(entry) {

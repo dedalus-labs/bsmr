@@ -117,7 +117,7 @@ impl<'a> Planner<'a> {
                 let entry = &request.entry;
                 let kind = match entry.target {
                     Target::Lib(_) => "library",
-                    Target::Bin(_) => "binary",
+                    Target::Bin(_) | Target::DefaultBin => "binary",
                     Target::Test(_) => "integration-test",
                 };
                 json!({"package": package, "kind": kind, "name": entry.target.name(), "origin": request.origin})
