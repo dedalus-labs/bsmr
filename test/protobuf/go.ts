@@ -29,9 +29,10 @@ const files: Record<string, string> = {
 		'proto_library(name = "greet", srcs = ["greet/v1/greet.proto"], deps = [":mood"])',
 		'go_proto(name = "go", protos = [":greet", ":mood"], opts = ["paths=source_relative"])',
 		'go_proto(name = "go_import_paths", protos = [":greet"])',
-		'connect_go_proto(name = "connect", protos = [":greet"], opts = ["paths=source_relative"])',
+		'connect_go_proto(name = "connect", protos = [":greet"], opts = ["paths=source_relative"], plugin = "toolchains//:protoc-gen-connect-go-2.0.2")',
+		'connect_go_proto(name = "connect_unselected", protos = [":greet"])',
 		'connect_go_proto(name = "connect_v1", protos = [":greet"], opts = ["paths=source_relative"], plugin = "toolchains//:protoc-gen-connect-go-1.21.1")',
-		'connect_go_proto(name = "connect_without_services", protos = [":mood"])',
+		'connect_go_proto(name = "connect_without_services", protos = [":mood"], plugin = "toolchains//:protoc-gen-connect-go-2.0.2")',
 		"",
 	].join("\n"),
 	"greet/v1/greet.proto": service,
@@ -70,7 +71,8 @@ try {
 	assert.ok(existsSync(join(imported.path, "example.com/gen/greet/v1/greet.pb.go")));
 	assert.ok(!existsSync(join(imported.path, "example.com/gen/greet/v1/mood.pb.go")));
 
-	// Connect code comes from the pinned default, or from another pinned release by label.
+	// Connect code comes from a named release. Its majors generate incompatible code, so none is the default.
+	await assert.rejects(build("//:connect_unselected"), /protoc-gen-connect-go has no default version, because its pinned releases \["1\.21\.1", "2\.0\.2"\] generate incompatible code/);
 	const connect = await build("//:connect");
 	assert.match(readFileSync(join(connect.path, "greet/v1/greetv1connect/greet.connect.go"), "utf8"), /connect "connectrpc\.com\/connect\/v2"[^]*func NewGreetServiceClient\(/);
 	const previous = await build("//:connect_v1");
