@@ -36,12 +36,16 @@ pub(super) struct Source {
 
 impl<'a> Sources<'a> {
     /// Share source acquisition across differently configured units of the same package.
-    pub fn render(graph: &'a Graph, checkout: &str) -> Result<Self, RustGraphError> {
+    pub fn render(
+        graph: &'a Graph,
+        cell_root: &Path,
+        checkout: &str,
+    ) -> Result<Self, RustGraphError> {
         let boundaries = graph
             .workspace_packages
             .iter()
             .map(|path| {
-                path.strip_prefix(&graph.workspace_root)
+                path.strip_prefix(cell_root)
                     .map(|path| path.to_string_lossy().replace('\\', "/"))
                     .map_err(|_| RustGraphError::Outside(path.clone()))
             })
@@ -60,7 +64,7 @@ impl<'a> Sources<'a> {
                     let package = unit
                         .source
                         .root
-                        .strip_prefix(&graph.workspace_root)
+                        .strip_prefix(cell_root)
                         .map_err(|_| RustGraphError::Outside(unit.source.root.clone()))?;
                     sources.rules.push_str(&format!(
                         "load(\"@prelude//rust:checkout.bzl\", \"cargo_source\")\n\
@@ -108,7 +112,7 @@ pub(super) struct CrateLayout {
 
 impl CrateLayout {
     /// Locate compiler sources inside the tracked package that owns them.
-    pub fn new(unit: &Unit, workspace: &Path, index: usize) -> Result<CrateLayout, RustGraphError> {
+    pub fn new(unit: &Unit, cell_root: &Path, index: usize) -> Result<CrateLayout, RustGraphError> {
         let source = unit
             .target
             .src_path
@@ -127,7 +131,7 @@ impl CrateLayout {
             SourceArtifact::Workspace => unit
                 .source
                 .root
-                .strip_prefix(workspace)
+                .strip_prefix(cell_root)
                 .map_err(|_| RustGraphError::Outside(unit.source.root.clone()))?,
             SourceArtifact::Archive { package, .. } => Path::new(package),
         };

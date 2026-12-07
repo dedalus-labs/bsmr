@@ -114,12 +114,12 @@ pub(crate) fn validate(flags: &[String], phase: Phase) -> Result<()> {
             } else {
                 codegen
             };
-            let key = codegen
-                .split('=')
-                .next()
-                .expect("split returns the first component");
+            let (key, value) = codegen
+                .split_once('=')
+                .map_or((codegen, None), |(key, value)| (key, Some(value)));
             if SCALAR_CODEGEN.contains(&key)
                 || key == "link-arg"
+                || (key == "target-cpu" && value.is_some_and(|v| !v.is_empty() && v != "native"))
                 || (phase == Phase::Probe && PROBE_CODEGEN.contains(&key))
             {
                 continue;

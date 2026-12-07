@@ -32,7 +32,13 @@ pub(crate) fn archive(
     let mut temporary = tempfile::NamedTempFile::new_in(&directory)?;
     let encoder = GzEncoder::new(temporary.as_file_mut(), Compression::fast());
     let mut archive = tar::Builder::new(encoder);
-    append(&mut archive, repository, tree, Path::new("source"))?;
+    append(
+        &mut archive,
+        repository,
+        tree,
+        Path::new("source"),
+        Path::new("source"),
+    )?;
     archive.into_inner()?.finish()?;
     temporary.as_file_mut().rewind()?;
     let mut hash = Sha256::new();
@@ -52,11 +58,12 @@ pub(crate) fn archive(
     })
 }
 
-/// Preserve executable bits and symlinks while refusing unowned submodule contents.
+/// Preserve executable bits, symlinks, and locked submodule commit trees.
 fn append<W: std::io::Write>(
     archive: &mut tar::Builder<W>,
     repository: &Repository,
     tree: &Tree<'_>,
+    repo_prefix: &Path,
     prefix: &Path,
 ) -> Result<()> {
     for entry in tree {
@@ -67,6 +74,7 @@ fn append<W: std::io::Write>(
                     archive,
                     repository,
                     &repository.find_tree(entry.id())?,
+                    repo_prefix,
                     &path,
                 )?;
             }
@@ -93,8 +101,35 @@ fn append<W: std::io::Write>(
                     archive.append_data(&mut header, &path, blob.content())?;
                 }
             }
+            Some(ObjectType::Commit) => {
+                let workdir = repository
+                    .workdir()
+                    .context("Git source has no worktree")?
+                    .canonicalize()?;
+                let rel = path.strip_prefix(repo_prefix)?;
+                let sub_dir = workdir.join(rel).canonicalize()?;
+                ensure!(
+                    sub_dir.starts_with(&workdir),
+                    "Git submodule escapes owned checkout: {}",
+                    path.display()
+                );
+                let sub_repo = Repository::open(&sub_dir).with_context(|| {
+                    format!(
+                        "Git source contains an uninitialized submodule: {}",
+                        path.display()
+                    )
+                })?;
+                let sub_commit = sub_repo.find_commit(entry.id()).with_context(|| {
+                    format!(
+                        "Git submodule `{}` is missing locked commit {}",
+                        path.display(),
+                        entry.id()
+                    )
+                })?;
+                append(archive, &sub_repo, &sub_commit.tree()?, &path, &path)?;
+            }
             _ => anyhow::bail!(
-                "Git source contains an unsupported submodule: {}",
+                "Git source contains an unsupported entry: {}",
                 path.display()
             ),
         }

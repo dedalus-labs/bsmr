@@ -252,7 +252,8 @@ pub(super) struct PreparedBuildFile {
     /// Loaded `.bzl` module dependencies imported by the AST.
     pub(super) deps: ModuleDeps,
     /// Pinned Rust toolchain channel if native Cargo import was skipped for this package.
-    pub(super) missing_rust_toolchain: Option<String>,
+    /// Deferred native Cargo import state recorded while evaluating this build file lazily.
+    pub(super) missing_rust_toolchain: Option<bsmr_common::rust_graph::dice::DeferredRustImport>,
 }
 
 impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
@@ -448,10 +449,8 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                                     );
                                 }
                             }
-                            bsmr_common::rust_graph::dice::RustBuildFile::MissingToolchain(
-                                channel,
-                            ) => {
-                                missing_rust_toolchain = Some(channel);
+                            bsmr_common::rust_graph::dice::RustBuildFile::Deferred(deferred) => {
+                                missing_rust_toolchain = Some(deferred);
                             }
                         }
                     }
