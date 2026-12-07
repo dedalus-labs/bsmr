@@ -90,9 +90,16 @@ try {
 	await assert.rejects(build("//proto:docs"), /`buf\.gen\.yaml` plugin `docs` cannot be built: no pinned generator matches `go run example\.com\/tools\/protoc-gen-docs@v1\.2\.3`/);
 	await assert.rejects(build("//proto:go-2"), /`buf\.gen\.yaml` plugin `go-2` cannot be built: `strategy` is not supported/);
 
+	// A Buf Schema Registry dependency fails the library and every output over it, and the package still loads.
+	writeFileSync(join(cwd, "proto/buf.yaml"), `${workspace}deps:\n  - buf.build/googleapis/googleapis\n`);
+	await run(binary, ["targets", "//proto:"], options);
+	for (const target of ["//proto:proto", "//proto:go"]) {
+		await assert.rejects(build(target), /`buf\.yaml` depends on `buf\.build\/googleapis\/googleapis` from the Buf Schema Registry/);
+	}
+	writeFileSync(join(cwd, "proto/buf.yaml"), workspace);
+
 	// Unsupported or invalid configuration fails at load time and names the file and the field.
 	await rejects("proto/buf.yaml", "version: v1\n", /`buf\.yaml` must declare `version: v2`; run `buf config migrate` to convert it/);
-	await rejects("proto/buf.yaml", `${workspace}deps:\n  - buf.build/googleapis/googleapis\n`, /`buf\.yaml` depends on `buf\.build\/googleapis\/googleapis` from the Buf Schema Registry/);
 	await rejects("proto/buf.yaml", `${workspace}    excludes:\n      - types/acme\n`, /`buf\.yaml` field `modules\[1\]\.excludes` is not supported/);
 	await rejects("proto/buf.yaml", "version: v2\nmodules:\n  - path: api\n  - path: api-next\n  - path: api/greet\n", /`buf\.yaml` modules `api` and `api\/greet` overlap/);
 	await rejects("proto/buf.gen.yaml", generators.replace("v1.36.11", "v1.0.0"), /protoc-gen-go 1\.0\.0 is not a pinned version; choose one of \["1\.36\.11", "1\.36\.12"\]/);
