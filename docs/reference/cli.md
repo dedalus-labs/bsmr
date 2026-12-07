@@ -1151,6 +1151,9 @@ Check `bsmr.lock` against the dependency checkouts on disk
 Common options are documented under [Global options](#global-options).
 
 ### Options:
+* `--against <REV>`
+    Git revision whose `bsmr.lock` supplies the ratchet floor (for example, `git merge-base HEAD origin/main`)
+
 * `--json`
     Print machine-readable JSON output
 
