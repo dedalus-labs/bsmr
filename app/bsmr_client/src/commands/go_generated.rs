@@ -202,7 +202,7 @@ pub(crate) fn materialize(
 }
 
 /// Names the generator targets that did not build beside a `go list` failure they may explain.
-pub(crate) fn explain(error: GoCommandError, unavailable: &[String]) -> GoCommandError {
+pub(super) fn explain(error: GoCommandError, unavailable: &[String]) -> GoCommandError {
     if unavailable.is_empty() {
         return error;
     }
