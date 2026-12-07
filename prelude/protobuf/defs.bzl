@@ -135,7 +135,10 @@ def _generate(ctx: AnalysisContext) -> Artifact:
     if not ctx.attrs.protos:
         fail("`protos` must name at least one `proto_library`")
     # An option that names a file reads it as an input, at the path the action sees.
-    files = [cmd_args(key, "=", file, delimiter = "") for key, file in ctx.attrs.option_files.items()]
+    option_files = dict(ctx.attrs.option_files)
+    for key, (name, content) in ctx.attrs.option_contents.items():
+        option_files[key] = ctx.actions.write("__{}_options__/{}/{}".format(ctx.label.name, key, name), content)
+    files = [cmd_args(key, "=", file, delimiter = "") for key, file in option_files.items()]
     plugin = {"local": ctx.attrs.plugin[RunInfo].args, "opt": ctx.attrs.opts + files, "out": "."}
     if ctx.attrs.strategy:
         plugin["strategy"] = ctx.attrs.strategy
@@ -165,6 +168,7 @@ def _generated_impl(ctx: AnalysisContext) -> list[Provider]:
 def _generator_attrs(plugin: str) -> dict:
     """Returns the attributes every generator rule shares, with `plugin` as its pinned default."""
     return {
+        "option_contents": attrs.dict(attrs.string(), attrs.tuple(attrs.string(), attrs.string()), default = {}, doc = "Options whose value is a file outside the package, keyed by option name, as the file's name and content."),
         "option_files": attrs.dict(attrs.string(), attrs.source(), default = {}, doc = "Options whose value is a file the generator reads, keyed by option name."),
         "opts": attrs.list(attrs.string(), default = [], doc = "Options passed to the generator, such as `paths=source_relative`."),
         "plugin": attrs.exec_dep(providers = [RunInfo], default = plugin, doc = "The executable that speaks the protoc plugin protocol."),

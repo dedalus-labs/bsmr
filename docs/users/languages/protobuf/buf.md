@@ -74,8 +74,10 @@ plugin.
 
 An entry may set `remote` or `local`, `out`, `opt`, `strategy` and `types`. An
 option whose value is a file in the `buf.yaml` directory, such as
-`base=openapi/base.yaml`, makes that file an input of the output. A file
-outside the directory is an error that names the option.
+`base=openapi/base.yaml`, makes that file an input of the output. So does a
+path that starts with `../`, such as `base=../openapi/base.yaml`. Paths are
+relative to `buf.gen.yaml`. A `../` path that names no file in the project is
+an error that names the option.
 
 An entry is a target that fails when you build it, with the reason, if its
 generator is not in the table or it sets another field. The other outputs of

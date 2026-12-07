@@ -69,9 +69,18 @@ try {
 	const rebuilt = JSON.parse(readFileSync(join(await build("//proto:connect-openapi"), "greet.openapi.json"), "utf8")) as { info: { title: string } };
 	assert.equal(rebuilt.info.title, "Store API");
 
-	// An option that names a file outside the buf.yaml directory fails that output and says where the file must be.
-	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators.replace("base=openapi/base.yaml", "base=../base.yaml"));
-	await assert.rejects(build("//proto:connect-openapi"), /option `base` names a file outside the `buf\.yaml` directory; move the file inside it/);
+	// A file outside the buf.yaml directory, named relative to buf.gen.yaml, is an input too.
+	mkdirSync(join(cwd, "shared"));
+	writeFileSync(join(cwd, "shared/base.yaml"), files["proto/openapi/base.yaml"]!.replace("Shop API", "Outside API"));
+	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators.replace("base=openapi/base.yaml", "base=../shared/base.yaml"));
+	const outside = async () => (JSON.parse(readFileSync(join(await build("//proto:connect-openapi"), "greet.openapi.json"), "utf8")) as { info: { title: string } }).info.title;
+	assert.equal(await outside(), "Outside API");
+	writeFileSync(join(cwd, "shared/base.yaml"), files["proto/openapi/base.yaml"]!.replace("Shop API", "Edited API"));
+	assert.equal(await outside(), "Edited API");
+
+	// A path that names no file fails that output and names the option.
+	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators.replace("base=openapi/base.yaml", "base=../shared/missing.yaml"));
+	await assert.rejects(build("//proto:connect-openapi"), /option `base` names `\.\.\/shared\/missing\.yaml`, which is not a file/);
 	await build("//proto:go");
 
 	console.log("ok: the pinned Connect OpenAPI generator reads its base file, strategy and types from buf.gen.yaml");

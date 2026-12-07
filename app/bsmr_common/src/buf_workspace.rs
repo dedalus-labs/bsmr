@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use bsmr_core::cells::cell_path::CellPath;
 use bsmr_core::package::PackageLabel;
 use bsmr_core::package::package_relative_path::PackageRelativePath;
 use bsmr_fs::paths::forward_rel_path::ForwardRelativePath;
@@ -357,43 +358,78 @@ fn quote(value: &str) -> String {
     serde_json::Value::from(value).to_string()
 }
 
-/// Splits generator options into plain ones and ones that name a file of the package, which
-/// the action must read as an input. A file outside the package is the error.
-fn option_files(
+/// Generator options, split by how the action receives them.
+#[derive(Default)]
+struct Options {
+    plain: Vec<String>,
+    /// Options whose value is a file of the package, which the action reads as a source.
+    sources: BTreeMap<String, String>,
+    /// Options whose value is a file elsewhere in the project, as its name and content.
+    contents: BTreeMap<String, (String, String)>,
+}
+
+/// Splits generator options into plain ones and ones whose value is a file the action reads.
+///
+/// A path is relative to the `buf.gen.yaml` directory, as it is for `buf generate`. A package
+/// cannot name another package's file as a source, so a file outside this one is read here and
+/// carried by content. The read is tracked, so an edit renders the package again.
+async fn options(
+    ctx: &mut DiceComputations<'_>,
+    package: PackageLabel,
     listing: &PackageListing,
     opts: &[String],
-) -> Result<(Vec<String>, BTreeMap<String, String>), String> {
-    let (mut plain, mut files) = (Vec::new(), BTreeMap::new());
+) -> bsmr_error::Result<Result<Options, String>> {
+    let mut options = Options::default();
     for opt in opts {
-        let named = opt.split_once('=').filter(|(_, value)| {
+        let listed = opt.split_once('=').filter(|(_, value)| {
             let path = PackageRelativePath::new(*value).ok();
             path.is_some_and(|path| listing.get_file(path).is_some())
         });
-        match (named, opt.split_once("=../")) {
-            (Some((key, file)), _) => {
-                files.insert(key.to_owned(), file.to_owned());
-            }
-            (None, Some((key, _))) => {
-                return Err(format!(
-                    "option `{key}` names a file outside the `{BUF_YAML}` directory; move the file inside it"
-                ));
-            }
-            (None, None) => plain.push(opt.clone()),
+        if let Some((key, file)) = listed {
+            options.sources.insert(key.to_owned(), file.to_owned());
+            continue;
         }
+        let Some((key, value)) = opt
+            .split_once('=')
+            .filter(|(_, value)| value.starts_with("../"))
+        else {
+            options.plain.push(opt.clone());
+            continue;
+        };
+        let directory = package.cell_relative_path().as_forward_relative_path();
+        let Ok(path) = directory.join_normalized(value) else {
+            return Ok(Err(format!(
+                "option `{key}` names `{value}`, which is outside the project"
+            )));
+        };
+        let path = CellPath::new(package.cell_name(), path.into());
+        let Some(content) = DiceFileComputations::read_file_if_exists(ctx, path.as_ref()).await?
+        else {
+            return Ok(Err(format!(
+                "option `{key}` names `{value}`, which is not a file"
+            )));
+        };
+        let name = value.rsplit('/').next().unwrap_or(value).to_owned();
+        options.contents.insert(key.to_owned(), (name, content));
     }
-    Ok((plain, files))
+    Ok(Ok(options))
 }
 
 /// Renders one rule call per plugin entry, each over the workspace library.
-fn render_outputs(listing: &PackageListing, outputs: Vec<Output>) -> bsmr_error::Result<String> {
+async fn render_outputs(
+    ctx: &mut DiceComputations<'_>,
+    package: PackageLabel,
+    listing: &PackageListing,
+    outputs: Vec<Output>,
+) -> bsmr_error::Result<String> {
     let mut rules = String::from(
         "load(\"@prelude//protobuf:defs.bzl\", \"connect_go_proto\", \"connect_openapi_proto\", \"es_proto\", \"go_grpc_proto\", \"go_proto\", \"pinned_protobuf_tool\", \"unsupported_proto_output\")\n",
     );
     for output in outputs {
         let name = quote(&output.name);
-        let options = option_files(listing, &output.opts);
+        let options = options(ctx, package, listing, &output.opts).await?;
         match output.generator.and_then(|pinned| Ok((pinned, options?))) {
-            Ok(((generator, version), (opts, files))) => {
+            Ok(((generator, version), options)) => {
                 let version = version.map_or("None".to_owned(), |version| quote(&version));
                 let mut extra = String::new();
                 if generator.consumer == Some(Consumer::PnpmPackage) {
@@ -402,11 +438,18 @@ fn render_outputs(listing: &PackageListing, outputs: Vec<Output>) -> bsmr_error:
                 if let Some(strategy) = &output.strategy {
                     extra.push_str(&format!(", strategy = {}", quote(strategy)));
                 }
+                if !options.contents.is_empty() {
+                    let contents = options.contents.iter().map(|(key, (name, content))| {
+                        format!("{}: ({}, {})", quote(key), quote(name), quote(content))
+                    });
+                    let contents = contents.collect::<Vec<_>>().join(", ");
+                    extra.push_str(&format!(", option_contents = {{{contents}}}"));
+                }
                 rules.push_str(&format!(
                     "{}(name = {name}, option_files = {}, opts = {}, plugin = pinned_protobuf_tool({}, {version}), protos = [\":proto\"], types = {}, visibility = [\"PUBLIC\"]{extra})\n",
                     generator.rule,
-                    serde_json::to_string(&files)?,
-                    serde_json::to_string(&opts)?,
+                    serde_json::to_string(&options.sources)?,
+                    serde_json::to_string(&options.plain)?,
                     quote(generator.tool),
                     serde_json::to_string(&output.types)?,
                 ));
@@ -499,7 +542,8 @@ pub async fn render(
         DiceFileComputations::read_file_if_exists(ctx, path(BUF_GEN_YAML).as_ref()).await?
     {
         let directory = package.cell_relative_path().as_forward_relative_path();
-        rules.push_str(&render_outputs(listing, outputs(directory, &source)?)?);
+        let outputs = outputs(directory, &source)?;
+        rules.push_str(&render_outputs(ctx, package, listing, outputs).await?);
     }
     Ok(rules)
 }
