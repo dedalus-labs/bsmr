@@ -176,6 +176,12 @@ connect_go_proto = rule(
     doc = "Generates Connect clients and handlers for Go (`*.connect.go`) into one directory.",
 )
 
+go_grpc_proto = rule(
+    impl = _generated_impl,
+    attrs = _generator_attrs("toolchains//:protoc-gen-go-grpc"),
+    doc = "Generates gRPC clients and servers for Go (`*_grpc.pb.go`) into one directory.",
+)
+
 def _es_proto_impl(ctx: AnalysisContext) -> list[Provider]:
     output = _generate(ctx)
 

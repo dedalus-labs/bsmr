@@ -30,7 +30,7 @@ A directory that holds `buf.yaml` and no build file is a package.
 | Declaration | Target |
 | --- | --- |
 | `buf.yaml` | `proto`, one library that holds every module's `.proto` files |
-| A `buf.gen.yaml` plugin entry | One output named after its generator: `go`, `connect-go` or `es` |
+| A `buf.gen.yaml` plugin entry | One output named after its generator: `go`, `go-grpc`, `connect-go` or `es` |
 
 `buf.yaml` and `buf.gen.yaml` must declare `version: v2`. Run
 `buf config migrate` to convert version 1 files. A second entry for the same
@@ -48,6 +48,7 @@ BSMR runs a pinned `buf` and pinned generators. It reads none of them from
 | --- | --- | --- |
 | `buf.build/protocolbuffers/go` | `protoc-gen-go` | 1.36.11, 1.36.12 |
 | `buf.build/connectrpc/go` | `protoc-gen-connect-go` | 1.21.1, 2.0.2 |
+| `buf.build/grpc/go` | `protoc-gen-go-grpc` | 1.5.1 |
 | `buf.build/bufbuild/es` | `protoc-gen-es` | 2.17.0 |
 
 A reference with a version, such as

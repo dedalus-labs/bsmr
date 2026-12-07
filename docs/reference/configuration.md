@@ -70,6 +70,7 @@ breaking_against = 6f1c0a3d5b7e9f2a4c6e8b0d1f3a5c7e9b2d4f60
 | --- | --- | --- |
 | `buf` | A pinned `buf` release | The newest pinned release |
 | `protoc-gen-go` | A pinned release | The newest pinned release |
+| `protoc-gen-go-grpc` | A pinned release | The newest pinned release |
 | `protoc-gen-connect-go` | A pinned release | None. Its major versions generate incompatible code, so a generator entry or this key names one |
 | `protoc-gen-es` | A pinned release | The newest pinned release |
 | `breaking_against` | The full id of the commit that `[breaking]` compares against | Unset, and `[breaking]` does not exist |

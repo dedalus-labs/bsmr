@@ -50,6 +50,21 @@ BINARIES = {
             },
         },
     ),
+    "protoc-gen-go-grpc": struct(
+        default = "1.5.1",
+        # The generator is released from a module below the repository root, under its own tag.
+        url = "https://github.com/grpc/grpc-go/releases/download/cmd/protoc-gen-go-grpc/v{version}/protoc-gen-go-grpc.v{version}.{host}.tar.gz",
+        hosts = {"linux-arm64": "linux.arm64", "linux-x86_64": "linux.amd64", "macos-arm64": "darwin.arm64", "macos-x86_64": "darwin.amd64"},
+        path = "protoc-gen-go-grpc",
+        versions = {
+            "1.5.1": {
+                "linux-arm64": ("370a7cfa5786e61e6fdc5aa8f689e35c2d27d036a49caac7aa25f962c89a01e8", 4531412),
+                "linux-x86_64": ("a6cac4ea731e54aea304ad44d704a69d1cdc82997084b33637e21a89dc9229d6", 4859466),
+                "macos-arm64": ("d6083feb51dcfe59f26793e99ef01ef5eac68b64294ec2546711f614ac5878f3", 4565944),
+                "macos-x86_64": ("c12c259d59c8b451f24b6abdad6d055fd0884c5268b7247fd7e5ec9d2432d1f1", 4774796),
+            },
+        },
+    ),
     "protoc-gen-go": struct(
         default = "1.36.12",
         url = _GITHUB.format("protocolbuffers/protobuf-go", "protoc-gen-go.v{version}.{host}.tar.gz"),
