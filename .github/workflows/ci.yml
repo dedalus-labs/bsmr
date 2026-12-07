@@ -319,6 +319,12 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 26.5.1
+      - name: Set up pnpm
+        run: npm install --global pnpm@10.30.3
+        shell: bash
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+        shell: bash
       - name: Set up uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
