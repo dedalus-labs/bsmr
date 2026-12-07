@@ -75,7 +75,7 @@ pub(crate) struct GeneratedTree {
     pub(crate) files: BTreeMap<String, PathBuf>,
 }
 
-/// The Go packages that generator targets write into one `out` directory of the module.
+/// One generated Go package, compiled from files that generator targets write.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct GeneratedGoModule {
     pub(crate) relative_dir: PathBuf,
@@ -203,7 +203,7 @@ impl GoGraph {
         root: &Path,
         root_package: &str,
     ) -> Result<Self, GoGraphError> {
-        Self::from_go_list_with_modules(bytes, root, root_package, None, "", &[])
+        Self::from_go_list_with_modules(bytes, root, root_package, None, &[])
     }
 
     /// Parses `go list` output, lowering repo-local packages, optional `go.sum`-verified external
@@ -213,7 +213,6 @@ impl GoGraph {
         root: &Path,
         root_package: &str,
         external: Option<&ExternalModuleContext<'_>>,
-        scope: &str,
         generated: &[GeneratedTree],
     ) -> Result<Self, GoGraphError> {
         let listed = deserialize_packages(bytes)?;
@@ -221,7 +220,7 @@ impl GoGraph {
         let base = base_packages(listed)?;
         let (mut external_labels, grouped) = assign_external_labels(&base, root, external)?;
         let generated_groups =
-            assign_generated_labels(&base, root, scope, generated, &mut external_labels)?;
+            assign_generated_labels(&base, root, generated, &mut external_labels)?;
         let sync_root = SyncRoot {
             root,
             root_package,
@@ -366,14 +365,17 @@ fn label_packages<'a>(
     listed
 }
 
-/// One `out` directory's virtual manifest path and the packages `go list` found below it.
-type GeneratedGroups<'a> = BTreeMap<PathBuf, (PathBuf, Vec<&'a ListedPackage>)>;
+/// One generated package's virtual manifest path and generator `out` directory, by package directory.
+type GeneratedGroups<'a> = BTreeMap<PathBuf, (PathBuf, PathBuf, &'a ListedPackage)>;
 
-/// Assigns virtual labels to the packages below each generator `out` directory.
+/// Assigns a virtual label to every listed package below a generator `out` directory.
+///
+/// Each package gets its own manifest beside its `out` directory. The manifest depends on nothing
+/// but the package, so every module that reaches it, through `replace` or `go.work`, renders the
+/// same file at the same label.
 fn assign_generated_labels<'a>(
     listed: &'a BTreeMap<String, ListedPackage>,
     root: &Path,
-    scope: &str,
     generated: &[GeneratedTree],
     labels: &mut BTreeMap<String, ExternalLabel>,
 ) -> Result<GeneratedGroups<'a>, GoGraphError> {
@@ -383,18 +385,21 @@ fn assign_generated_labels<'a>(
         Ok::<_, GoGraphError>(relative.replace(std::path::MAIN_SEPARATOR, "/"))
     };
     let mut groups = BTreeMap::new();
-    for out in generated
-        .iter()
-        .map(|tree| &tree.out)
-        .collect::<BTreeSet<_>>()
-    {
-        let virtual_dir = external_module_dir(scope, &relative(out, root)?, "generated")?;
-        let mut packages = Vec::new();
-        for package in listed.values().filter(|p| p.dir.starts_with(out)) {
-            packages.push((package, relative(&package.dir, out)?));
-        }
-        let packages = label_packages(&virtual_dir, packages, labels);
-        groups.insert(out.clone(), (virtual_dir, packages));
+    for package in listed.values() {
+        let mut outs = generated.iter().map(|tree| &tree.out);
+        let Some(out) = outs.find(|out| package.dir.starts_with(out)) else {
+            continue;
+        };
+        // A virtual package needs a parent that exists, and the `out` directory itself does not.
+        let parent = out.parent().unwrap_or(root);
+        let directory = relative(&package.dir, root)?;
+        let virtual_dir = external_module_dir(&relative(parent, root)?, &directory, "generated")?;
+        label_packages(
+            &virtual_dir,
+            vec![(package, relative(&package.dir, out)?)],
+            labels,
+        );
+        groups.insert(package.dir.clone(), (virtual_dir, out.clone(), package));
     }
     Ok(groups)
 }
@@ -535,7 +540,7 @@ fn lower_external_modules(
     Ok(modules)
 }
 
-/// Lowers the packages below each `out` directory, sourcing every file from its generator target.
+/// Lowers each generated package, sourcing every file from the generator target that wrote it.
 fn lower_generated_modules(
     listed: &BTreeMap<String, ListedPackage>,
     root: &SyncRoot<'_>,
@@ -543,8 +548,8 @@ fn lower_generated_modules(
     groups: GeneratedGroups<'_>,
 ) -> Result<Vec<GeneratedGoModule>, GoGraphError> {
     let mut modules = Vec::with_capacity(groups.len());
-    for (out, (relative_dir, pkg_list)) in groups {
-        let (keyed, packages) = lower_virtual_packages(listed, root, pkg_list)?;
+    for (relative_dir, out, package) in groups.into_values() {
+        let (keyed, packages) = lower_virtual_packages(listed, root, vec![package])?;
         let mut files = BTreeMap::new();
         for (key, path) in keyed {
             let owns = |tree: &&GeneratedTree| tree.out == out && tree.files.contains_key(&path);
