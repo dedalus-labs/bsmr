@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { appendFileSync, cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,14 @@ try {
 	for (const directory of Object.values(JSON.parse(stdout) as Record<string, string>)) {
 		cpSync(directory, join(cwd, "gen"), { recursive: true, dereference: true });
 	}
+	// One generator of the directory names a release that is not pinned. Its committed files stay
+	// Go sources, the whole directory comes from the module, and the synchronization names the target.
+	const generators = readFileSync(join(cwd, "proto/buf.gen.yaml"), "utf8");
+	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators.replace("connectrpc/go:v1.21.1", "connectrpc/go:v1.19.1"));
+	await run(binary, ["build", "//proto:go", "--console", "simple"], options);
+	assert.match((await run(binary, ["go", "sync"], options)).stderr, /These generator targets did not build[^]*`root\/\/proto:connect-go`[^]*1\.19\.1/);
+	assert.equal((await run(binary, ["run", "//cmd/greeter:bin", "--console", "none"], options)).stdout, "Hello, Ada\n");
+	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators);
 
 	// The workspace gains a dependency the adapter cannot fetch, so its own targets fail by name.
 	appendFileSync(join(cwd, "proto/buf.yaml"), "deps:\n  - buf.build/googleapis/googleapis\n");
