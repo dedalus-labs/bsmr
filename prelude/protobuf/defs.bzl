@@ -134,11 +134,21 @@ def _generate(ctx: AnalysisContext) -> Artifact:
     """Runs one generator over the libraries' own files and returns the directory it wrote."""
     if not ctx.attrs.protos:
         fail("`protos` must name at least one `proto_library`")
+    # An option that names a file reads it as an input, at the path the action sees.
+    option_files = dict(ctx.attrs.option_files)
+    for key, (name, content) in ctx.attrs.option_contents.items():
+        option_files[key] = ctx.actions.write("__{}_options__/{}/{}".format(ctx.label.name, key, name), content)
+    files = [cmd_args(key, "=", file, delimiter = "") for key, file in option_files.items()]
+    plugin = {"local": ctx.attrs.plugin[RunInfo].args, "opt": ctx.attrs.opts + files, "out": "."}
+    if ctx.attrs.strategy:
+        plugin["strategy"] = ctx.attrs.strategy
+    if ctx.attrs.types:
+        plugin["types"] = ctx.attrs.types
     template = ctx.actions.write_json(
         "buf.gen.json",
         {
             "inputs": [{"binary_image": proto[ProtoInfo].descriptor_set} for proto in ctx.attrs.protos],
-            "plugins": [{"local": ctx.attrs.plugin[RunInfo].args, "opt": ctx.attrs.opts, "out": "."}],
+            "plugins": [plugin],
             "version": "v2",
         },
         with_inputs = True,
@@ -158,9 +168,13 @@ def _generated_impl(ctx: AnalysisContext) -> list[Provider]:
 def _generator_attrs(plugin: str) -> dict:
     """Returns the attributes every generator rule shares, with `plugin` as its pinned default."""
     return {
+        "option_contents": attrs.dict(attrs.string(), attrs.tuple(attrs.string(), attrs.string()), default = {}, doc = "Options whose value is a file outside the package, keyed by option name, as the file's name and content."),
+        "option_files": attrs.dict(attrs.string(), attrs.source(), default = {}, doc = "Options whose value is a file the generator reads, keyed by option name."),
         "opts": attrs.list(attrs.string(), default = [], doc = "Options passed to the generator, such as `paths=source_relative`."),
         "plugin": attrs.exec_dep(providers = [RunInfo], default = plugin, doc = "The executable that speaks the protoc plugin protocol."),
         "protos": attrs.list(attrs.dep(providers = [ProtoInfo]), doc = "Libraries whose own files are generated. Imports are not."),
+        "strategy": attrs.option(attrs.enum(["directory", "all"]), default = None, doc = "How buf batches files for the generator. The generator's default when unset."),
+        "types": attrs.list(attrs.string(), default = [], doc = "Fully qualified names the generator is limited to. Everything when empty."),
         "_buf": attrs.exec_dep(providers = [RunInfo], default = "toolchains//:buf"),
     }
 
@@ -168,6 +182,12 @@ go_proto = rule(
     impl = _generated_impl,
     attrs = _generator_attrs("toolchains//:protoc-gen-go"),
     doc = "Generates Go message code (`*.pb.go`) into one directory.",
+)
+
+connect_openapi_proto = rule(
+    impl = _generated_impl,
+    attrs = _generator_attrs("toolchains//:protoc-gen-connect-openapi"),
+    doc = "Generates an OpenAPI description of Connect services into one directory.",
 )
 
 connect_go_proto = rule(

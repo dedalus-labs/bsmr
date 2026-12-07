@@ -20,7 +20,7 @@ const cwd = join(root, "workspace");
 // A system-only PATH holds the `tar` that archive extraction runs and no compiler, generator or Node.
 const env: NodeJS.ProcessEnv = { HOME: process.env["HOME"], PATH: "/usr/bin:/bin", BSMR_LOCAL_CACHE_DIR: join(root, "cache") };
 const options = { cwd, env, timeout: 300_000, maxBuffer: 8 * 1024 * 1024 };
-const tools = ["buf", "protoc-gen-go", "protoc-gen-go-grpc", "protoc-gen-connect-go", "protoc-gen-es"];
+const tools = ["buf", "protoc-gen-go", "protoc-gen-go-grpc", "protoc-gen-connect-go", "protoc-gen-connect-openapi", "protoc-gen-es"];
 
 /** Run one tool target with `--version` and return what it printed. */
 async function version(target: string, ...config: string[]): Promise<string> {
@@ -54,7 +54,7 @@ try {
 		/`\[protobuf\] protoc-gen-go = 1\.0\.0` is not a pinned version; choose one of \["1\.36\.11", "1\.36\.12"\]/,
 	);
 
-	console.log("ok: pinned buf, Go, Go gRPC, Connect-Go and ES generators run at their catalog versions");
+	console.log("ok: pinned buf and its Go, Go gRPC, Connect-Go, Connect OpenAPI and ES generators run at their catalog versions");
 } finally {
 	await run(binary, ["kill"], { cwd, env }).catch(() => {});
 	rmSync(root, { recursive: true, force: true });
