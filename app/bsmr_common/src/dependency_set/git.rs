@@ -33,6 +33,99 @@ enum Repo<'a> {
     Bare(&'a Path),
 }
 
+/// Outcome of reading a committed file at a Git revision relative to a project directory.
+pub(super) enum CommittedFile {
+    /// The file exists in the revision's tree.
+    Present(String),
+    /// The revision is valid (or `HEAD` is unborn in default mode) and holds no baseline file.
+    Absent {
+        /// Human-readable reason there is no baseline.
+        reason: String,
+    },
+}
+
+/// Returns whether `dir` or an ancestor contains a Git directory or bare repository marker.
+pub(super) fn has_git_marker(dir: &Path) -> bool {
+    dir.ancestors().any(|ancestor| {
+        ancestor.join(".git").exists()
+            || (ancestor.join("HEAD").is_file() && ancestor.join("objects").is_dir())
+    })
+}
+
+/// Reads `filename` from `<rev>:./<filename>` in the Git work tree containing `dir`.
+///
+/// Fails closed with [`DependencySetError::Git`] on any Git failure (dubious ownership,
+/// `GIT_CEILING_DIRECTORIES`, `core.bare=true`, missing revision, or non-repository).
+/// Returns [`CommittedFile::Absent`] only when a named revision's tree has no `filename`,
+/// or when `rev` is `None` and `HEAD` is unborn or has no `filename`.
+pub(super) fn committed_file(
+    dir: &Path,
+    filename: &str,
+    rev: Option<&str>,
+) -> Result<CommittedFile, DependencySetError> {
+    let repo = Repo::WorkTree(dir);
+    let inside = git(repo, &["rev-parse", "--is-inside-work-tree"])?;
+    if inside.trim() != "true" {
+        return Err(failed(
+            repo,
+            &["rev-parse", "--is-inside-work-tree"],
+            format!(
+                "expected a Git work tree (`true`), got `{}` (check `core.bare`)",
+                inside.trim()
+            ),
+        ));
+    }
+    let target_rev = match rev {
+        Some(explicit) => {
+            if explicit.trim().is_empty() || explicit.starts_with('-') {
+                return Err(failed(
+                    repo,
+                    &["rev-parse", "--verify", explicit],
+                    format!("invalid `--against` revision `{explicit}`"),
+                ));
+            }
+            let tree_spec = format!("{explicit}^{{tree}}");
+            let tree_oid = git(repo, &["rev-parse", "--verify", &tree_spec])?;
+            drop(single_object(
+                dir,
+                &format!("rev-parse {tree_spec}"),
+                &tree_oid,
+            )?);
+            explicit
+        }
+        None => {
+            if git_probe(repo, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?.is_none() {
+                return Ok(CommittedFile::Absent {
+                    reason: "unborn HEAD".to_owned(),
+                });
+            }
+            "HEAD"
+        }
+    };
+    let spec = format!("{target_rev}:./{filename}");
+    let Some(oid) = git_probe(repo, &["rev-parse", "--verify", "--quiet", &spec])? else {
+        return Ok(CommittedFile::Absent {
+            reason: format!("no `{filename}` in `{target_rev}`"),
+        });
+    };
+    let oid = single_object(dir, &format!("rev-parse {spec}"), &oid)?;
+    git(repo, &["cat-file", "blob", &oid]).map(CommittedFile::Present)
+}
+
+/// Returns the 40-character lowercase hex `HEAD` commit SHA for a clean Git checkout at `dir`.
+///
+/// Fails closed with [`DependencySetError::DirtyWorkingTree`] if `git status` reports any
+/// uncommitted or untracked changes under `dir`.
+pub fn clean_head_commit(dir: &Path) -> Result<String, DependencySetError> {
+    let checkout = read_checkout(dir)?;
+    if checkout.dirty {
+        return Err(DependencySetError::DirtyWorkingTree {
+            dir: dir.display().to_string(),
+        });
+    }
+    Ok(checkout.revision)
+}
+
 /// Reads a local checkout. `HEAD:./` is the directory's own tree.
 pub(super) fn read_checkout(dir: &Path) -> Result<Checkout, DependencySetError> {
     let repo = Repo::WorkTree(dir);

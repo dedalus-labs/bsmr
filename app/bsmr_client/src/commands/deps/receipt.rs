@@ -3,22 +3,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //===----------------------------------------------------------------------===//
 
-// Implements `bsmr deps receipt create` and `bsmr deps receipt verify`.
+// Implements `bsmr deps receipt verify`.
 
-use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
-use bsmr_common::dependency_set::ActionEvidence;
-use bsmr_common::dependency_set::BuilderProvenance;
-use bsmr_common::dependency_set::DEPENDENCY_LOCK_FILE;
-use bsmr_common::dependency_set::DependencyLock;
-use bsmr_common::dependency_set::DependencySetError;
-use bsmr_common::dependency_set::ReceiptArtifact;
-use bsmr_common::dependency_set::ReleaseReceipt;
-use bsmr_common::dependency_set::verify;
+use bsmr_common::dependency_set::Receipt;
 
-/// Subcommands for creating and verifying immutable release receipts.
+/// Subcommands for verifying immutable receipts emitted by `bsmr build --receipt`.
 #[derive(Debug, clap::Parser)]
 pub(super) struct DepsReceiptCommand {
     #[clap(subcommand)]
@@ -27,57 +19,14 @@ pub(super) struct DepsReceiptCommand {
 
 #[derive(Debug, clap::Subcommand)]
 enum DepsReceiptSubcommand {
-    /// Emit an immutable release receipt for a verified lock with clean dependency checkouts.
-    Create(DepsReceiptCreateCommand),
-
-    /// Verify an existing release receipt against policy and expected digests.
-    Verify(DepsReceiptVerifyCommand),
+    /// Verify an existing receipt against policy, digests, and interface contracts.
+    Verify(VerifyReceiptCommand),
 }
 
-/// Options for creating an immutable release receipt.
+/// Options for verifying an immutable receipt.
 #[derive(Debug, clap::Parser)]
-struct DepsReceiptCreateCommand {
-    /// Path to a JSON array of produced artifacts (`[{target, digest, image?, task_definition?, action_digest?}]`).
-    #[clap(long, value_name = "PATH")]
-    artifacts: PathBuf,
-
-    /// Optional path to a JSON array of build/test action evidence.
-    #[clap(long, value_name = "PATH")]
-    actions: Option<PathBuf>,
-
-    /// Full 40-character lowercase Git commit SHA for the certified source revision.
-    #[clap(long, value_name = "SHA")]
-    source_commit: String,
-
-    /// Builder identity or runner principal.
-    #[clap(long, value_name = "IDENTITY")]
-    builder: String,
-
-    /// Certification workflow identifier.
-    #[clap(long, value_name = "WORKFLOW")]
-    workflow: String,
-
-    /// 1-based execution run attempt.
-    #[clap(long, default_value_t = 1)]
-    run_attempt: u64,
-
-    /// Optional URL linking to the build execution log.
-    #[clap(long, value_name = "URL")]
-    build_url: Option<String>,
-
-    /// Optional provenance or attestation references (repeatable).
-    #[clap(long = "attestation", value_name = "REF")]
-    attestations: Vec<String>,
-
-    /// Destination path to write the immutable receipt (never overwrites an existing file).
-    #[clap(long, value_name = "PATH")]
-    output: Option<PathBuf>,
-}
-
-/// Options for verifying an immutable release receipt.
-#[derive(Debug, clap::Parser)]
-struct DepsReceiptVerifyCommand {
-    /// Path to the release receipt JSON file.
+struct VerifyReceiptCommand {
+    /// Path to the receipt JSON file.
     receipt: PathBuf,
 
     /// Optional expected `bsmr.toml` digest.
@@ -94,73 +43,18 @@ struct DepsReceiptVerifyCommand {
 }
 
 impl DepsReceiptCommand {
-    /// Executes `bsmr deps receipt <create|verify>`.
+    /// Executes `bsmr deps receipt verify`.
     pub(super) fn exec(self, root: &Path) -> bsmr_error::Result<()> {
         match self.command {
-            DepsReceiptSubcommand::Create(cmd) => run_receipt_create(root, cmd),
             DepsReceiptSubcommand::Verify(cmd) => run_receipt_verify(root, cmd),
         }
     }
 }
 
-/// Runs `bsmr deps receipt create`.
-fn run_receipt_create(root: &Path, cmd: DepsReceiptCreateCommand) -> bsmr_error::Result<()> {
-    let lock = DependencyLock::read(&root.join(DEPENDENCY_LOCK_FILE))?;
-    let resolution = verify(root, &lock)?;
-
-    let artifacts_path = root.join(&cmd.artifacts);
-    let artifacts_text =
-        fs::read_to_string(&artifacts_path).map_err(|err| DependencySetError::Io {
-            operation: "read artifacts JSON",
-            path: artifacts_path.display().to_string(),
-            message: err.to_string(),
-        })?;
-    let artifacts: Vec<ReceiptArtifact> = serde_json::from_str(&artifacts_text)
-        .map_err(|err| DependencySetError::InvalidReceipt(format!("parse artifacts: {err}")))?;
-
-    let actions: Vec<ActionEvidence> = match cmd.actions.as_deref() {
-        Some(path) => {
-            let resolved = root.join(path);
-            let text = fs::read_to_string(&resolved).map_err(|err| DependencySetError::Io {
-                operation: "read actions JSON",
-                path: resolved.display().to_string(),
-                message: err.to_string(),
-            })?;
-            serde_json::from_str(&text).map_err(|err| {
-                DependencySetError::InvalidReceipt(format!("parse actions: {err}"))
-            })?
-        }
-        None => Vec::new(),
-    };
-
-    let builder = BuilderProvenance {
-        identity: cmd.builder,
-        workflow: cmd.workflow,
-        run_attempt: cmd.run_attempt,
-        source_commit: cmd.source_commit,
-        build_url: cmd.build_url,
-    };
-    let receipt =
-        ReleaseReceipt::create(&resolution, artifacts, actions, builder, cmd.attestations)?;
-
-    if let Some(output) = cmd.output.as_deref() {
-        let output_path = root.join(output);
-        receipt.write_noclobber(&output_path)?;
-        bsmr_client_ctx::println!(
-            "Receipt: {} ({})",
-            receipt.sha256_digest()?,
-            output_path.display()
-        )?;
-    } else {
-        bsmr_client_ctx::println!("{}", receipt.to_canonical_json()?.trim_end())?;
-    }
-    Ok(())
-}
-
 /// Runs `bsmr deps receipt verify`.
-fn run_receipt_verify(root: &Path, cmd: DepsReceiptVerifyCommand) -> bsmr_error::Result<()> {
+fn run_receipt_verify(root: &Path, cmd: VerifyReceiptCommand) -> bsmr_error::Result<()> {
     let receipt_path = root.join(&cmd.receipt);
-    let receipt = ReleaseReceipt::from_path(&receipt_path)?;
+    let receipt = Receipt::from_path(&receipt_path)?;
     receipt.verify(
         cmd.expected_manifest_digest.as_deref(),
         cmd.expected_lock_digest.as_deref(),

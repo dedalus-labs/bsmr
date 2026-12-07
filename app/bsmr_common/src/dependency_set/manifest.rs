@@ -6,6 +6,7 @@
 // Parses `bsmr.toml`: a project's own version and the dependencies it accepts.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -13,9 +14,11 @@ use std::path::Path;
 use serde::Deserialize;
 use serde::Serialize;
 
+use super::ContractWindow;
 use super::DependencySetError;
 use super::PROJECT_MANIFEST_FORMAT;
 use super::domain_digest;
+use super::validate_component_contracts;
 use super::validate_dependency_name;
 
 /// One dependency: exactly one source and the versions accepted from it.
@@ -121,6 +124,47 @@ fn present(value: &Option<String>) -> Option<&str> {
     value.as_deref().filter(|v| !v.trim().is_empty())
 }
 
+/// A deployable component declared in `bsmr.toml` with its interface contracts.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Component {
+    /// Optional build target label that produces this component's artifact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Optional immutable task-definition ARN or runtime descriptor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_definition: Option<String>,
+    /// Interface windows this component provides (`"<interface>" = { min = <u32>, max = <u32> }`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provides: BTreeMap<String, ContractWindow>,
+    /// Interface versions this component requires (`"<interface>" = <u32>`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub requires: BTreeMap<String, u32>,
+}
+
+impl Component {
+    /// Validates this component's target metadata and interface contract declarations.
+    fn validate(&self, name: &str) -> Result<(), DependencySetError> {
+        if let Some(target) = &self.target
+            && target.trim().is_empty()
+        {
+            return Err(DependencySetError::InvalidComponent {
+                name: name.to_owned(),
+                reason: "`target` must not be empty".to_owned(),
+            });
+        }
+        if let Some(task_definition) = &self.task_definition
+            && task_definition.trim().is_empty()
+        {
+            return Err(DependencySetError::InvalidComponent {
+                name: name.to_owned(),
+                reason: "`task_definition` must not be empty".to_owned(),
+            });
+        }
+        validate_component_contracts(name, &self.provides, &self.requires)
+    }
+}
+
 /// A parsed `bsmr.toml`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -131,6 +175,9 @@ pub struct ProjectManifest {
     /// Dependencies by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deps: BTreeMap<String, Dependency>,
+    /// Deployable components and their interface contracts, keyed by component name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub components: BTreeMap<String, Component>,
 }
 
 impl ProjectManifest {
@@ -144,6 +191,19 @@ impl ProjectManifest {
         for (name, dependency) in &manifest.deps {
             validate_dependency_name(name)?;
             dependency.validate(name)?;
+        }
+        let mut seen_targets = BTreeSet::new();
+        for (name, component) in &manifest.components {
+            validate_dependency_name(name)?;
+            component.validate(name)?;
+            if let Some(target) = &component.target
+                && !seen_targets.insert(target.as_str())
+            {
+                return Err(DependencySetError::InvalidComponent {
+                    name: name.to_owned(),
+                    reason: format!("duplicate `target` `{target}`"),
+                });
+            }
         }
         Ok(manifest)
     }
@@ -159,6 +219,14 @@ impl ProjectManifest {
                 message: err.to_string(),
             }),
         }
+    }
+
+    /// Returns whether any component declares a `ratchet = true` provided contract.
+    #[must_use]
+    pub fn has_ratchets(&self) -> bool {
+        self.components
+            .values()
+            .any(|component| component.provides.values().any(|window| window.ratchet))
     }
 
     /// Returns the formatting-independent `sha256:` identity of this manifest.
