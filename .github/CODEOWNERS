@@ -1,66 +1,66 @@
 # Every change needs a maintainer's review. Later lines narrow ownership for paths
 # a maintainer owns directly; the last matching line wins.
-* @windsornguyen
-/.github/ @windsornguyen
-/ci/ @windsornguyen
-/app/bsmr/ @windsornguyen
-/bsmr_build/ @windsornguyen
-/docs/rfcs/0005-ecosystems.md @windsornguyen
-/prelude/toolchains/pnpm/ @windsornguyen
-/prelude/typescript/ @windsornguyen
-/test/pnpm/ @windsornguyen
-/test/README.md @windsornguyen
-/rolldown.config.ts @windsornguyen
+* @windsornguyen @dedalus-ai
+/.github/ @windsornguyen @dedalus-ai
+/ci/ @windsornguyen @dedalus-ai
+/app/bsmr/ @windsornguyen @dedalus-ai
+/bsmr_build/ @windsornguyen @dedalus-ai
+/docs/rfcs/0005-ecosystems.md @windsornguyen @dedalus-ai
+/prelude/toolchains/pnpm/ @windsornguyen @dedalus-ai
+/prelude/typescript/ @windsornguyen @dedalus-ai
+/test/pnpm/ @windsornguyen @dedalus-ai
+/test/README.md @windsornguyen @dedalus-ai
+/rolldown.config.ts @windsornguyen @dedalus-ai
 
 # Native Rust build and qualification paths.
-/README.md @windsornguyen
-/app/bsmr_client/src/commands/build.rs @windsornguyen
-/app/bsmr_client/src/commands/init.rs @windsornguyen
-/app/bsmr_client/src/commands/test.rs @windsornguyen
-/app/bsmr_common/BUILD.bsmr @windsornguyen
-/app/bsmr_common/Cargo.toml @windsornguyen
-/app/bsmr_common/src/lib.rs @windsornguyen
-/app/bsmr_common/src/rust_graph.rs @windsornguyen
-/app/bsmr_common/src/rust_graph/dice.rs @windsornguyen
-/app/bsmr_common/src/rust_graph/releases.json @windsornguyen
-/app/bsmr_common/src/rust_graph/snapshot.rs @windsornguyen
-/app/bsmr_common/src/rust_graph/toolchain.rs @windsornguyen
-/app/bsmr_interpreter_for_build/src/interpreter/dice_calculation_delegate.rs @windsornguyen
-/benchmarks/rust/README.md @windsornguyen
-/benchmarks/rust/graph.py @windsornguyen
-/docs/about/language_support.md @windsornguyen
-/docs/getting_started/index.md @windsornguyen
-/docs/getting_started/quickstart.md @windsornguyen
-/docs/index.md @windsornguyen
-/docs/reference/cli.md @windsornguyen
-/docs/reference/index.md @windsornguyen
-/docs/roadmap.md @windsornguyen
-/docs/users/languages/rust/cargo.md @windsornguyen
-/docs/users/languages/typescript/pnpm.md @windsornguyen
-/docs/users/recipes.md @windsornguyen
-/mkdocs.yml @windsornguyen
-/prelude/decls/rust_rules.bzl @windsornguyen
-/prelude/rust/build.bzl @windsornguyen
-/prelude/rust/native/toolchain.bzl @windsornguyen
-/prelude/rust/tools/rustc_action.py @windsornguyen
-/test/native-rust-build.ts @windsornguyen
+/README.md @windsornguyen @dedalus-ai
+/app/bsmr_client/src/commands/build.rs @windsornguyen @dedalus-ai
+/app/bsmr_client/src/commands/init.rs @windsornguyen @dedalus-ai
+/app/bsmr_client/src/commands/test.rs @windsornguyen @dedalus-ai
+/app/bsmr_common/BUILD.bsmr @windsornguyen @dedalus-ai
+/app/bsmr_common/Cargo.toml @windsornguyen @dedalus-ai
+/app/bsmr_common/src/lib.rs @windsornguyen @dedalus-ai
+/app/bsmr_common/src/rust_graph.rs @windsornguyen @dedalus-ai
+/app/bsmr_common/src/rust_graph/dice.rs @windsornguyen @dedalus-ai
+/app/bsmr_common/src/rust_graph/releases.json @windsornguyen @dedalus-ai
+/app/bsmr_common/src/rust_graph/snapshot.rs @windsornguyen @dedalus-ai
+/app/bsmr_common/src/rust_graph/toolchain.rs @windsornguyen @dedalus-ai
+/app/bsmr_interpreter_for_build/src/interpreter/dice_calculation_delegate.rs @windsornguyen @dedalus-ai
+/benchmarks/rust/README.md @windsornguyen @dedalus-ai
+/benchmarks/rust/graph.py @windsornguyen @dedalus-ai
+/docs/about/language_support.md @windsornguyen @dedalus-ai
+/docs/getting_started/index.md @windsornguyen @dedalus-ai
+/docs/getting_started/quickstart.md @windsornguyen @dedalus-ai
+/docs/index.md @windsornguyen @dedalus-ai
+/docs/reference/cli.md @windsornguyen @dedalus-ai
+/docs/reference/index.md @windsornguyen @dedalus-ai
+/docs/roadmap.md @windsornguyen @dedalus-ai
+/docs/users/languages/rust/cargo.md @windsornguyen @dedalus-ai
+/docs/users/languages/typescript/pnpm.md @windsornguyen @dedalus-ai
+/docs/users/recipes.md @windsornguyen @dedalus-ai
+/mkdocs.yml @windsornguyen @dedalus-ai
+/prelude/decls/rust_rules.bzl @windsornguyen @dedalus-ai
+/prelude/rust/build.bzl @windsornguyen @dedalus-ai
+/prelude/rust/native/toolchain.bzl @windsornguyen @dedalus-ai
+/prelude/rust/tools/rustc_action.py @windsornguyen @dedalus-ai
+/test/native-rust-build.ts @windsornguyen @dedalus-ai
 
 # Go toolchain-cell ownership.
-/app/bsmr_common/src/native_toolchains.rs @windsornguyen
-/docs/users/languages/go/native.md @windsornguyen
-/test/go-dedicated-toolchains.ts @windsornguyen
+/app/bsmr_common/src/native_toolchains.rs @windsornguyen @dedalus-ai
+/docs/users/languages/go/native.md @windsornguyen @dedalus-ai
+/test/go-dedicated-toolchains.ts @windsornguyen @dedalus-ai
 # Experimental build snapshot ownership.
-/Cargo.lock @windsornguyen
-/app/bsmr_build_api/Cargo.toml @windsornguyen
-/app/bsmr_build_api/src/build/build_report.rs @windsornguyen
-/app/bsmr_build_api/src/build/build_report/snapshot.rs @windsornguyen
-/app/bsmr_cli_proto/daemon.proto @windsornguyen
-/app/bsmr_client/src/commands/run.rs @windsornguyen
-/app/bsmr_server_commands/src/build.rs @windsornguyen
-/app/bsmr_test/src/command.rs @windsornguyen
-/docs/users/build_observability/snapshot.md @windsornguyen
-/test/build-snapshot.py @windsornguyen
+/Cargo.lock @windsornguyen @dedalus-ai
+/app/bsmr_build_api/Cargo.toml @windsornguyen @dedalus-ai
+/app/bsmr_build_api/src/build/build_report.rs @windsornguyen @dedalus-ai
+/app/bsmr_build_api/src/build/build_report/snapshot.rs @windsornguyen @dedalus-ai
+/app/bsmr_cli_proto/daemon.proto @windsornguyen @dedalus-ai
+/app/bsmr_client/src/commands/run.rs @windsornguyen @dedalus-ai
+/app/bsmr_server_commands/src/build.rs @windsornguyen @dedalus-ai
+/app/bsmr_test/src/command.rs @windsornguyen @dedalus-ai
+/docs/users/build_observability/snapshot.md @windsornguyen @dedalus-ai
+/test/build-snapshot.py @windsornguyen @dedalus-ai
 
 # Retained build-report metadata and cache summary.
-/app/bsmr_cmd_log_client/src/summary.rs @windsornguyen
-/docs/users/build_observability/build_report.md @windsornguyen
+/app/bsmr_cmd_log_client/src/summary.rs @windsornguyen @dedalus-ai
+/docs/users/build_observability/build_report.md @windsornguyen @dedalus-ai
