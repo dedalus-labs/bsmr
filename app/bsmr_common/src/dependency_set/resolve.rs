@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
+use super::Component;
 use super::DEPENDENCY_LOCK_FILE;
 use super::Dependency;
 use super::DependencyLock;
@@ -22,8 +23,9 @@ use super::PROJECT_MANIFEST_FILE;
 use super::ProjectManifest;
 use super::Source;
 use super::kinds;
+use super::verify_contracts;
 
-/// Every dependency's exact commit.
+/// Every dependency's exact commit and verified component interface contracts.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Resolution {
     /// Identity of the project's `bsmr.toml`.
@@ -34,6 +36,9 @@ pub struct Resolution {
     pub lock: DependencyLock,
     /// `dir` dependencies with uncommitted changes. They build but cannot be certified.
     pub dirty: Vec<String>,
+    /// Deployable components declared by the root `bsmr.toml`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub components: BTreeMap<String, Component>,
 }
 
 /// How a Git or image dependency picks its tag.
@@ -95,20 +100,26 @@ pub fn verify(root: &Path, lock: &DependencyLock) -> Result<Resolution, Dependen
     Ok(resolution)
 }
 
-/// Verifies `bsmr.lock` before build analysis.
+/// Verifies `bsmr.lock` and component contracts before build analysis.
 ///
-/// A project with no `bsmr.lock` and no declared dependencies returns `Ok(None)`
-/// after one file read and one stat. Otherwise a missing or stale lock fails the
-/// build before any target is resolved.
+/// A project with no `bsmr.lock` and no declared dependencies or components
+/// returns `Ok(None)` after one file read and one stat. Otherwise a missing or
+/// stale lock, or an incompatible interface contract, fails the build before
+/// any target is resolved.
 pub fn verify_project_before_build(root: &Path) -> Result<Option<Resolution>, DependencySetError> {
     let lock_path = root.join(DEPENDENCY_LOCK_FILE);
-    let declares_deps = ProjectManifest::read_if_present(&root.join(PROJECT_MANIFEST_FILE))?
-        .is_some_and(|manifest| !manifest.deps.is_empty());
+    let manifest = ProjectManifest::read_if_present(&root.join(PROJECT_MANIFEST_FILE))?;
+    let requires_lock = manifest.as_ref().is_some_and(|m| !m.deps.is_empty());
+    let declares_components = manifest.as_ref().is_some_and(|m| !m.components.is_empty());
     if !lock_path.is_file() {
-        if declares_deps {
+        if requires_lock {
             return Err(DependencySetError::MissingLockfile {
                 lock_path: lock_path.display().to_string(),
             });
+        }
+        if declares_components {
+            let empty_lock = DependencyLock::new(Vec::new())?;
+            return verify(root, &empty_lock).map(Some);
         }
         return Ok(None);
     }
@@ -122,6 +133,12 @@ fn resolve_with(root: &Path, pinning: Pinning<'_>) -> Result<Resolution, Depende
     // A project without `bsmr.toml` has no dependencies.
     let manifest =
         ProjectManifest::read_if_present(&root.join(PROJECT_MANIFEST_FILE))?.unwrap_or_default();
+    verify_contracts(
+        manifest
+            .components
+            .iter()
+            .map(|(name, component)| (name.as_str(), &component.provides, &component.requires)),
+    )?;
 
     let mut found: BTreeMap<String, Found> = BTreeMap::new();
     let mut pending: VecDeque<Requirement> =
@@ -155,6 +172,7 @@ fn resolve_with(root: &Path, pinning: Pinning<'_>) -> Result<Resolution, Depende
         lock_digest: lock.sha256_digest()?,
         lock,
         dirty,
+        components: manifest.components,
     })
 }
 

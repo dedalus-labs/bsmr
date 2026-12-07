@@ -156,7 +156,7 @@ services:
     image: ${VALKEY_IMAGE}
 ```
 
-## Release receipts
+## Receipts
 
 A receipt binds the `bsmr.toml` digest, the exact lock, produced artifact
 digests, action evidence, and builder provenance:
@@ -167,8 +167,8 @@ bsmr deps receipt create \
   --source-commit <40-hex-sha> \
   --builder ci-runner \
   --workflow build \
-  --output release-receipt.json
-bsmr deps receipt verify release-receipt.json
+  --output receipt.json
+bsmr deps receipt verify receipt.json
 ```
 
 `bsmr deps receipt create` fails if any dependency is a `dir` checkout, so a

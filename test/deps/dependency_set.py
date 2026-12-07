@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from contracts import run_contract_tests
+
 SOURCE_COMMIT = "1" * 40
 # registry:2.8.3, pinned by its multi-platform index digest.
 REGISTRY_IMAGE = (
@@ -279,7 +281,7 @@ def verify_git_dependency(cli: CliRunner, workspace: Path) -> None:
     assert locked[0]["tag"] == "v6.19.1"
     assert "dir" not in locked[0]
 
-    receipt = project / "release-receipt.json"
+    receipt = project / "receipt.json"
     app.run(*receipt_args(project), "--output", str(receipt))
     app.run(*receipt_args(project), "--output", str(receipt), expect_ok=False)
     verified = app.json("deps", "receipt", "verify", str(receipt))
@@ -743,7 +745,7 @@ def verify_release_cache_and_tamper(
         server.stop()
         fresh.run("deps", "verify")
         fresh.run("build", "//:ok")
-        receipt = project / "release-receipt.json"
+        receipt = project / "receipt.json"
         fresh.run(*receipt_args(project), "--output", str(receipt))
         fresh.run("deps", "receipt", "verify", str(receipt))
     finally:
@@ -832,9 +834,10 @@ def main() -> None:
             verify_git_dependency(cli, workspace)
             verify_images_and_managed(cli, workspace)
             verify_release_dependency(cli, workspace)
+            run_contract_tests(binary=binary, workspace=workspace, env=env)
             print(
                 "PASS: dir, git, image, managed and release locks, versions, one source per name, "
-                "build gate, deps show, receipts"
+                "build gate, deps show, contracts, receipts"
             )
         finally:
             subprocess.run(

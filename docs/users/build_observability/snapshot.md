@@ -33,7 +33,7 @@ Failed or skipped targets, empty results, non-file outputs, unknown manifest fie
 Readers must reject unknown schemas. This prototype has one local component.
 
 This is a build-output snapshot, not a complete source/dependency lock or a
-release receipt. It does not prove source review, hermetic execution, test success,
+receipt. It does not prove source review, hermetic execution, test success,
 remote-cache trust, or durable publication. No production consumer should accept
 it as certification. Normal builds do not read or mutate this file yet.
 
