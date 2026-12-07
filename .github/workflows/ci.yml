@@ -356,6 +356,9 @@ jobs:
       - name: Verify Cargo build selections
         run: node test/rust/selection.ts target/debug/bsmr
         shell: bash
+      - name: Verify required-features pattern filtering
+        run: node test/rust/required_features.ts target/debug/bsmr
+        shell: bash
       - name: Verify joint Cargo selections
         run: python3 test/rust/roots.py target/debug/bsmr
         shell: bash
