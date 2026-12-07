@@ -29,15 +29,18 @@ const files: Record<string, string> = {
 	"proto/shop/v1/item.proto": item,
 };
 
-/** Build `target` and return its output path with the executors of its fetch and compile actions. */
-async function build(target: string): Promise<{ path: string; executors: Record<string, string> }> {
+type Command = { command: string[]; env: Record<string, string> };
+
+/** Build `target` and return its output path, the executors of its fetch and compile actions, and the compile command if it ran. */
+async function build(target: string): Promise<{ path: string; executors: Record<string, string>; compile: Command | undefined }> {
 	const { stdout, stderr } = await run(binary, ["build", target, "--show-output=json", "--console", "simple"], options);
 	const trace = /Build ID: ([a-f0-9-]+)/.exec(stderr)?.[1];
 	assert.ok(trace, stderr);
 	const log = await run(binary, ["log", "what-ran", "--trace-id", trace, "--format", "json", "--filter-category", "buf_(fetch|build)", "--no-remote"], options);
-	const actions = log.stdout.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { identity: string; reproducer: { executor: string } });
+	const actions = log.stdout.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { identity: string; reproducer: { executor: string; details: Command } });
 	const executors = Object.fromEntries(actions.map((action) => [/buf_(fetch|build)/.exec(action.identity)![0], action.reproducer.executor]));
-	return { path: Object.values(JSON.parse(stdout) as Record<string, string>)[0]!, executors };
+	const compile = actions.find((action) => action.identity.includes("buf_build"))?.reproducer.details;
+	return { path: Object.values(JSON.parse(stdout) as Record<string, string>)[0]!, executors, compile };
 }
 
 for (const [relative, content] of Object.entries(files)) {
@@ -68,6 +71,24 @@ try {
 	// After a clean, the fetched modules come back from the cache.
 	await run(binary, ["clean"], options);
 	assert.equal((await build("//proto:proto")).executors["buf_fetch"], "Cache");
+
+	// A dependency that buf.lock does not pin fails the library by name, before any fetch.
+	writeFileSync(join(cwd, "proto/buf.yaml"), files["proto/buf.yaml"]!.replace("deps:\n", "deps:\n  - buf.build/bufbuild/protovalidate\n"));
+	await assert.rejects(build("//proto:proto"), /`buf\.yaml` depends on `buf\.build\/bufbuild\/protovalidate`, which `buf\.lock` does not pin; run `buf dep update`/);
+	writeFileSync(join(cwd, "proto/buf.yaml"), files["proto/buf.yaml"]!);
+
+	// The compile cannot reach the registry. Its own command and environment, over an empty module
+	// directory, fail and download nothing. Without the proxy setting, the same command downloads.
+	writeFileSync(join(cwd, "proto/shop/v1/item.proto"), item.replace("}\n", "  string label = 3;\n}\n"));
+	const { compile, path } = await build("//proto:proto");
+	assert.ok(compile);
+	// Action paths are relative to the execution root, which sits beside the output root.
+	const execution = { ...options, cwd: join(path.split("/default/art/")[0]!, ".execroot/default") };
+	const [buf, ...declared] = compile.command as [string, ...string[]];
+	const args = declared.map((arg) => (arg.startsWith("--output=") ? `--output=${join(root, "probe.binpb")}` : arg));
+	const offline = { ...compile.env, BUF_CACHE_DIR: join(root, "empty") };
+	await assert.rejects(run(buf, args, { ...execution, env: offline }), /the server hosted at that remote is unavailable/);
+	await run(buf, args, { ...execution, env: { ...offline, HTTPS_PROXY: "" } });
 
 	// A lock whose digest does not match the registry's content fails the fetch.
 	writeFileSync(join(cwd, "proto/buf.lock"), lock.replace("b5:648a", "b5:748a"));

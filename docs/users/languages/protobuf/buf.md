@@ -188,8 +188,10 @@ generated code.
 
 ## Current boundary
 
-- `buf.yaml` `deps` need a `buf.lock` beside it. BSMR fetches each locked
-  module once, checks it against its digest, and compiles offline after that.
+- `buf.yaml` `deps` need a `buf.lock` beside it that pins every one of them. A
+  dependency that `buf.lock` does not pin fails the library with an error that
+  names it; run `buf dep update`. BSMR fetches each locked module once, checks
+  it against its digest, and compiles with no network after that.
   A dependency's files are imports: no output generates code for them.
 - `managed` mode in `buf.gen.yaml` is not supported.
 - A module may set only `path` and `name`. Modules must not contain each other.

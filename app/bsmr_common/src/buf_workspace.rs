@@ -50,9 +50,7 @@ enum BufWorkspaceError {
         field: String,
         expected: &'static str,
     },
-    #[error(
-        "`buf.yaml` depends on `{0}` and `buf.lock` is missing, so nothing pins the dependency; run `buf dep update`"
-    )]
+    #[error("`buf.yaml` depends on `{0}`, which `buf.lock` does not pin; run `buf dep update`")]
     UnlockedDependency(String),
     #[error("`buf.yaml` modules `{0}` and `{1}` overlap")]
     OverlappingModules(String, String),
@@ -523,10 +521,22 @@ pub async fn render(
     );
     let deps = config["deps"].as_vec().into_iter().flatten();
     let deps = deps.filter_map(Yaml::as_str).collect::<Vec<_>>();
-    let locked = listing
-        .get_file(PackageRelativePath::new(BUF_LOCK)?)
-        .is_some();
-    if let (Some(dependency), false) = (deps.first(), locked) {
+    // `buf.lock` pins each dependency by commit and digest. One it does not name has no pin, so
+    // the library says so by name, before any action asks the registry for it.
+    let lock = DiceFileComputations::read_file_if_exists(ctx, path(BUF_LOCK).as_ref()).await?;
+    let lock = lock.map(|lock| document(BUF_LOCK, &lock)).transpose()?;
+    let pins = lock.iter().filter_map(|lock| lock["deps"].as_vec());
+    let pins = pins.flatten().filter_map(|pin| pin["name"].as_str());
+    let pins = pins.collect::<Vec<_>>();
+    let pinned = |dependency: &str| {
+        // `owner/module:ref` names a label or a commit of the module.
+        let module = match dependency.rsplit_once(':') {
+            Some((module, reference)) if !reference.contains('/') => module,
+            _ => dependency,
+        };
+        pins.contains(&module)
+    };
+    if let Some(dependency) = deps.iter().find(|dependency| !pinned(dependency)) {
         // The package still loads. Its library fails when requested, and so does every output
         // over it, so nothing beside the workspace breaks.
         rules.push_str(&format!(

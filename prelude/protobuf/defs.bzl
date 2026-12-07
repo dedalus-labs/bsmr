@@ -70,6 +70,11 @@ def _import_path(ctx: AnalysisContext, src: Artifact) -> str:
         path = path[len(strip) + 1:]
     return paths.join(ctx.attrs.import_prefix, path) if ctx.attrs.import_prefix else path
 
+# buf has no switch that forbids downloads, and it reaches the registry through the proxy its
+# environment names. Nothing can listen on port 0, so no registry connection completes, and a
+# module that the fetched directory lacks fails the compile instead of being downloaded during it.
+_OFFLINE = {"HTTPS_PROXY": "http://127.0.0.1:0"}
+
 def _proto_library_impl(ctx: AnalysisContext) -> list[Provider]:
     if not ctx.attrs.srcs:
         fail("`srcs` must name at least one `.proto` file")
@@ -102,8 +107,7 @@ def _proto_library_impl(ctx: AnalysisContext) -> list[Provider]:
             [cmd_args(tree, format = "--path={}/" + path) for path in own],
             cmd_args(descriptor_set.as_output(), format = "--output={}"),
         ),
-        # Registry modules are read from the fetched cache. The compile reaches no network.
-        env = {"BUF_CACHE_DIR": registry.cache} if registry else {},
+        env = _OFFLINE | ({"BUF_CACHE_DIR": registry.cache} if registry else {}),
         category = "buf_build",
         identifier = ctx.label.name,
         allow_cache_upload = True,

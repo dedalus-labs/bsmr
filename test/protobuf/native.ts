@@ -100,7 +100,7 @@ try {
 	writeFileSync(join(cwd, "proto/buf.yaml"), `${workspace}deps:\n  - buf.build/googleapis/googleapis\n`);
 	await run(binary, ["targets", "//proto:"], options);
 	for (const target of ["//proto:proto", "//proto:go"]) {
-		await assert.rejects(build(target), /`buf\.yaml` depends on `buf\.build\/googleapis\/googleapis` and `buf\.lock` is missing/);
+		await assert.rejects(build(target), /`buf\.yaml` depends on `buf\.build\/googleapis\/googleapis`, which `buf\.lock` does not pin/);
 	}
 	writeFileSync(join(cwd, "proto/buf.yaml"), workspace);
 

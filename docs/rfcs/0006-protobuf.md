@@ -250,8 +250,13 @@ compiles against them in another.
   action that reads the network. Its key is `buf.lock` and the dependency list,
   so the fetch runs once per lock and is restored from the cache after that.
 - `proto_library` takes that target as `registry`. Its compile action reads the
-  modules from the fetched directory through `BUF_CACHE_DIR` and reaches no
-  network. Editing a `.proto` file does not fetch again.
+  modules from the fetched directory through `BUF_CACHE_DIR`. buf has no
+  offline switch, so the action sets `HTTPS_PROXY` to an address where nothing
+  can listen. A module that the directory lacks fails the compile and is never
+  downloaded during it. Editing a `.proto` file does not fetch again.
+- A dependency that `buf.lock` does not name has no digest to check. The
+  library fails before any fetch with an error that names the module and
+  `buf.lock`.
 
 A dependency's files are imports in the descriptor set. No output generates
 code for them and no check lints them, as with `buf generate` and `buf lint`.

@@ -43,7 +43,7 @@ try {
 
 	// The workspace gains a dependency that nothing pins, so its own targets fail by name.
 	appendFileSync(join(cwd, "proto/buf.yaml"), "deps:\n  - buf.build/googleapis/googleapis\n");
-	await assert.rejects(run(binary, ["build", "//proto:go", "--console", "simple"], options), /`buf\.yaml` depends on `buf\.build\/googleapis\/googleapis` and `buf\.lock` is missing/);
+	await assert.rejects(run(binary, ["build", "//proto:go", "--console", "simple"], options), /`buf\.yaml` depends on `buf\.build\/googleapis\/googleapis`, which `buf\.lock` does not pin/);
 
 	// The Go packages beside it still load, synchronize and run against the committed code.
 	await run(binary, ["go", "sync"], options);
@@ -54,7 +54,7 @@ try {
 	rmSync(join(cwd, "gen"), { recursive: true });
 	await assert.rejects(
 		run(binary, ["go", "sync"], options),
-		/cannot find module providing package example\.com\/shop\/gen\/greet\/v1[^]*These generator targets did not build[^]*`root\/\/proto:go`[^]*`buf\.lock` is missing/,
+		/cannot find module providing package example\.com\/shop\/gen\/greet\/v1[^]*These generator targets did not build[^]*`root\/\/proto:go`[^]*`buf\.lock` does not pin/,
 	);
 
 	console.log("ok: an unbuildable protobuf workspace fails its own targets and leaves committed Go code building");
