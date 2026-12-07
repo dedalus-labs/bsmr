@@ -213,6 +213,7 @@ async fn configure_toolchain(
 ) -> bsmr_error::Result<()> {
     let module_dir =
         resolve_module_dir(command.module.as_deref(), ctx.working_dir.path().as_path());
+    require_module(&module_dir, "toolchain")?;
     if command.update {
         return Err(
             go_toolchain::GoToolchainError::ImplicitUpdate(go_toolchain::pin_file_name(
@@ -244,6 +245,48 @@ async fn configure_toolchain(
     Ok(())
 }
 
+/// Fails when `root` holds no Go module, naming the command to run and the modules below `root`.
+fn require_module(root: &Path, command: &'static str) -> Result<(), GoCommandError> {
+    if root.join("go.mod").is_file() || root.join("go.work").is_file() {
+        return Ok(());
+    }
+    let mut modules = Vec::new();
+    let mut pending = vec![root.to_owned()];
+    while let Some(directory) = pending.pop() {
+        let read = |error: std::io::Error| GoCommandError::Io {
+            operation: "read directory",
+            path: directory.clone(),
+            message: error.to_string(),
+        };
+        for entry in fs::read_dir(&directory).map_err(read)? {
+            let path = entry.map_err(read)?.path();
+            let name = path.file_name().and_then(|name| name.to_str());
+            let name = name.ok_or_else(|| GoCommandError::NonUtf8Entry(path.clone()))?;
+            if !path.is_dir() || ignored_root_directory(name) || name == "node_modules" {
+                continue;
+            }
+            if path.join("go.mod").is_file() {
+                let module = path
+                    .strip_prefix(root)
+                    .expect("the walk stays below its root");
+                modules.push(module.to_string_lossy().into_owned());
+            } else {
+                pending.push(path);
+            }
+        }
+    }
+    modules.sort();
+    Err(GoCommandError::NoModule {
+        root: root.to_owned(),
+        command,
+        modules: if modules.is_empty() {
+            "none".to_owned()
+        } else {
+            modules.join(", ")
+        },
+    })
+}
+
 /// Synchronizes one Go module's SDK graph into the checkout's state root.
 async fn sync_module(
     module_dir: &Path,
@@ -261,9 +304,7 @@ async fn sync_module(
         path: module_dir.to_owned(),
         message: error.to_string(),
     })?;
-    if !root.join("go.mod").is_file() && !root.join("go.work").is_file() {
-        return Err(GoCommandError::NoModule(root).into());
-    }
+    require_module(&root, "sync")?;
     let project_root = ctx.paths()?.project_root();
     let pinned = go_toolchain::module_pin(&root)?;
     // A check never writes, so it verifies the recorded pin. A write records the pin's official
@@ -951,8 +992,14 @@ pub(super) enum GoCommandError {
     UnsupportedTarget(String),
     #[error("Go synchronization with --cgo requires the SDK execution host target")]
     CrossCgoTarget,
-    #[error("Go synchronization root `{0:?}` has neither go.mod nor go.work")]
-    NoModule(PathBuf),
+    #[error(
+        "`{root:?}` has neither go.mod nor go.work; run `bsmr go {command} <module directory>`. Modules below it: {modules}"
+    )]
+    NoModule {
+        root: PathBuf,
+        command: &'static str,
+        modules: String,
+    },
     #[error("Go synchronization root contains a non-UTF-8 entry `{0:?}`")]
     NonUtf8Entry(PathBuf),
     #[error("Go build-file name must be a single non-empty path component, got `{0}`")]

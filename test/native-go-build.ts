@@ -137,6 +137,23 @@ async function monorepoMissingRustToolchain() {
 	assert.match(showOutput.stdout, /root\/\/crates\/app:app/);
 }
 
+/** Name the module directories when a Go command runs at a root that holds no module. */
+async function moduleBelowRoot() {
+	const directory = join(root, "module-below-root");
+	mkdirSync(join(directory, "services/api"), { recursive: true });
+	workspaces.push(directory);
+	writeFileSync(join(directory, "services/api/go.mod"), `module example.com/api\n\ngo 1.26.0\ntoolchain go${version}\n`);
+	const context = { ...options, cwd: directory };
+	await run(executable, ["init"], context);
+	for (const command of ["sync", "toolchain"]) {
+		await assert.rejects(
+			run(executable, ["go", command], context),
+			new RegExp(`has neither go\\.mod nor go\\.work; run \`bsmr go ${command} <module directory>\`\\. Modules below it: services/api`),
+		);
+	}
+	await run(executable, ["go", "toolchain", "services/api"], context);
+}
+
 /** Exclude nested modules from a parent module's native Go import graph. */
 async function nestedModuleBoundary() {
 	const directory = join(root, "nested-module");
@@ -377,6 +394,7 @@ build\t${arch === "arm64" ? "GOARM64=v8.0" : "GOAMD64=v1"}
 	await monorepo();
 	await monorepoMissingRustToolchain();
 	await nestedModuleBoundary();
+	await moduleBelowRoot();
 	process.stdout.write(`ok: Go ${version} embeds, target selection, stripping, restoration, source roots, policy isolation, source/SDK invalidation, system-tool exclusion, tool directives, build info, tool retirement, Go beside Cargo and pnpm roots, Go beside uninstalled Rust toolchain, nested module boundaries\n`);
 } finally {
 	await Promise.all(workspaces.map((directory) => run(executable, ["kill"], { ...options, cwd: directory })));
