@@ -224,6 +224,26 @@ fn spawn_via_forkserver(
     unreachable!("workers should not be initialized off unix")
 }
 
+/// Parent of every worker socket directory. A short fixed path, not `$TMPDIR`, keeps the
+/// socket path under the 108 byte limit for Unix domain sockets.
+const WORKER_SOCKET_ROOT: &str = "/tmp";
+
+/// Creates the directory that holds one worker's socket.
+///
+/// The directory is created exclusively, with a random name and owner-only mode, directly in
+/// the shared temporary directory. It must not sit inside a fixed directory there: whoever
+/// creates that directory first owns it, and every other user's workers then depend on it.
+fn create_worker_socket_dir() -> bsmr_error::Result<AbsNormPathBuf> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("bsmr_worker-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    AbsNormPathBuf::new(builder.tempdir_in(WORKER_SOCKET_ROOT)?.keep())
+}
+
 async fn spawn_worker(
     worker_id: WorkerId,
     args: Vec<String>,
@@ -236,26 +256,21 @@ async fn spawn_worker(
 ) -> Result<WorkerHandle, WorkerInitError> {
     let dir_name = format!("{}-{}", dispatcher.trace_id(), worker_id);
     let dir_name = FileName::unchecked_new(&dir_name);
-    // Use fixed length path at /tmp to avoid 108 character limit for unix domain sockets
-    let socket_dir = AbsNormPathBuf::from("/tmp/bsmr_worker".to_owned())
-        .map_err(WorkerInitError::InternalError)?
-        .join(dir_name);
-    let socket_path = socket_dir.join(FileName::unchecked_new("socket"));
     let log_dir = home_bsmr_dir()
         .map_err(WorkerInitError::InternalError)?
         .join(FileName::unchecked_new("workers"))
         .join(dir_name);
-    // Create the socket directory last: an earlier failure would leak it before cleanup exists.
-    for dir in [&log_dir, &socket_dir] {
-        if fs_util::try_exists(dir).map_err(|e| WorkerInitError::InternalError(e.into()))? {
-            return Err(WorkerInitError::InternalError(bsmr_error!(
-                bsmr_error::ErrorTag::WorkerDirectoryExists,
-                "Directory for worker already exists: {:?}",
-                dir
-            )));
-        }
-        fs_util::create_dir_all(dir).map_err(|e| WorkerInitError::InternalError(e.into()))?;
+    if fs_util::try_exists(&log_dir).map_err(|e| WorkerInitError::InternalError(e.into()))? {
+        return Err(WorkerInitError::InternalError(bsmr_error!(
+            bsmr_error::ErrorTag::WorkerDirectoryExists,
+            "Directory for worker already exists: {:?}",
+            log_dir
+        )));
     }
+    fs_util::create_dir_all(&log_dir).map_err(|e| WorkerInitError::InternalError(e.into()))?;
+    // Create the socket directory last: an earlier failure would leak it before cleanup exists.
+    let socket_dir = create_worker_socket_dir().map_err(WorkerInitError::InternalError)?;
+    let socket_path = socket_dir.join(FileName::unchecked_new("socket"));
     let std_redirects = StdRedirectPaths {
         stdout: log_dir.join(FileName::unchecked_new("stdout")),
         stderr: log_dir.join(FileName::unchecked_new("stderr")),
@@ -774,6 +789,36 @@ mod tests {
             env: vec![],
             timeout_s: None,
         }
+    }
+
+    /// Each worker socket directory must be private and must not depend on a directory that
+    /// another user could have created first. The test checks the two properties that give
+    /// that: the directory sits directly in the temporary root, and only its owner has access.
+    #[cfg(unix)]
+    #[test]
+    fn worker_socket_dir_is_private_and_has_no_shared_parent() -> bsmr_error::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::Path;
+
+        use super::WORKER_SOCKET_ROOT;
+        use super::create_worker_socket_dir;
+
+        let first = create_worker_socket_dir()?;
+        let second = create_worker_socket_dir()?;
+
+        for dir in [&first, &second] {
+            assert_eq!(
+                dir.parent().unwrap().as_path(),
+                Path::new(WORKER_SOCKET_ROOT)
+            );
+            let mode = std::fs::metadata(dir.as_path())?.permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        assert_ne!(first, second);
+        for dir in [&first, &second] {
+            std::fs::remove_dir(dir.as_path())?;
+        }
+        Ok(())
     }
 
     #[tokio::test]
