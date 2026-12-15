@@ -26,6 +26,7 @@ use pagable::Pagable;
 use pagable::pagable_typetag;
 
 use super::catalog;
+use super::configured::CodeExecution;
 use super::entry::Entry;
 use super::entry::Mode;
 use super::entry::Origin;
@@ -688,18 +689,20 @@ impl Key for RustPlanKey {
             }));
         }
         let platform = ctx.compute(&crate::execution::ExecutionPlatformKey).await?;
+        let declared;
         let execution = if crate::execution::has_declared_inputs_profile(&platform) {
-            super::configured::CodeExecution::DeclaredInputs
-        } else if ctx
-            .compute(&crate::execution::DeclaredInputsPlatformKey)
-            .await?
-            .as_ref()
-            .as_ref()
-            .is_ok_and(|props| crate::execution::has_declared_inputs_profile(props))
-        {
-            super::configured::CodeExecution::PerActionDeclaredInputs
+            CodeExecution::DeclaredInputs
         } else {
-            super::configured::CodeExecution::CompilerOnly
+            declared = ctx
+                .compute(&crate::execution::DeclaredInputsPlatformKey)
+                .await?;
+            match declared.as_ref() {
+                Ok(props) if crate::execution::has_declared_inputs_profile(props) => {
+                    CodeExecution::PerActionDeclaredInputs
+                }
+                Ok(_) => CodeExecution::CompilerOnly("unverified executor profile"),
+                Err(reason) => CodeExecution::CompilerOnly(reason),
+            }
         };
         let source = super::configured::render(
             &bytes,
