@@ -278,10 +278,7 @@ jobs:
         run: cp tools/cargo/target/debug/bsmr-cargo target/debug/bsmr-cargo
         shell: bash
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: 0.13.10
-          enable-cache: false
+        uses: ./.github/actions/ci/uv
       - name: Verify materializer behavior
         env:
           BSMR_BINARY: target/debug/bsmr
@@ -319,11 +316,6 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 26.5.1
-      - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: 0.13.10
-          enable-cache: false
       - name: Verify native architecture
         run: node -e 'require('"'"'node:assert/strict'"'"').equal(process.arch, process.argv[1])' "$HOLLYWOOD_COMMAND_ARG_2"
         shell: bash
@@ -651,10 +643,7 @@ jobs:
       - name: Install Rust tooling
         uses: ./.github/actions/rust/install
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: 0.13.10
-          enable-cache: false
+        uses: ./.github/actions/ci/uv
       - name: Install pinned Rust compiler
         run: rustup toolchain install nightly-2026-04-11 --profile minimal --no-self-update
         shell: bash

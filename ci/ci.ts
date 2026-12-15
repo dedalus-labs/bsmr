@@ -17,7 +17,7 @@ import { osvAuditAction } from "./osv-audit.ts";
 import { verifySha256Action } from "./verify-sha256.ts";
 import { typescriptCache } from "./typescript/cache.ts";
 import { buildEnvironment, macRustPrelude, macRustSteps } from "./runner/build.ts";
-import { setupUv } from "./uv.ts";
+import { installUv } from "./uv.ts";
 import ociTools from "../prelude/oci/tools.json" with { type: "json" };
 import { ociCache } from "./oci/cache.ts";
 
@@ -403,7 +403,7 @@ export const ci = workflow({
 			env: rustEnvironment,
 			steps: [
 				...buildEngine(saveRustCache),
-				setupUv,
+				uses(installUv, { with: {} }),
 				{
 					name: "Verify materializer behavior",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
@@ -435,7 +435,6 @@ export const ci = workflow({
 					run: command({ file: "python3", args: ["test/init/first_run.py", "target/debug/bsmr"] }),
 				},
 				setupNode,
-				setupUv,
 				{
 					name: "Verify native architecture",
 					run: command({ file: "node", args: ["-e", "require('node:assert/strict').equal(process.arch, process.argv[1])", expr<string>("matrix.architecture")] }),
