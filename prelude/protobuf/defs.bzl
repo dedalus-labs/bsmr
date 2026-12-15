@@ -6,6 +6,7 @@
 # Defines protobuf libraries and the generators that turn their descriptor sets into source code.
 
 load("@prelude//:paths.bzl", "paths")
+load("@prelude//toolchains:protobuf.bzl", "BINARIES", "NODE_PLUGINS")
 load("@prelude//typescript:defs.bzl", "TypescriptSourcesInfo")
 
 ProtoInfo = provider(fields = {
@@ -197,3 +198,22 @@ unsupported_proto_output = rule(
     attrs = {"reason": attrs.string()},
     doc = "Stands in for a library or generator entry that cannot be built, and fails with the reason when requested.",
 )
+
+def pinned_protobuf_tool(tool: str, version: str | None) -> str:
+    """Names the pinned release of `tool`: `version` when given, otherwise the default.
+
+    A version that is not pinned names a target in the calling package that fails when
+    requested, so the package loads and only the outputs that need that release fail.
+    """
+    if version == None:
+        return "toolchains//:" + tool
+    versions = (BINARIES.get(tool) or NODE_PLUGINS[tool]).versions
+    if version in versions:
+        return "toolchains//:{}-{}".format(tool, version)
+    name = "__bsmr_unpinned_{}_{}".format(tool, version)
+    if not rule_exists(name):
+        unsupported_proto_output(
+            name = name,
+            reason = "{} {} is not a pinned version; choose one of {}".format(tool, version, sorted(versions)),
+        )
+    return ":" + name

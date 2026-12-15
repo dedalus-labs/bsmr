@@ -98,11 +98,16 @@ try {
 	}
 	writeFileSync(join(cwd, "proto/buf.yaml"), workspace);
 
+	// A version that is not pinned fails the outputs that name it. The package loads and its other outputs build.
+	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators.replace("v1.36.11", "v1.0.0"));
+	await assert.rejects(build("//proto:go"), /protoc-gen-go 1\.0\.0 is not a pinned version; choose one of \["1\.36\.11", "1\.36\.12"\]/);
+	await build("//proto:connect-go");
+	writeFileSync(join(cwd, "proto/buf.gen.yaml"), generators);
+
 	// Unsupported or invalid configuration fails at load time and names the file and the field.
 	await rejects("proto/buf.yaml", "version: v1\n", /`buf\.yaml` must declare `version: v2`; run `buf config migrate` to convert it/);
 	await rejects("proto/buf.yaml", `${workspace}    excludes:\n      - types/acme\n`, /`buf\.yaml` field `modules\[1\]\.excludes` is not supported/);
 	await rejects("proto/buf.yaml", "version: v2\nmodules:\n  - path: api\n  - path: api-next\n  - path: api/greet\n", /`buf\.yaml` modules `api` and `api\/greet` overlap/);
-	await rejects("proto/buf.gen.yaml", generators.replace("v1.36.11", "v1.0.0"), /protoc-gen-go 1\.0\.0 is not a pinned version; choose one of \["1\.36\.11", "1\.36\.12"\]/);
 	await rejects("proto/buf.gen.yaml", generators.replace("out: ../gen", "out: ../../gen"), /`buf\.gen\.yaml` field `plugins\[0\]\.out` must be a directory inside the project/);
 	await rejects("proto/buf.gen.yaml", `${generators}managed:\n  enabled: true\n`, /`buf\.gen\.yaml` field `managed` is not supported/);
 

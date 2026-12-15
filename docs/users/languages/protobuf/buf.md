@@ -64,6 +64,11 @@ An entry is a target that fails when you build it, with the reason, if its
 generator is not in the table or it sets a field other than `remote`, `local`,
 `out` and `opt`. The other outputs of the same file still build.
 
+When an entry of a Go `out` directory does not build, `bsmr go sync` takes the
+whole directory from the files the module commits there and names the target
+that did not build. No part of that directory is generated until every entry
+that writes it builds.
+
 ## Use the generated code
 
 `out` decides which package receives an output, as it decides where

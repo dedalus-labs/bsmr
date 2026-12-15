@@ -353,6 +353,7 @@ async fn sync_module(
             Some(&fingerprint),
             mode,
         )?;
+        go_generated::report(&unavailable)?;
         return Ok((graph.packages, report));
     }
     let mut patterns = discover_patterns(&root)?;
@@ -431,6 +432,7 @@ async fn sync_module(
             },
         )?;
     }
+    go_generated::report(&unavailable)?;
     Ok((graph.total_packages(), report))
 }
 
