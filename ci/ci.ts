@@ -445,7 +445,7 @@ export const ci = workflow({
 				},
 				{
 					name: "Install stable Rust test toolchain",
-					run: command({ file: "rustup", args: ["toolchain", "install", "1.97.1", "1.100.1", "--profile", "minimal", "--no-self-update"] }),
+					run: command({ file: "rustup", args: ["toolchain", "install", "1.97.1", "1.100.1", "--profile", "minimal", "--component", "clippy", "--no-self-update"] }),
 				},
 				{
 					name: "Verify stable Rust feature gates",
@@ -486,6 +486,10 @@ export const ci = workflow({
 				{
 					name: "Verify Rust library formats",
 					run: command({ file: "node", args: ["test/rust/libraries.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify Clippy driver wrapper",
+					run: command({ file: "node", args: ["test/rust/clippy_wrapper.ts", "target/debug/bsmr"] }),
 				},
 				{
 					name: "Verify Cargo integration tests",
