@@ -279,25 +279,39 @@ impl Package {
             let test = format!("__bsmr_test_{}_{}", entrypoint.kind(), target.name);
             let origin = patterns
                 .iter()
-                .filter_map(|(pattern, origin)| {
-                    (match pattern {
-                        ParsedPattern::Target(owner, name, _) => {
-                            *owner == label
-                                && (name.as_str() == alias
-                                    || (mode == Mode::Test && name.as_str() == test)
-                                    || (mode == Mode::Test
-                                        && entrypoint.kind() == "test"
-                                        && normal.iter().any(|alias| alias == name.as_str()))
+                .filter_map(|(pattern, origin)| match pattern {
+                    ParsedPattern::Target(owner, name, _) if *owner == label => {
+                        if entrypoint.kind() == "test" {
+                            if mode == Mode::Test && name.as_str() == test {
+                                Some(*origin)
+                            } else if mode == Mode::Test
+                                && (normal.iter().any(|alias| alias == name.as_str())
                                     || package_alias
                                         .as_ref()
                                         .is_some_and(|alias| alias == name.as_str()))
+                            {
+                                Some(Origin::Directory)
+                            } else {
+                                None
+                            }
+                        } else if name.as_str() == alias
+                            || (mode == Mode::Test && name.as_str() == test)
+                            || package_alias
+                                .as_ref()
+                                .is_some_and(|alias| alias == name.as_str())
+                        {
+                            Some(*origin)
+                        } else {
+                            None
                         }
-                        ParsedPattern::Package(owner) => *owner == label,
-                        ParsedPattern::Recursive(prefix) => {
-                            label.as_cell_path().starts_with(prefix.as_ref())
-                        }
-                    })
-                    .then_some(*origin)
+                    }
+                    ParsedPattern::Package(owner) if *owner == label => Some(Origin::Directory),
+                    ParsedPattern::Recursive(prefix)
+                        if label.as_cell_path().starts_with(prefix.as_ref()) =>
+                    {
+                        Some(Origin::Directory)
+                    }
+                    _ => None,
                 })
                 .min();
             if let Some(origin) = origin {
