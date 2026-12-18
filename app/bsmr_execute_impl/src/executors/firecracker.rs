@@ -961,16 +961,26 @@ fn validate_output_symlink(path: &Path, target: &Path, root: &Path) -> bsmr_erro
 }
 
 /// Resolves a relative symlink lexically and proves it remains below `root`.
+///
+/// The lexical answer matches the filesystem only while no `..` follows a named component.
+/// A named component may itself be a symlink, and `..` then climbs from wherever that link
+/// points, not from where the text says. Leading `..` components are exact because they
+/// climb from the link's own real directory. When every link in a tree obeys this rule, a
+/// path through any chain of them only descends from a directory already inside `root`.
 pub(super) fn relative_symlink_stays_within(path: &Path, target: &Path, root: &Path) -> bool {
     if target.is_absolute() || target.as_os_str().to_string_lossy().contains('\\') {
         return false;
     }
     let mut resolved = path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
+    let mut descended = false;
     for component in target.components() {
         match component {
             Component::CurDir => {}
-            Component::Normal(name) => resolved.push(name),
-            Component::ParentDir if resolved.pop() => {}
+            Component::Normal(name) => {
+                descended = true;
+                resolved.push(name);
+            }
+            Component::ParentDir if !descended && resolved.pop() => {}
             _ => return false,
         }
     }
@@ -1681,6 +1691,46 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// Each link is judged alone, so the verdict must hold whatever the other links in the
+    /// tree are. The test builds two links that each resolve inside the root as text and shows
+    /// that the filesystem resolves the second one outside it, then asserts that the check
+    /// refuses that link. A real directory is used because the defect is the gap between the
+    /// lexical answer and the kernel's.
+    #[cfg(unix)]
+    #[test]
+    fn output_symlinks_cannot_escape_through_another_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let root = base.join("stage/bsmr-out/assets");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(base.join("secret"), "").unwrap();
+        let chained = Path::new("here/here/here/../../../secret");
+        std::os::unix::fs::symlink(".", root.join("here")).unwrap();
+        std::os::unix::fs::symlink(chained, root.join("current")).unwrap();
+
+        let resolved = root.join("current").canonicalize().unwrap();
+        assert_eq!(resolved, base.join("secret"));
+        assert!(!resolved.starts_with(&root));
+
+        let declared = Path::new("bsmr-out/assets");
+        assert!(relative_symlink_stays_within(
+            Path::new("bsmr-out/assets/here"),
+            Path::new("."),
+            declared
+        ));
+        assert!(!relative_symlink_stays_within(
+            Path::new("bsmr-out/assets/current"),
+            chained,
+            declared
+        ));
+        // Leading `..` components stay exact, so ordinary sibling links keep working.
+        assert!(relative_symlink_stays_within(
+            Path::new("bsmr-out/assets/bin/tool"),
+            Path::new("../lib/tool"),
+            declared
+        ));
     }
 
     /// Input symlinks may move within the action root but never above it.
