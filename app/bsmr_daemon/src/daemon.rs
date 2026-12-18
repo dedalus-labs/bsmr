@@ -142,11 +142,36 @@ pub(crate) fn init_listener() -> bsmr_error::Result<(std::net::TcpListener, Conn
     Ok((listener, endpoint))
 }
 
+/// Creates `bsmrd.info`, which holds the daemon's auth token, readable only by its owner.
+///
+/// The daemon forces a permissive umask and listens on a loopback TCP port that every local
+/// user can reach, so the token is the only thing that separates users. A file left by an
+/// earlier daemon is removed, not truncated: truncation would keep its mode and would keep
+/// serving the new token to anyone who already holds it open.
+#[cfg(unix)]
+fn create_process_info_file(daemon_dir: &DaemonDir) -> bsmr_error::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let path = daemon_dir.bsmrd_info();
+    fs_util::remove_all(&path).categorize_internal()?;
+    Ok(std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)?)
+}
+
+/// Creates `bsmrd.info`. Windows inherits the access control list of the user's profile.
+#[cfg(not(unix))]
+fn create_process_info_file(daemon_dir: &DaemonDir) -> bsmr_error::Result<File> {
+    Ok(File::create(daemon_dir.bsmrd_info())?)
+}
+
 pub(crate) fn write_process_info(
     daemon_dir: &DaemonDir,
     process_info: &DaemonProcessInfo,
 ) -> bsmr_error::Result<()> {
-    let file = File::create(daemon_dir.bsmrd_info())?;
+    let file = create_process_info_file(daemon_dir)?;
     serde_json::to_writer(&file, &process_info)?;
     // Fsync so the endpoint/auth token are durable before clients race
     // to read this file; a crash here would otherwise lose them.
@@ -695,6 +720,47 @@ mod tests {
     use rand::Rng as _;
     use rand::SeedableRng;
     use tokio::runtime::Handle;
+
+    /// The auth token file must be private to its owner whatever mode an earlier daemon
+    /// left behind. The stale file is created group- and world-readable on purpose, so the
+    /// test does not depend on the umask of the process that runs it.
+    #[cfg(unix)]
+    #[test]
+    fn process_info_is_readable_only_by_its_owner() -> bsmr_error::Result<()> {
+        use std::fs::File;
+        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::PermissionsExt;
+
+        use bsmr_common::daemon_dir::DaemonDir;
+
+        use super::write_process_info;
+
+        let temp = ProjectRootTemp::new()?;
+        let daemon_dir = DaemonDir {
+            path: temp.path().root().to_owned(),
+        };
+        let info = daemon_dir.bsmrd_info();
+        std::fs::write(&info, "stale")?;
+        std::fs::set_permissions(&info, std::fs::Permissions::from_mode(0o644))?;
+        let stale_inode = std::fs::metadata(&info)?.ino();
+        // Held open across the rewrite, like a reader that opened the stale file.
+        let _stale_reader = File::open(&info)?;
+
+        let process_info = DaemonProcessInfo {
+            pid: process::id() as i64,
+            endpoint: "tcp:127.0.0.1:1".to_owned(),
+            version: "test".to_owned(),
+            auth_token: "token".to_owned(),
+        };
+        write_process_info(&daemon_dir, &process_info)?;
+
+        let metadata = std::fs::metadata(&info)?;
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        assert_ne!(metadata.ino(), stale_inode);
+        let written: DaemonProcessInfo = serde_json::from_slice(&std::fs::read(&info)?)?;
+        assert_eq!(written.auth_token, "token");
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_daemon_smoke() {
