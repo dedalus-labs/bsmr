@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Run the real BSMR_BINARY, giving the candidate the fault named by GATE_FAULT."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+binary, args = os.environ["BSMR_BINARY"], sys.argv[1:]
+release = args[1] == "gate-release"
+command = args[2]
+fault = "" if release else os.environ["GATE_FAULT"]
+cache = os.environ["BSMR_LOCAL_CACHE_DIR"]
+
+if command == "build":
+    # The release's fixed second makes the fault-free candidate pass regardless of machine noise.
+    time.sleep(1 if release else 2 if fault == "slow" else 0)
+if command != "log" or not fault:
+    code = subprocess.run([binary, *args]).returncode
+    if fault == "forgetful-restart" and command == "kill" and "round-1-" in cache:
+        shutil.rmtree(cache)
+        os.mkdir(cache)
+    sys.exit(code)
+
+lines = subprocess.run(
+    [binary, *args], check=True, capture_output=True, text=True
+).stdout.splitlines()
+events = [json.loads(line) if line.startswith("{") else line for line in lines]
+snapshots = []
+for event in events:
+    if isinstance(event, dict):
+        instant = event.get("Event", {}).get("data", {}).get("Instant", {})
+        if "Snapshot" in (instant.get("data") or {}):
+            snapshots.append((instant, instant["data"]["Snapshot"]))
+first, last = snapshots[0][1], snapshots[-1][1]
+if fault == "missing-counter":
+    del last["re_action_cache_started"]
+elif fault == "negative-counter":
+    first["re_download_bytes"] = -1
+elif fault == "falling-counter":
+    first["re_download_bytes"] = last["re_download_bytes"] + 1
+elif fault == "one-snapshot":
+    for instant, _ in snapshots[1:]:
+        instant["data"] = None
+elif fault == "extra-download":
+    last["re_download_bytes"] += 1024 * 1024
+for event in events:
+    print(json.dumps(event) if isinstance(event, dict) else event)

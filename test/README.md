@@ -116,10 +116,17 @@ fresh NativeLink cache that verifies every blob's digest on write.
 
 Each run measures four scenarios: cold, hot, a clean build served by the remote
 cache, and a daemon restart. The candidate fails if its median time exceeds the
-release's by more than 15% and 2 s, if it downloads more than 10% and 16 MiB
-more, or if its restart asks the remote cache anything. The verdict table goes to
-the job summary. The `Release gate` workflow runs it on release-please pull
-requests, on dispatch, and on pushes that change the gate.
+release's by more than 15%, if its median download exceeds the release's by more
+than 10%, or if any restart asks the remote cache anything. The gate also fails
+if a remote-hit build restores no action from the remote cache, or if an event log
+has fewer than two snapshots or a missing, invalid or falling counter. The
+verdict table goes to the job summary. The `Release gate` workflow runs it on
+release-please pull requests, on dispatch, and on pushes that change the gate.
+
+Run `BSMR_BINARY=/path/to/bsmr NATIVELINK_BINARY=/path/to/nativelink uvx pytest@9.0.2 -q test/release/test_gate.py`
+to check what the gate accepts and rejects. It runs the whole gate on a small
+project, with the same binary as release and candidate, and gives the candidate one
+fault at a time. The workflow runs it before the real comparison.
 
 ## Temporary files
 
