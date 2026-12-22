@@ -86,7 +86,7 @@ def test_invariant_sound_candidate_passes(gate: Gate) -> None:
     [
         ("slow", "hot time: "),
         ("extra-download", "cold downloaded: "),
-        ("empty-remote", "remote-hit fewest remote hits: 0 against 1"),
+        ("unpublished", "remote-hit fewest remote hits: 0 against 1"),
         ("forgetful-restart", "restart most remote lookups: 1 against 0"),
         ("missing-counter", "invalid re_action_cache_started sequence: "),
         ("negative-counter", "invalid re_download_bytes sequence: -1"),
@@ -99,4 +99,4 @@ def test_invariant_fault_fails_the_gate(gate: Gate, fault: str, violation: str) 
     """Invariant: one fault fails the gate. Witness: the error names the faulty measurement."""
     result = gate.run(fault=fault)
     assert result.returncode == 1, result.stdout
-    assert violation in result.stderr
+    assert violation in result.stderr, result.stderr

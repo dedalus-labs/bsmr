@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 binary, args = os.environ["BSMR_BINARY"], sys.argv[1:]
 release = args[1] == "gate-release"
@@ -18,15 +17,14 @@ cache = os.environ["BSMR_LOCAL_CACHE_DIR"]
 if command == "build":
     # The release's fixed second makes the fault-free candidate pass regardless of machine noise.
     time.sleep(1 if release else 2 if fault == "slow" else 0)
+    if fault == "unpublished" and cache.endswith("cache-1"):
+        # Without the remote cache settings, the first machine publishes nothing to restore.
+        args = args[:4]
 if command != "log" or not fault:
     code = subprocess.run([binary, *args]).returncode
     if fault == "forgetful-restart" and command == "kill" and "round-1-" in cache:
         shutil.rmtree(cache)
         os.mkdir(cache)
-    if fault == "empty-remote" and command == "kill":
-        for entry in (Path(cache).parent / "nativelink" / "ac" / "content").rglob("*"):
-            if entry.is_file():
-                entry.unlink()
     sys.exit(code)
 
 lines = subprocess.run(

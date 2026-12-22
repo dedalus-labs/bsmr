@@ -7,6 +7,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { appendFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -183,6 +184,7 @@ function nativelinkConfig(data: string): string {
 async function round(subject: Subject, nativelink: string, root: string, samples: Samples): Promise<void> {
 	const data = join(root, "nativelink");
 	const server = spawnServer(nativelink, [nativelinkConfig(data)], "nativelink");
+	const exited = once(server.child, "exit");
 	const remote = `grpc://127.0.0.1:${nativelinkPort}`;
 	const build = [
 		"build", "//:bsmr",
@@ -214,6 +216,8 @@ async function round(subject: Subject, nativelink: string, root: string, samples
 		throw new Error(`${error instanceof Error ? error.message : String(error)}\n--- nativelink logs ---\n${server.logs()}`);
 	} finally {
 		server.child.kill("SIGTERM");
+		// The next round listens on the same port.
+		await exited;
 		rmSync(root, { recursive: true, force: true });
 	}
 }
