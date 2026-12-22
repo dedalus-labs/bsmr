@@ -64,7 +64,7 @@ This procedure starts a local NativeLink server and runs a remote build with rem
    bsmr build //tests:tests
    ```
 
-   The summary reports remote executions (`remote: 3, local: 1`). Run `bsmr clean` and `bsmr build //tests:tests` again. With local cache writes enabled and entries retained, expect local hits for all four actions (`cached: 4, remote: 0, local: 0`). Run `bsmr log what-ran --format json` to inspect per-action executors (`"Re"`, `"Cache"`, and `"Local"`).
+   The summary reports remote executions (`remote: 3, local: 1`). Run `bsmr clean` and `bsmr build //tests:tests` again. With local cache writes enabled and entries retained, expect local hits for all four actions (`cached: 4, remote: 0, local: 0`). Run `bsmr log what-ran --format json` to inspect per-action executors (`"Re"`, `"Cache"`, and `"Local"`). To see remote action cache hits from a second machine, follow [Share one server across machines](https://github.com/dedalus-labs/bsmr/tree/main/examples/remote_execution/nativelink#share-one-server-across-machines).
 
 ### Remote caching with the default platform
 
