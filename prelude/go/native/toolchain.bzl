@@ -93,7 +93,6 @@ def native_go_toolchains(lock: str):
         name = "go",
         env_go_arch = _target_goarch(),
         env_go_os = _target_goos(),
-        env_go_experiment = ["none"],
         go_distr = ":go_distr",
         allow_local_cache_upload = True,
         visibility = ["PUBLIC"],
