@@ -41,6 +41,8 @@ type LogLine = Readonly<{
 		SpanEnd?: { data?: { ActionExecution?: { execution_kind: number } } };
 		Instant?: { data?: { Snapshot?: Snapshot } };
 	} };
+	/** The command's result, which ends every complete log. */
+	Result?: object;
 }>;
 
 /**
@@ -86,6 +88,7 @@ function growth(label: string, snapshots: readonly Snapshot[], name: string): nu
  * @param subject - Binary whose last command is read.
  * @param cache - Local action cache directory the command used.
  * @returns Actions executed or restored remotely, remote action cache lookups and remote bytes downloaded.
+ * @throws When the log is incomplete or a counter cannot be trusted.
  */
 async function eventCounts(subject: Subject, cache: string): Promise<Omit<Metrics, "seconds">> {
 	const child = spawn(subject.bsmr, ["--isolation-dir", `gate-${subject.label}`, "log", "show"], {
@@ -96,9 +99,12 @@ async function eventCounts(subject: Subject, cache: string): Promise<Omit<Metric
 	const exited = new Promise<number | null>((done) => child.once("exit", done));
 	let [executed, remoteHits] = [0, 0];
 	const snapshots: Snapshot[] = [];
+	let complete = false;
 	for await (const line of createInterface({ input: child.stdout })) {
 		if (!line.startsWith("{")) continue;
-		const data = (JSON.parse(line) as LogLine).Event?.data;
+		const entry = JSON.parse(line) as LogLine;
+		complete ||= entry.Result !== undefined;
+		const data = entry.Event?.data;
 		const kind = data?.SpanEnd?.data?.ActionExecution?.execution_kind;
 		if (kind !== undefined && executedKinds.has(kind)) executed += 1;
 		if (kind !== undefined && remoteHitKinds.has(kind)) remoteHits += 1;
@@ -107,6 +113,8 @@ async function eventCounts(subject: Subject, cache: string): Promise<Omit<Metric
 	}
 	const code = await exited;
 	if (code !== 0) throw new Error(`${subject.label}: bsmr log show exited with ${String(code)}`);
+	// `log show` reads a truncated log without an error, which would hide the last counters.
+	if (!complete) throw new Error(`${subject.label}: the event log ends before the command's result`);
 	return {
 		executed,
 		remoteHits,

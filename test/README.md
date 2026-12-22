@@ -119,9 +119,10 @@ cache, and a daemon restart. The candidate fails if its median time exceeds the
 release's by more than 15%, if its median download exceeds the release's by more
 than 10%, or if any restart asks the remote cache anything. The gate also fails
 if a remote-hit build restores no action from the remote cache, or if an event log
-has fewer than two snapshots or a missing, invalid or falling counter. The
-verdict table goes to the job summary. The `Release gate` workflow runs it on
-release-please pull requests, on dispatch, and on pushes that change the gate.
+is truncated, has fewer than two snapshots, or has a missing, invalid or falling
+counter. The verdict table goes to the job summary. The `Release gate` workflow
+runs it on release-please pull requests, on dispatch, and on pushes that change
+the gate.
 
 Run `BSMR_BINARY=/path/to/bsmr NATIVELINK_BINARY=/path/to/nativelink uvx pytest@9.0.2 -q test/release/test_gate.py`
 to check what the gate accepts and rejects. It runs the whole gate on a small

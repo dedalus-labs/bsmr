@@ -91,6 +91,7 @@ def test_invariant_sound_candidate_passes(gate: Gate) -> None:
         ("missing-counter", "invalid re_action_cache_started sequence: "),
         ("negative-counter", "invalid re_download_bytes sequence: -1"),
         ("falling-counter", "invalid re_download_bytes sequence: "),
+        ("truncated-log", "candidate: the event log ends before the command's result"),
         ("one-snapshot", "candidate: the event log has 1 snapshots"),
     ],
 )

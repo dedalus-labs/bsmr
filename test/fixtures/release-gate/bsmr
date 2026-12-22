@@ -45,10 +45,12 @@ if fault == "missing-counter":
 elif fault == "negative-counter":
     first["re_download_bytes"] = -1
 elif fault == "falling-counter":
-    first["re_download_bytes"] = last["re_download_bytes"] + 1
+    snapshots[1][1]["re_download_bytes"] = last["re_download_bytes"] + 1
 elif fault == "one-snapshot":
     for instant, _ in snapshots[1:]:
         instant["data"] = None
+elif fault == "truncated-log":
+    events = [event for event in events if not isinstance(event, dict) or "Result" not in event]
 elif fault == "extra-download":
     last["re_download_bytes"] += 1024 * 1024
 for event in events:
