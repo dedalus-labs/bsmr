@@ -77,7 +77,7 @@ A second client with an empty local cache gets the same results from the server'
 ```console
 bsmr kill
 bsmr clean
-export BSMR_LOCAL_CACHE_DIR=$HOME/.bsmr-second-client
+export BSMR_LOCAL_CACHE_DIR=$(mktemp -d "$HOME/.bsmr-second-client.XXXXXX")
 bsmr build //tests:tests
 ```
 
