@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -98,13 +98,7 @@ try {
 	const restored = await build({ pnpm_install: "Cache", typescript_library: "Cache" }, "original");
 	assert.equal(restored.digest, first.digest);
 	assert.equal(restored.actionDigest, first.actionDigest);
-	// A hard-linked restoration shares the stored object's inode, so it must refuse writes. A
-	// cloned or copied restoration is writable and owns its bytes.
-	if (statSync(restored.program).nlink > 1) {
-		assert.throws(() => writeFileSync(restored.program, "mutated output"), { code: "EACCES" });
-	} else {
-		writeFileSync(restored.program, "mutated output");
-	}
+	writeFileSync(restored.program, "mutated output");
 	await run(executable, ["clean"], options);
 	const isolated = await build({ pnpm_install: "Cache", typescript_library: "Cache" }, "original");
 	assert.equal(isolated.digest, first.digest, "an output write must not change cached bytes");
