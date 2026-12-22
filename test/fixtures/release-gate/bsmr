@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 binary, args = os.environ["BSMR_BINARY"], sys.argv[1:]
 release = args[1] == "gate-release"
@@ -22,6 +23,10 @@ if command != "log" or not fault:
     if fault == "forgetful-restart" and command == "kill" and "round-1-" in cache:
         shutil.rmtree(cache)
         os.mkdir(cache)
+    if fault == "empty-remote" and command == "kill":
+        for entry in (Path(cache).parent / "nativelink" / "ac" / "content").rglob("*"):
+            if entry.is_file():
+                entry.unlink()
     sys.exit(code)
 
 lines = subprocess.run(

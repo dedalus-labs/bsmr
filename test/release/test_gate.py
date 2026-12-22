@@ -32,15 +32,7 @@ class Gate:
         identity = ["-c", "user.name=gate", "-c", "user.email=gate@example.com"]
         subprocess.run(["git", *identity, *args], cwd=self.project, check=True)
 
-    def stop_uploads(self) -> None:
-        """Commit a candidate whose action never reaches the remote cache."""
-        rules = self.project / "rules.bzl"
-        source = rules.read_text()
-        assert source.count("allow_cache_upload = True") == 1
-        rules.write_text(source.replace("allow_cache_upload = True", "allow_cache_upload = False"))
-        self.git("commit", "-qam", "stop uploads")
-
-    def run(self, fault: str = "") -> subprocess.CompletedProcess[str]:
+    def run(self, fault: str) -> subprocess.CompletedProcess[str]:
         """Run every gate round, giving the candidate one fault."""
         candidate = str(FIXTURES / "release-gate" / "bsmr")
         result = subprocess.run(
@@ -80,7 +72,7 @@ def gate(tmp_path: Path) -> Gate:
 
 def test_invariant_sound_candidate_passes(gate: Gate) -> None:
     """Invariant: an equal candidate passes. Witness: three remote hits and quiet restarts."""
-    result = gate.run()
+    result = gate.run(fault="")
     assert result.returncode == 0, result.stdout + result.stderr
     runs = [line.split(": ", 1) for line in result.stdout.splitlines() if ": {" in line]
     for scenario, hits, lookups in [("remote-hit", 1, 1), ("restart", 0, 0)]:
@@ -89,19 +81,12 @@ def test_invariant_sound_candidate_passes(gate: Gate) -> None:
         assert [sample["remoteLookups"] for sample in samples] == [lookups] * 3
 
 
-def test_invariant_remote_hit_restores_an_action(gate: Gate) -> None:
-    """Invariant: lookups alone are not a hit. Witness: a candidate that never uploads fails."""
-    gate.stop_uploads()
-    result = gate.run()
-    assert result.returncode == 1, result.stdout
-    assert "remote-hit fewest remote hits: 0 against 1" in result.stderr
-
-
 @pytest.mark.parametrize(
     ("fault", "violation"),
     [
         ("slow", "hot time: "),
         ("extra-download", "cold downloaded: "),
+        ("empty-remote", "remote-hit fewest remote hits: 0 against 1"),
         ("forgetful-restart", "restart most remote lookups: 1 against 0"),
         ("missing-counter", "invalid re_action_cache_started sequence: "),
         ("negative-counter", "invalid re_download_bytes sequence: -1"),
