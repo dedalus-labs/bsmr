@@ -36,7 +36,7 @@ One Linux machine runs NativeLink as the shared cache and worker. Other machines
 
 ### Start the server
 
-On the Linux machine, from this directory:
+On the Linux machine, stop any NativeLink server that is already running. Then run these commands from this directory:
 
 ```console
 sed 's/127.0.0.1:50051/0.0.0.0:50051/' nativelink.json > remote.json
@@ -61,11 +61,14 @@ Build:
 bsmr build //tests:tests
 ```
 
+When the server's action cache is empty, the summary is:
+
 ```text
 Commands: 4 (cached: 0, remote: 3, local: 1)
 ```
 
 `stage1`, `stage2`, and `stage4` run on the server. Their results are also recorded in the client's local cache as output digests.
+If the server already has results from [Build the example](#build-the-example), the summary is `cached: 3, remote: 0, local: 1`.
 
 ### Reuse the results from another machine
 
