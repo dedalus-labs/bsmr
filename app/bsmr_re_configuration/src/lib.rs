@@ -79,6 +79,9 @@ pub struct BsmrOssReConfiguration {
     /// This can contain environment variables using shell interpolation syntax (i.e. $VAR). They
     /// will be substituted before using the value.
     pub http_headers: Vec<HttpHeader>,
+    /// Command that prints request headers through the Bazel credential helper protocol. A
+    /// relative path resolves against the project root.
+    pub credential_helper: Option<String>,
     /// Whether to query capabilities from the RBE backend.
     pub capabilities: Option<bool>,
     /// The instance name to use in requests.
@@ -160,6 +163,15 @@ pub enum ReTransportError {
         scheme: &'static str,
     },
 }
+
+/// `credential_helper` and an `Authorization` entry in `http_headers` both claim the header.
+#[derive(Debug, bsmr_error::Error)]
+#[bsmr(tag = Input)]
+#[error(
+    "`[bsmr_re_client]` sets both `credential_helper` and an `Authorization` header in \
+     `http_headers`; remove one"
+)]
+pub struct AuthorizationConflict;
 
 /// Returns the transport an address's scheme states: `grpc://` is plaintext and `grpcs://` is
 /// TLS, the same convention Bazel uses. Other spellings state nothing.
@@ -254,7 +266,7 @@ impl BsmrOssReConfiguration {
         let addresses = [&cas_address, &engine_address, &action_cache_address];
         let tls = resolve_tls(addresses.into_iter().flatten(), configured_tls)?;
 
-        Ok(Self {
+        let config = Self {
             cas_address,
             engine_address,
             action_cache_address,
@@ -273,6 +285,10 @@ impl BsmrOssReConfiguration {
                     property: "http_headers",
                 })?
                 .unwrap_or_default(), // Empty list is as good None.
+            credential_helper: bsmr_config.parse(BsmrconfigKeyRef {
+                section: BSMR_RE_CLIENT_CFG_SECTION,
+                property: "credential_helper",
+            })?,
             capabilities: bsmr_config.parse(BsmrconfigKeyRef {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "capabilities",
@@ -329,6 +345,11 @@ impl BsmrOssReConfiguration {
                 section: BSMR_RE_CLIENT_CFG_SECTION,
                 property: "max_concurrency_per_connection",
             })?,
-        })
+        };
+        let authorization = |header: &HttpHeader| header.key.eq_ignore_ascii_case("authorization");
+        if config.credential_helper.is_some() && config.http_headers.iter().any(authorization) {
+            return Err(AuthorizationConflict.into());
+        }
+        Ok(config)
     }
 }

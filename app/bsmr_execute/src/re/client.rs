@@ -87,6 +87,12 @@ use remote_execution::WriteActionResultRequest;
 use remote_execution::WriteActionResultResponse;
 use tokio::sync::Semaphore;
 
+use bsmr_common::cas_digest::Digester;
+use bsmr_common::file_ops::metadata::FileDigest;
+use bsmr_common::file_ops::metadata::FileDigestKind;
+use remote_execution::BlobHasher;
+use remote_execution::BlobHasherFactory;
+
 use crate::digest::CasDigestToReExt;
 use crate::digest_config::DigestConfig;
 use crate::directory::ActionImmutableDirectory;
@@ -515,6 +521,28 @@ struct RemoteExecutionClientImpl {
     /// Preserve file symlinks as symlinks when uploading action result.
     respect_file_symlinks: bool,
     persistent_cache_mode: Option<String>,
+    /// Verifies every CAS download against its digest while it streams.
+    #[allocative(skip)]
+    blob_hasher: BlobHasherFactory,
+}
+
+/// Hashes CAS downloads with the daemon's content digest function.
+struct CasBlobHasher(Digester<FileDigestKind>);
+
+impl BlobHasher for CasBlobHasher {
+    fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    fn finish(self: Box<Self>) -> String {
+        self.0.finalize().to_re().hash
+    }
+}
+
+/// Creates the per-blob hasher factory for downloads under `digest_config`.
+fn blob_hasher(digest_config: DigestConfig) -> BlobHasherFactory {
+    let config = digest_config.cas_digest_config();
+    Arc::new(move || Box::new(CasBlobHasher(FileDigest::digester(config))))
 }
 
 fn re_platform(x: &RE::Platform) -> remote_execution::TPlatform {
@@ -665,6 +693,7 @@ impl RemoteExecutionClientImpl {
                 download_chunk_size,
                 respect_file_symlinks,
                 persistent_cache_mode,
+                blob_hasher: blob_hasher(re_config.digest_config),
             }
         };
 
@@ -1292,6 +1321,7 @@ impl RemoteExecutionClientImpl {
                     use_case.metadata(identity),
                     DownloadRequest {
                         inlined_digests: Some(digests),
+                        blob_hasher: Some(self.blob_hasher.clone()),
                         ..Default::default()
                     },
                 )
@@ -1336,6 +1366,7 @@ impl RemoteExecutionClientImpl {
                     use_case.metadata(None),
                     DownloadRequest {
                         inlined_digests: Some(vec![digest.clone()]),
+                        blob_hasher: Some(self.blob_hasher.clone()),
                         ..Default::default()
                     },
                 )
@@ -1409,6 +1440,7 @@ impl RemoteExecutionClientImpl {
                             use_case.metadata(None),
                             DownloadRequest {
                                 file_digests: Some(chunk),
+                                blob_hasher: Some(self.blob_hasher.clone()),
                                 ..Default::default()
                             },
                         )

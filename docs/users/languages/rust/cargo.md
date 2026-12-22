@@ -77,7 +77,7 @@ also retain object code so they remain usable by consumers that do not use LTO.
 See [Cargo's LTO settings](https://doc.rust-lang.org/cargo/reference/profiles.html#lto).
 
 Commit `Cargo.toml`, `Cargo.lock`, and an exact `rust-toolchain.toml` at the
-project root. The current catalog supports `1.97.1`, `1.98.0`, and `nightly-2026-04-11` on
+project root. The current catalog supports `1.97.1`, `1.98.0`, `1.100.1`, and `nightly-2026-04-11` on
 Linux and macOS, for ARM64 and x86-64. Install the matching Cargo resolver with
 `rustup toolchain install <channel> --profile minimal` before building.
 

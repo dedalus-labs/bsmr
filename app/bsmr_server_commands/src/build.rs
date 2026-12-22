@@ -29,6 +29,7 @@ use bsmr_build_api::build::BuildTargetResult;
 use bsmr_build_api::build::ConfiguredBuildEventVariant;
 use bsmr_build_api::build::HasCreateUnhashedSymlinkLock;
 use bsmr_build_api::build::ProvidersToBuild;
+use bsmr_build_api::build::build_report::ReceiptContext;
 use bsmr_build_api::build::build_report::build_report_opts;
 use bsmr_build_api::build::build_report::initialize_streaming_build_report;
 use bsmr_build_api::build::build_report::stream_build_report;
@@ -175,13 +176,24 @@ async fn build(
 
     let cwd = server_ctx.working_dir();
 
-    // A stale `bsmr.lock` fails the build before any target is resolved. Verifying it
-    // runs git and may fetch, so it stays off the async workers.
+    // A stale `bsmr.lock` or invalid contract fails the build before any target is resolved.
+    // Verifying it runs git and may verify release archives via blocking I/O, so it stays off
+    // the async workers. When `--receipt` is requested, keep the verified resolution and HEAD
+    // commit so receipt emission reuses them without blocking the async runtime.
     let project_root = server_ctx.project_root().root().as_path().to_path_buf();
-    tokio::task::spawn_blocking(move || -> bsmr_error::Result<()> {
-        bsmr_common::dependency_set::verify_project_before_build(&project_root)?;
-        Ok(())
-    })
+    let want_receipt = request.receipt_options.is_some();
+    let receipt_state = tokio::task::spawn_blocking(
+        move || -> bsmr_error::Result<Option<(bsmr_common::dependency_set::Resolution, String)>> {
+            if want_receipt {
+                let resolution = bsmr_common::dependency_set::verify_for_receipt(&project_root)?;
+                let source_commit = bsmr_common::dependency_set::clean_head_commit(&project_root)?;
+                Ok(Some((resolution, source_commit)))
+            } else {
+                bsmr_common::dependency_set::verify_project_before_build(&project_root)?;
+                Ok(None)
+            }
+        },
+    )
     .await??;
 
     let build_opts: &CommonBuildOptions = expect_build_opts(request);
@@ -415,7 +427,7 @@ async fn build(
             build_opts.skip_incompatible_targets,
             graph_properties.dupe(),
             return_run_args,
-            !request.snapshot_filename.is_empty()
+            request.receipt_options.is_some()
                 || build_opts.unstable_include_artifact_hash_information
                     && (build_opts.unstable_print_build_report
                         || !build_opts
@@ -540,6 +552,7 @@ async fn build(
         action_graph_sketch_result,
         artifact_path_sketch_result,
         graph_properties,
+        receipt_state,
     )
     .await
 }
@@ -668,6 +681,7 @@ async fn process_build_result(
     action_graph_sketch_result: Option<ActionGraphSketchResult>,
     artifact_path_sketch_result: Option<ArtifactPathSketchResult>,
     graph_properties_opts: GraphPropertiesOptions,
+    receipt_state: Option<(bsmr_common::dependency_set::Resolution, String)>,
 ) -> bsmr_error::Result<bsmr_cli_proto::BuildResponse> {
     let fs = server_ctx.project_root();
     let cwd = server_ctx.working_dir();
@@ -689,20 +703,33 @@ async fn process_build_result(
     .await?;
 
     let serialized_build_report = if build_opts.unstable_print_build_report
-        || !request.snapshot_filename.is_empty()
+        || request.receipt_options.is_some()
     {
-        if !request.snapshot_filename.is_empty()
+        if request.receipt_options.is_some()
             && !build_result.build_failed
             && (build_result.configured.is_empty()
                 || build_result.configured.values().any(Option::is_none))
         {
             return Err(bsmr_error::bsmr_error!(
                 bsmr_error::ErrorTag::Input,
-                "snapshot requires a successful build with no skipped targets"
+                "receipt requires a successful build with no skipped targets"
             ));
         }
         let build_report_opts =
             build_report_opts(&mut ctx, &cell_resolver, build_opts, graph_properties_opts).await?;
+
+        let receipt_ctx = if build_result.build_failed {
+            None
+        } else {
+            match (&request.receipt_options, &receipt_state) {
+                (Some(options), Some((resolution, source_commit))) => Some(ReceiptContext {
+                    options,
+                    resolution,
+                    source_commit,
+                }),
+                _ => None,
+            }
+        };
 
         write_build_report(
             build_report_opts,
@@ -717,11 +744,7 @@ async fn process_build_result(
             detailed_metrics,
             action_graph_sketch_result,
             artifact_path_sketch_result,
-            if build_result.build_failed {
-                ""
-            } else {
-                &request.snapshot_filename
-            },
+            receipt_ctx.as_ref(),
         )?
         .filter(|_| build_opts.unstable_print_build_report)
     } else {

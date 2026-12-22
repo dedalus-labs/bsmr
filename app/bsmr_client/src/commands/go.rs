@@ -37,11 +37,13 @@ use bsmr_common::go_modules::inputs_fingerprint;
 use bsmr_common::go_modules::trees_digest;
 use bsmr_common::native_toolchains::enclosing_go_module;
 use bsmr_common::native_toolchains::go_sdk_metadata_directory;
+use bsmr_core::bsmr_env;
 use bsmr_core::fs::output_path::BSMR_OUTPUT_ROOT;
 use bsmr_core::fs::project::ProjectRoot;
 use bsmr_core::fs::project_rel_path::ProjectRelativePathBuf;
 use bsmr_fs::paths::file_name::FileName;
 
+use crate::commands::go_generated;
 use crate::commands::go_graph::ExternalModuleContext;
 use crate::commands::go_graph::GoGraph;
 use crate::commands::go_manifest::SharedGraph;
@@ -211,6 +213,7 @@ async fn configure_toolchain(
 ) -> bsmr_error::Result<()> {
     let module_dir =
         resolve_module_dir(command.module.as_deref(), ctx.working_dir.path().as_path());
+    require_module(&module_dir, "toolchain")?;
     if command.update {
         return Err(
             go_toolchain::GoToolchainError::ImplicitUpdate(go_toolchain::pin_file_name(
@@ -242,6 +245,48 @@ async fn configure_toolchain(
     Ok(())
 }
 
+/// Fails when `root` holds no Go module, naming the command to run and the modules below `root`.
+fn require_module(root: &Path, command: &'static str) -> Result<(), GoCommandError> {
+    if root.join("go.mod").is_file() || root.join("go.work").is_file() {
+        return Ok(());
+    }
+    let mut modules = Vec::new();
+    let mut pending = vec![root.to_owned()];
+    while let Some(directory) = pending.pop() {
+        let read = |error: std::io::Error| GoCommandError::Io {
+            operation: "read directory",
+            path: directory.clone(),
+            message: error.to_string(),
+        };
+        for entry in fs::read_dir(&directory).map_err(read)? {
+            let path = entry.map_err(read)?.path();
+            let name = path.file_name().and_then(|name| name.to_str());
+            let name = name.ok_or_else(|| GoCommandError::NonUtf8Entry(path.clone()))?;
+            if !path.is_dir() || ignored_root_directory(name) || name == "node_modules" {
+                continue;
+            }
+            if path.join("go.mod").is_file() {
+                let module = path
+                    .strip_prefix(root)
+                    .expect("the walk stays below its root");
+                modules.push(module.to_string_lossy().into_owned());
+            } else {
+                pending.push(path);
+            }
+        }
+    }
+    modules.sort();
+    Err(GoCommandError::NoModule {
+        root: root.to_owned(),
+        command,
+        modules: if modules.is_empty() {
+            "none".to_owned()
+        } else {
+            modules.join(", ")
+        },
+    })
+}
+
 /// Synchronizes one Go module's SDK graph into the checkout's state root.
 async fn sync_module(
     module_dir: &Path,
@@ -259,9 +304,7 @@ async fn sync_module(
         path: module_dir.to_owned(),
         message: error.to_string(),
     })?;
-    if !root.join("go.mod").is_file() && !root.join("go.work").is_file() {
-        return Err(GoCommandError::NoModule(root).into());
-    }
+    require_module(&root, "sync")?;
     let project_root = ctx.paths()?.project_root();
     let pinned = go_toolchain::module_pin(&root)?;
     // A check never writes, so it verifies the recorded pin. A write records the pin's official
@@ -289,7 +332,15 @@ async fn sync_module(
         .replace(std::path::MAIN_SEPARATOR, "/");
     let state_dir = go_manifests_directory(project_root.root())?;
     let fingerprint = inputs_fingerprint(&root)?;
-    let settings = graph_settings(&go, lock.version(), &cell_name, &scope, tags, cgo, target)?;
+    let (generated, unavailable) =
+        go_generated::materialize(&root, &cell_root, &cell_name, config_args, ctx.isolation())?;
+    let mut settings = graph_settings(&go, lock.version(), &cell_name, &scope, tags, cgo, target)?;
+    if !generated.is_empty() {
+        // Generated files are outside the module tree, so the graph's key names their content.
+        let directories = generated.iter().map(|tree| tree.directory.clone());
+        let digest = trees_digest(&directories.collect::<Vec<_>>(), &buildfile)?;
+        settings.push_str(&format!("\ngenerated={digest}"));
+    }
     let shared = shared_graph_path(&graph_digest(&root, &settings, &buildfile)?)?;
     if mode == SyncMode::Write
         && let Some(graph) = load_shared_graph(&shared)?
@@ -340,14 +391,23 @@ async fn sync_module(
             vendored,
             scratch.path(),
             &gomodcache,
-        )?
+            go_generated::write_overlay(&generated, scratch.path())?.as_deref(),
+        )
+        .map_err(|error| go_generated::explain(error, &unavailable))?
     };
     let ext_ctx = verified.as_ref().map(|c| ExternalModuleContext {
         module_scope: &scope,
         go_sum: &c.go_sum,
         zip_urls: &c.zip_urls,
     });
-    let graph = GoGraph::from_go_list_with_modules(&output, &cell_root, "", ext_ctx.as_ref())?;
+    let graph = GoGraph::from_go_list_with_modules(
+        &output,
+        &cell_root,
+        "",
+        ext_ctx.as_ref(),
+        &scope,
+        &generated,
+    )?;
     refuse_in_tree_manifests(&cell_root, &buildfile, &graph)?;
     let rendered = render_manifests(&cell_name, &graph, tags, cgo, target)?;
     let report = sync_manifests(
@@ -477,6 +537,11 @@ pub(crate) async fn ensure_synced_for_patterns(
             .iter()
             .all(|p| p.starts_with("toolchains//") || p.starts_with("prelude//"))
     {
+        return Ok(());
+    }
+    // Synchronization builds generator targets through a child build, which must not start
+    // the synchronization that is waiting for it.
+    if bsmr_env!("BSMR_GO_SYNC_NESTED", bool, applicability = internal)? {
         return Ok(());
     }
     // Commands invoked outside a Bessemer project root have no checkout state to sync.
@@ -684,9 +749,13 @@ fn run_go_list(
     vendored: bool,
     scratch: &Path,
     gomodcache: &Path,
+    overlay: Option<&Path>,
 ) -> Result<Vec<u8>, GoCommandError> {
     let mut process = Command::new(go);
     process.args(["list", "-deps", "-json", "-test"]);
+    if let Some(overlay) = overlay {
+        process.arg("-overlay").arg(overlay);
+    }
     process.arg(if vendored {
         "-mod=vendor"
     } else {
@@ -800,12 +869,13 @@ pub(super) fn parse_sdk_output(stdout: &[u8]) -> Result<PathBuf, GoCommandError>
         .ok_or(GoCommandError::SdkOutput)
 }
 
-/// Discovers recursive module roots without traversing Bessemer output trees.
+/// Discovers recursive module roots without traversing Bessemer output trees or nested modules.
 pub(super) fn discover_patterns(root: &Path) -> Result<Vec<String>, GoCommandError> {
     let mut patterns = Vec::new();
     if contains_go_source(root)? {
         patterns.push(".".to_owned());
     }
+    let workspace = is_manifest_file(&root.join("go.work"), "inspect workspace manifest")?;
     let entries = fs::read_dir(root).map_err(|error| GoCommandError::Io {
         operation: "read synchronization root",
         path: root.to_owned(),
@@ -827,13 +897,32 @@ pub(super) fn discover_patterns(root: &Path) -> Result<Vec<String>, GoCommandErr
         let name = name
             .to_str()
             .ok_or_else(|| GoCommandError::NonUtf8Entry(entry.path()))?;
-        if file_type.is_dir() && !ignored_root_directory(name) {
-            directories.push(name.to_owned());
+        if !file_type.is_dir() || ignored_root_directory(name) {
+            continue;
         }
+        // In single-module mode, a child directory with its own go.mod is a separate module
+        // boundary; passing `./<dir>/...` makes `go list` fail instead of skipping it.
+        if !workspace && is_manifest_file(&entry.path().join("go.mod"), "inspect nested module")? {
+            continue;
+        }
+        directories.push(name.to_owned());
     }
     directories.sort();
     patterns.extend(directories.into_iter().map(|name| format!("./{name}/...")));
     Ok(patterns)
+}
+
+/// Reports whether `path` exists as a regular file, failing on unexpected I/O errors.
+fn is_manifest_file(path: &Path, operation: &'static str) -> Result<bool, GoCommandError> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(GoCommandError::Io {
+            operation,
+            path: path.to_owned(),
+            message: error.to_string(),
+        }),
+    }
 }
 
 /// Reports whether the module root itself contains a Go source file.
@@ -903,8 +992,14 @@ pub(super) enum GoCommandError {
     UnsupportedTarget(String),
     #[error("Go synchronization with --cgo requires the SDK execution host target")]
     CrossCgoTarget,
-    #[error("Go synchronization root `{0:?}` has neither go.mod nor go.work")]
-    NoModule(PathBuf),
+    #[error(
+        "`{root:?}` has neither go.mod nor go.work; run `bsmr go {command} <module directory>`. Modules below it: {modules}"
+    )]
+    NoModule {
+        root: PathBuf,
+        command: &'static str,
+        modules: String,
+    },
     #[error("Go synchronization root contains a non-UTF-8 entry `{0:?}`")]
     NonUtf8Entry(PathBuf),
     #[error("Go build-file name must be a single non-empty path component, got `{0}`")]
@@ -932,6 +1027,20 @@ pub(super) enum GoCommandError {
         "Go toolchain target `toolchains//:go_sdk_archive` is not defined in the active project root; run `bsmr init` in this Go module directory or configure the Go toolchain in the root `.bsmr` project"
     )]
     MissingToolchainTarget,
+    #[error("Bessemer emitted no output for the generator target `{0}`")]
+    GeneratedOutput(String),
+    #[error(
+        "{list}\nThese generator targets did not build, so the Go packages they generate are missing unless the module commits them:\n{unavailable}"
+    )]
+    GeneratedUnavailable { list: String, unavailable: String },
+    #[error(
+        "generator targets `{first}` and `{second}` both write `{path:?}`; give one of them another `out` in `buf.gen.yaml`"
+    )]
+    GeneratedConflict {
+        path: PathBuf,
+        first: String,
+        second: String,
+    },
     #[error("failed to materialize the locked Go SDK ({status}): {stderr}")]
     SdkBuild { status: ExitStatus, stderr: String },
     #[error("Bessemer emitted no unique output for `toolchains//:go_sdk_archive`")]

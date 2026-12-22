@@ -72,28 +72,30 @@ locks the cache against concurrent reads and publications, removes action roots
 before their now-unreachable objects, skips entries pinned by active builds,
 and fails on malformed metadata.
 
-`BSMR_LOCAL_CACHE_MATERIALIZATION` selects how a hit becomes an output file:
+Restoration shares bytes with the cache when the cache and the output tree sit
+on one filesystem. The daemon picks the method once at startup from that
+filesystem and logs it:
 
-| Value | Output | Bytes moved | Output writable |
-| --- | --- | --- | --- |
-| `copy` (default) | a copy of the stored object | all | depends on stored permissions |
-| `reflink` | a copy-on-write clone | none | yes |
-| `hardlink` | a read-only hard link | executable copy on first use | no |
+| Filesystem | Restored outputs |
+| --- | --- |
+| APFS, Btrfs, XFS | Writable copy-on-write clones |
+| ext4 | Read-only hard links to the stored object |
+| Any other, or a different filesystem from the cache | Writable copies |
 
-`copy` and `reflink` verify the restored file against its digest, and a modified
-output never changes the stored object. `reflink` fails the build on a
-filesystem without cloning.
-
-`copy` preserves the stored object's permissions. Objects made read-only by `hardlink` remain read-only when later restored with `copy`.
-The copied output has its own inode, so changing its permissions or bytes does not change the cached object.
-
-`hardlink` makes outputs read-only (`0444`, or `0555` for executables).
-The first executable restoration copies the object's bytes into a separate read-only executable variant.
-Later restorations reuse that variant while it remains cached. Non-executable outputs link the stored object directly.
-Creating each hard link moves no bytes and skips rehashing, since the output shares the cached inode.
-Do not make a hard-linked output writable and edit it: that changes the cached object for every checkout.
-The cache and outputs must be on one filesystem, or the build fails.
-Set `BSMR_LOCAL_CACHE_DIR` to a directory on the output filesystem.
+Outputs of `copy_file` and other copy actions use the same method; a hard link is used only
+when the source is a build output and the copy keeps its mode. Copy actions check every
+source file and destination parent before placement. If their devices differ, the action
+copies bytes without attempting a clone or link. This preflight does not change cache
+restoration, and a failed clone or link is never retried as a copy. Writing to a clone or a copy
+never changes the stored object. A hard-linked
+output shares the stored object's inode, so it is read-only, and restoring it
+moves no bytes. The first hard-linked restoration of an executable is an exception.
+It copies the stored object into a separate read-only executable object, which later
+restorations link while it remains cached. Before an action marked `no_outputs_cleanup` rewrites its
+outputs in place, Bessemer replaces each linked output with a private writable
+copy. Set `BSMR_LOCAL_CACHE_MATERIALIZATION` to `copy`, `reflink` or `hardlink`
+to choose the method yourself. A clone or link the filesystem refuses fails the
+build.
 
 Eligible remote results enter this cache as output digests.
 Local writes and the action's local upload policy must allow publication. Output file bytes arrive only when needed. See

@@ -6,10 +6,10 @@
 
 # Projects and configuration
 
-`bsmr init` creates an empty `.bsmr` file at the project root. A root `.bsmr`
-marks the project root and carries only non-default overrides; default cells,
-aliases, bundled prelude, bundled system toolchains, and execution platforms
-are built in.
+`bsmr init` creates a `.bsmr` file with `[project] root = .` at the project
+root. A root `.bsmr` marks the project root and carries only non-default
+overrides; default cells, aliases, bundled prelude, bundled system toolchains,
+and execution platforms are built in.
 
 Cargo workspaces can build without this file. BSMR asks the pinned Cargo to
 locate the owning workspace and loads bundled rules in memory. An enclosing
@@ -22,15 +22,18 @@ remain authoritative for packages, dependencies, and tool versions.
 
 ## Minimal project marker
 
-An empty `.bsmr` file marks the project root. Inside an enclosing project, a
-nested `.bsmr` only declares cell-local settings unless it explicitly sets:
+A root `.bsmr` declares:
 
 ```ini
 [project]
 root = .
 ```
 
-Adding `[project] root = .` creates an independent nested project root.
+Project discovery stops at the first `.bsmr` containing `[project] root = .` and
+does not open or parse any ancestor `.bsmr` above it. Inside an enclosing
+project, a nested `.bsmr` without `[project] root = .` only declares cell-local
+settings when the enclosing `.bsmr` lists it as a cell. Every `.bsmr` inspected
+during discovery must be a regular file.
 
 ## When to edit it
 
@@ -51,6 +54,32 @@ are recorded in the [command-line reference](cli.md).
 
 The `[sandbox]` section and `--sandbox` workflow are documented in
 [Sandboxed builds](../users/sandboxing.md).
+
+## Protobuf tools and checks
+
+The `[protobuf]` section selects pinned tool releases and the baseline of the
+breaking-change check. See [Protobuf and Connect](../users/languages/protobuf/buf.md).
+
+```ini
+[protobuf]
+protoc-gen-go = 1.36.11
+breaking_against = 6f1c0a3d5b7e9f2a4c6e8b0d1f3a5c7e9b2d4f60
+```
+
+| Key | Value | Default |
+| --- | --- | --- |
+| `buf` | A pinned `buf` release | The newest pinned release |
+| `protoc-gen-go` | A pinned release | The newest pinned release |
+| `protoc-gen-connect-go` | A pinned release | The newest pinned release |
+| `protoc-gen-es` | A pinned release | The newest pinned release |
+| `breaking_against` | The full id of the commit that `[breaking]` compares against | Unset, and `[breaking]` does not exist |
+
+A tool key sets the release that an unversioned `buf.gen.yaml` entry uses. A
+version that is not pinned is an error that lists the pinned ones.
+
+`breaking_against` is usually passed for one build, so that it follows a
+branch: `-c protobuf.breaking_against=$(git rev-parse main)`. A branch name is
+rejected.
 
 ## Output root and user state
 

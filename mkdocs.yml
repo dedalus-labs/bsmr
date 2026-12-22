@@ -50,6 +50,9 @@ exclude_docs: |
   !/users/languages/go/
   /users/languages/go/*
   !/users/languages/go/native.md
+  !/users/languages/protobuf/
+  /users/languages/protobuf/*
+  !/users/languages/protobuf/buf.md
   !/reference/
   /reference/*
   !/reference/index.md
@@ -112,6 +115,7 @@ plugins:
           - users/languages/rust/cargo.md
           - users/languages/rust/toolchains.md
           - users/languages/go/native.md
+          - users/languages/protobuf/buf.md
         Recipes:
           - users/recipes.md
           - users/oci.md
@@ -171,6 +175,7 @@ nav:
           - Cargo projects: users/languages/rust/cargo.md
           - Toolchains: users/languages/rust/toolchains.md
       - Go: users/languages/go/native.md
+      - Protobuf and Connect: users/languages/protobuf/buf.md
       - Support status: about/language_support.md
   - Custom recipes: users/recipes.md
   - OCI image preview: users/oci.md

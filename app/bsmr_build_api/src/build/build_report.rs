@@ -16,7 +16,7 @@
 
 //! Processing and reporting the results of the build
 
-mod snapshot;
+mod receipt;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -83,6 +83,7 @@ use itertools::Itertools;
 use serde::Serialize;
 use starlark_map::small_set::SmallSet;
 
+pub use self::receipt::ReceiptContext;
 use crate::build::BuildProviderType;
 use crate::build::ConfiguredBuildTargetResult;
 use crate::build::action_error::ActionErrorBuildOptions;
@@ -165,6 +166,9 @@ pub(crate) struct ConfiguredBuildReportEntry {
     /// Canonical command action digests keyed by their reported artifact paths.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     artifact_action_digests: BTreeMap<AbsNormPathBuf, String>,
+    /// Whether this target declared `OciImageInfo` (`prelude//oci:providers.bzl`).
+    #[serde(skip)]
+    is_oci_image: bool,
     #[serde(flatten)]
     inner: MaybeConfiguredBuildReportEntry,
     /// The serialized graph sketch for this target, if it was produced.
@@ -846,6 +850,7 @@ impl<'a> BuildReportCollector<'a> {
         let mut errors = Vec::new();
         for (label, result) in results {
             let provider_name: Arc<str> = report_providers_name(label).into();
+            configured_report.is_oci_image |= result.is_oci_image;
 
             for timed in &result.outputs {
                 match &timed.inner {
@@ -1240,7 +1245,7 @@ pub fn write_build_report(
     detailed_metrics: Option<DetailedAggregatedMetrics>,
     action_graph_sketch_result: Option<ActionGraphSketchResult>,
     artifact_path_sketch_result: Option<ArtifactPathSketchResult>,
-    snapshot_filename: &str,
+    receipt_ctx: Option<&ReceiptContext<'_>>,
 ) -> Result<Option<String>, bsmr_error::Error> {
     let build_report = BuildReportCollector::convert(
         trace_id,
@@ -1250,7 +1255,7 @@ pub fn write_build_report(
         opts.print_unconfigured_section,
         opts.unstable_include_failures_build_report,
         opts.unstable_include_package_project_relative_paths,
-        opts.unstable_include_artifact_hash_information || !snapshot_filename.is_empty(),
+        opts.unstable_include_artifact_hash_information || receipt_ctx.is_some(),
         opts.unstable_exclude_action_error_diagnostics,
         opts.unstable_truncate_error_content,
         configured,
@@ -1262,8 +1267,8 @@ pub fn write_build_report(
         opts.graph_properties_opts,
     )?;
 
-    if !snapshot_filename.is_empty() {
-        snapshot::write(&build_report, project_root, cwd, snapshot_filename)?;
+    if let Some(receipt_ctx) = receipt_ctx {
+        receipt::write(&build_report, cell_resolver, project_root, cwd, receipt_ctx)?;
     }
 
     write_or_serialize_build_report(

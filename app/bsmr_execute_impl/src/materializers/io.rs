@@ -253,6 +253,21 @@ where
                     CopiedFileMode::HardLinkReadOnly => {
                         hard_link_read_only_file(&src, dest)?;
                     }
+                    CopiedFileMode::Clone {
+                        executable_bit_override,
+                    } => {
+                        replace_file(dest, |temporary| {
+                            reflink_copy::reflink(src.as_path(), temporary)
+                        })
+                        .map_err(|error| {
+                            bsmr_fs::error::IoError::new_with_path("clone", &src, error)
+                        })
+                        .categorize_internal()?;
+                        if let Some(executable_bit_override) = executable_bit_override {
+                            fs_util::set_executable(&dest, executable_bit_override)
+                                .categorize_internal()?;
+                        }
+                    }
                 }
             }
             Ok(())
@@ -284,6 +299,24 @@ where
             Ok(())
         }
     }
+}
+
+/// Creates a file in an exclusively reserved sibling directory, then renames it over `dest`.
+///
+/// Links and clones refuse an existing destination, while a byte copy replaces it, so this keeps
+/// every materialization mode free to overwrite a stale output.
+fn replace_file(
+    dest: &AbsNormPath,
+    create: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let parent = dest
+        .parent()
+        .ok_or_else(|| io::Error::other("placement destination has no parent"))?;
+    let directory = tempfile::tempdir_in(parent)?;
+    let temporary = directory.path().join("file");
+    create(&temporary)?;
+    std::fs::rename(&temporary, dest.as_path())?;
+    directory.close()
 }
 
 /// Hard-links a regular file onto the same filesystem after clearing its write permissions.
@@ -337,7 +370,16 @@ fn hard_link_read_only_file(src: &AbsNormPath, dest: &AbsNormPath) -> bsmr_error
         }
     }
 
-    fs_util::hard_link(src, dest).map_err(|err| classify_hard_link_error(err, src, dest))
+    replace_file(dest, |temporary| {
+        std::fs::hard_link(src.as_path(), temporary)
+    })
+    .map_err(|error| {
+        classify_hard_link_error(
+            bsmr_fs::error::IoError::new_with_path("hard_link", dest, error),
+            src,
+            dest,
+        )
+    })
 }
 
 /// Maps cross-device and unsupported hard-link I/O failures into typed errors.

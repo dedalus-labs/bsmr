@@ -72,7 +72,7 @@ enum NamespaceError {
     UnsupportedHost(&'static str, &'static str),
     #[cfg(target_os = "linux")]
     #[error(
-        "Linux isolated builds require Bubblewrap (`bwrap`) with unprivileged user namespaces enabled; install `bubblewrap` and verify `bwrap --unshare-user --ro-bind / / true` succeeds ({0})"
+        "Linux isolated builds require Bubblewrap with unprivileged user namespaces: {0}. Check `bwrap --unshare-user --ro-bind / / true` and the AppArmor policy for bwrap on hosts with `kernel.apparmor_restrict_unprivileged_userns=1`"
     )]
     HostUnavailable(String),
 }

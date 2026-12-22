@@ -17,6 +17,12 @@ without that declaration contribute configuration without creating nested
 projects. Before executing, Bessemer reads the files to incorporate their
 customizations.
 
+Project discovery walks upward from the working directory and stops at the first
+`.bsmr` that declares `[project] root = .`. That directory is the project root,
+and Bessemer does not open or parse any `.bsmr` above it. A `.bsmr` without that
+marker can still belong to an enclosing project that declares it as a cell.
+Every `.bsmr` inspected during discovery must be a regular file.
+
 ## Performance impact of Bessemer configuration changes
 
 Because configuration settings are sometimes included in the cache keys that
