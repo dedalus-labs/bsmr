@@ -91,15 +91,25 @@ pub fn render_typescript_build_file(
     package_root: CellRelativePathBuf,
     listing: &PackageListing,
 ) -> Result<Option<String>, NativeTypeScriptBuildError> {
-    render_typescript_build_file_with_test_inputs(graph, package_root, listing, &BTreeMap::new())
+    render_typescript_build_file_with_test_inputs(
+        graph,
+        package_root,
+        listing,
+        &BTreeMap::new(),
+        &[],
+    )
 }
 
 /// Renders the private Starlark bridge for an authoritative pnpm package with optional test inputs.
+///
+/// `generated` pairs a workspace path with the label of the target that generates sources
+/// there. The deepest package that contains the path depends on the target.
 pub fn render_typescript_build_file_with_test_inputs(
     graph: &WorkspaceGraph,
     package_root: CellRelativePathBuf,
     listing: &PackageListing,
     extra_test_sources: &BTreeMap<String, (String, Vec<String>)>,
+    generated: &[(String, String)],
 ) -> Result<Option<String>, NativeTypeScriptBuildError> {
     let Some(package_name) = graph.package_name_at_root(&package_root) else {
         return Ok(None);
@@ -178,6 +188,17 @@ pub fn render_typescript_build_file_with_test_inputs(
             format!("root//{}:{SOURCES_TARGET}", root)
         )
         .map_err(NativeTypeScriptBuildError::Render)?;
+    }
+    for (path, label) in generated {
+        let contains =
+            |root: &CellRelativePathBuf| root.is_empty() || path.starts_with(&format!("{root}/"));
+        let roots = graph.packages.values().map(|project| &project.root);
+        let owner = roots
+            .filter(|root| contains(root))
+            .max_by_key(|root| root.as_str().len());
+        if owner == Some(&package_root) {
+            writeln!(output, "        {label:?},").map_err(NativeTypeScriptBuildError::Render)?;
+        }
     }
     writeln!(output, "    ],").map_err(NativeTypeScriptBuildError::Render)?;
     writeln!(output, "    visibility = [\"PUBLIC\"],")

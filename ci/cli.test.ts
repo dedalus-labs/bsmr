@@ -65,6 +65,7 @@ test("check uses one typed command tree", async () => {
 			["node", "--check", ".github/actions/oci/cache/dist/index.js"],
 			["node", "--check", ".github/actions/runner/build/dist/index.js"],
 			["node", "--check", ".github/actions/rust/install/dist/index.js"],
+			["node", "--check", ".github/actions/ci/uv/dist/index.js"],
 			["git", "diff", "--exit-code"],
 			["pnpm", "exec", "hollywood"],
 		],

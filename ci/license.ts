@@ -82,6 +82,7 @@ export function licenseGeneratedEntrypoints(root: string): void {
 		".github/actions/oci/cache/src/index.ts",
 	".github/actions/runner/build/src/index.ts",
 	".github/actions/rust/install/src/index.ts",
+	".github/actions/ci/uv/src/index.ts",
 	]) {
 		const text = readFileSync(join(root, path), "utf8");
 		writeFileSync(join(root, path), insertPreamble({ path, provenance: "dedalus", text }));

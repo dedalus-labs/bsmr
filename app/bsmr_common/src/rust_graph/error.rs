@@ -24,6 +24,14 @@ pub enum RustGraphError {
         /// Unsupported semantic requirement, safe to show to the user.
         case: String,
     },
+    /// A build script, procedural macro, or configured link needs isolation.
+    #[error("package `{package}` requires a verified declared-input executor: {reason}")]
+    IsolationRequired {
+        /// Package that would execute code or invoke a configured linker.
+        package: String,
+        /// Refusal from the executor probe for this invocation.
+        reason: String,
+    },
     /// The Rust release that `rust-toolchain.toml` pins is not installed through rustup.
     #[error(
         "Rust {0} is pinned in `rust-toolchain.toml` but not installed; run `rustup toolchain install {0} --profile minimal`"

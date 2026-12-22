@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict, cast
@@ -86,11 +87,27 @@ class Io:
     """Read the installed compiler and its bounded runtime closure."""
 
     sysroot: Path
+    scan_start_ns: int | None
 
     def hash_file(self, path: Path, resolved: Path) -> str:
-        """Hash one regular runtime file with SHA-256."""
+        """Fingerprint one regular runtime file by content or its scan-time metadata."""
         if not resolved.is_file():
             raise UnsupportedToolchainError(f"runtime entry is not a regular file: {path}")
+        if self.scan_start_ns is not None:
+            status = path.stat()
+            # Recent timestamps cannot prove that later content matches within one clock tick.
+            if max(status.st_mtime_ns, status.st_ctime_ns) >= self.scan_start_ns - 2_000_000_000:
+                ret = f"racy:{self.scan_start_ns}"
+                return ret
+            fields = (
+                status.st_dev,
+                status.st_ino,
+                status.st_size,
+                status.st_mtime_ns,
+                status.st_ctime_ns,
+            )
+            ret = ":".join(str(field) for field in fields)
+            return ret
         with path.open("rb") as file:
             sha = hashlib.file_digest(file, "sha256")
         ret = sha.hexdigest()
@@ -242,7 +259,7 @@ class Io:
         output.write_text(json.dumps(identity, indent=1) + "\n")
 
     @staticmethod
-    def discover(target: str, output: Path) -> None:
+    def discover(target: str, output: Path, scan_start_ns: int | None) -> None:
         """Resolve PATH once and reject unsupported platforms and loader overrides."""
         if sys.platform != "linux":
             raise UnsupportedToolchainError(f"unsupported platform: {sys.platform}")
@@ -255,7 +272,7 @@ class Io:
         res = subprocess.run(
             [proxy, "--print", "sysroot"], check=True, capture_output=True, text=True
         )
-        io = Io(sysroot=Path(res.stdout.strip()).resolve(strict=True))
+        io = Io(sysroot=Path(res.stdout.strip()).resolve(strict=True), scan_start_ns=scan_start_ns)
         io.record(target=target, output=output)
 
     @staticmethod
@@ -270,9 +287,10 @@ def main() -> None:
     """Dispatch discovery or execution and report unsupported layouts explicitly."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    recording = commands.add_parser("record")
-    recording.add_argument("--target", required=True)
-    recording.add_argument("output", type=Path)
+    for name in ["record", "stamp"]:
+        recording = commands.add_parser(name)
+        recording.add_argument("--target", required=True)
+        recording.add_argument("output", type=Path)
     running = commands.add_parser("run")
     running.add_argument("identity", type=Path)
     running.add_argument("arguments", nargs=argparse.REMAINDER)
@@ -281,7 +299,8 @@ def main() -> None:
         if args.command == "run":
             Io.run(identity=args.identity, arguments=args.arguments)
             return
-        Io.discover(target=args.target, output=args.output)
+        scan_start_ns = time.time_ns() if args.command == "stamp" else None
+        Io.discover(target=args.target, output=args.output, scan_start_ns=scan_start_ns)
     except subprocess.CalledProcessError as error:
         raise SystemExit(f"unsupported system Rust toolchain: {error.stderr.strip()}") from error
     except (UnsupportedToolchainError, OSError) as error:

@@ -10,12 +10,14 @@ Bessemer code should be obvious to inspect, operate, and extend.
 
 ## Source documentation
 
-- Start every new Dedalus-owned source file with the repository preamble below.
+- Start every new handwritten Dedalus-owned source file with the repository preamble below.
 - State the file's responsibility in one sentence below the legal header, after one blank line.
 - Preserve existing Meta and third-party notices exactly. Claim Dedalus copyright only for Dedalus-authored work.
 - Keep byte-identical upstream descendants with a file-local legal notice unchanged. Mark modified descendants with the Dedalus modifications copyright and Apache-2.0 SPDX identifier; never replace the original notice. Record the fork boundary in `NOTICE`. Record later integrations in their commit messages.
 - Treat source added after the upstream fork point as Dedalus-owned unless it retains a Meta copyright notice.
-- Emit the same preamble from generators; never patch generated output by hand.
+- Generated manifests and other codegen output may omit the repository preamble and file responsibility sentence.
+- This exception does not waive upstream or third-party copyright, license, or attribution requirements, including those for modified descendants.
+- Keep generator source under the handwritten-source rules. Change the generator rather than patching generated output by hand.
 - Exclude behavioral inputs in `fixtures` and `*_data` directories and `*.golden` test outputs because comments may change the tested bytes.
 - Run `pnpm run ci check license` after adding, renaming, or changing source files.
 - Document every named function in new or materially modified code with the language's native documentation syntax.

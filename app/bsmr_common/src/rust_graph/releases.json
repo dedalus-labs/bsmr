@@ -208,5 +208,75 @@
         "size_bytes": 4843182
       }
     }
+  },
+  "1.100.1": {
+    "aarch64-unknown-linux-gnu": {
+      "rustc": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "c7d99abaedc213b0d0f2671d1fab706547e54f88f1682d62d777f2cca80fd751",
+        "size_bytes": 108684152
+      },
+      "rust-std": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "49d26d5591cb129588397dfb4fd3156206a9f5ab8323bb189533536f0fc88ba0",
+        "size_bytes": 50310751
+      },
+      "clippy-preview": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "fb0a050057051b2a507b8f1bc63f994bb096ff96c2796e1365911fac5ca19868",
+        "size_bytes": 5710296
+      }
+    },
+    "x86_64-unknown-linux-gnu": {
+      "rustc": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "11c38d8d8e935a7ad871227d51053eb7f8d0a9e3c998b6f500d7ad35eb4120d9",
+        "size_bytes": 143618378
+      },
+      "rust-std": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "ceaa1fd4662ec04a1d3008f3d4bfe9f781773ae6e25eedb3419b348a72a9db40",
+        "size_bytes": 50193600
+      },
+      "clippy-preview": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "ff6f7b4a63c62382e26d5cf7c85e73d95a53014851086034aa0ed1c0cf815160",
+        "size_bytes": 6960307
+      }
+    },
+    "aarch64-apple-darwin": {
+      "rustc": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-aarch64-apple-darwin.tar.gz",
+        "sha256": "587b18cf659f0e559485c4cf37eae773bba70b416b6cb9d5a5ce54dcd128fd20",
+        "size_bytes": 87069816
+      },
+      "rust-std": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-aarch64-apple-darwin.tar.gz",
+        "sha256": "ef8d90d82e0b10592f1408c5626be69db3b2f84d08cd2ad972d86393eb63df99",
+        "size_bytes": 48374772
+      },
+      "clippy-preview": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-aarch64-apple-darwin.tar.gz",
+        "sha256": "a537fa8ff572b61852114c2af1245b2104617d3a8cadaa0736010d47411ba476",
+        "size_bytes": 4570829
+      }
+    },
+    "x86_64-apple-darwin": {
+      "rustc": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-apple-darwin.tar.gz",
+        "sha256": "22deb5e9172f6760d08f13ecb38e845dd37a4aaaccb4818c22b5a2ea795609d0",
+        "size_bytes": 106546169
+      },
+      "rust-std": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-apple-darwin.tar.gz",
+        "sha256": "fc1eb9cee40d8bd0a1752330f23ac6e57c250e9cedc6345b52eba0da3a655eac",
+        "size_bytes": 48733533
+      },
+      "clippy-preview": {
+        "url": "https://static.rust-lang.org/dist/2026-11-27/clippy-1.100.1-x86_64-apple-darwin.tar.gz",
+        "sha256": "00ce6a2770a69f615aa24a29a2d3b3bd1045fc0b4d2369b42762b88ccf78576d",
+        "size_bytes": 4759491
+      }
+    }
   }
 }

@@ -9,6 +9,73 @@
 Notable changes to Bessemer are recorded here. Release entries are generated
 from conventional commits and reviewed before publication.
 
+## [0.0.22](https://github.com/dedalus-labs/bsmr/compare/v0.0.21...v0.0.22) (2026-12-05)
+
+
+### Features
+
+* **rust:** admit the pinned Rust 1.100.1 toolchain ([#684](https://github.com/dedalus-labs/bsmr/issues/684)) ([1bb445f](https://github.com/dedalus-labs/bsmr/commit/1bb445f43dcedb175bf03ca91b83834c255f09f8))
+
+
+### Bug Fixes
+
+* **config:** stop root discovery at [project] root = . and require regular .bsmr files ([#682](https://github.com/dedalus-labs/bsmr/issues/682)) ([f9cc009](https://github.com/dedalus-labs/bsmr/commit/f9cc009d047687592da09c71b98defc658d877ba))
+* **go:** treat nested go.mod directories as module boundaries ([#668](https://github.com/dedalus-labs/bsmr/issues/668)) ([270dd9e](https://github.com/dedalus-labs/bsmr/commit/270dd9e1ad198a8675d9bdd4b4d228ad173a9a84))
+
+## [0.0.21](https://github.com/dedalus-labs/bsmr/compare/v0.0.20...v0.0.21) (2026-12-04)
+
+
+### Features
+
+* **re:** fetch request headers from a credential helper ([#657](https://github.com/dedalus-labs/bsmr/issues/657)) ([d98d72a](https://github.com/dedalus-labs/bsmr/commit/d98d72a5e64a7f81f53bb97563ab72682de71539))
+
+## [0.0.20](https://github.com/dedalus-labs/bsmr/compare/v0.0.19...v0.0.20) (2026-12-03)
+
+
+### Features
+
+* **cache:** choose local cache restoration from the output filesystem ([#632](https://github.com/dedalus-labs/bsmr/issues/632)) ([0b0e1d0](https://github.com/dedalus-labs/bsmr/commit/0b0e1d08ac4e9e84241d3cf79d668d40547e450f))
+
+
+### Bug Fixes
+
+* **cache:** verify bytes once as they enter a store ([#641](https://github.com/dedalus-labs/bsmr/issues/641)) ([ee8b706](https://github.com/dedalus-labs/bsmr/commit/ee8b7063fd507d272d1bfbd41bf0226b7adc8f72))
+* **materializer:** safely place copied outputs ([#633](https://github.com/dedalus-labs/bsmr/issues/633)) ([c2247c4](https://github.com/dedalus-labs/bsmr/commit/c2247c4949cedab909b054c2ec079bfd380076ca))
+* **prelude:** store archives and cacheable genrules in the local action cache ([#643](https://github.com/dedalus-labs/bsmr/issues/643)) ([617d25b](https://github.com/dedalus-labs/bsmr/commit/617d25b350c3ecd6c90ffb28dd637759484709f0))
+* **re:** treat action cache entries with evicted outputs as misses ([#642](https://github.com/dedalus-labs/bsmr/issues/642)) ([542adee](https://github.com/dedalus-labs/bsmr/commit/542adee3cb419945b05cfe5d8344430ca2a2ff07))
+
+
+### Performance Improvements
+
+* **bundled:** read every prelude executable bit in one action ([#648](https://github.com/dedalus-labs/bsmr/issues/648)) ([5aaf157](https://github.com/dedalus-labs/bsmr/commit/5aaf157d7fad1311ed7eccd302afa2eaa6c8126e))
+* **go:** cache internal links of binaries built without cgo ([#634](https://github.com/dedalus-labs/bsmr/issues/634)) ([4b5507c](https://github.com/dedalus-labs/bsmr/commit/4b5507c427fba116f799ced3ea8995632a273b72))
+* **http:** stop re-deriving Go dirhashes when restoring cached blobs ([#646](https://github.com/dedalus-labs/bsmr/issues/646)) ([8c4fb70](https://github.com/dedalus-labs/bsmr/commit/8c4fb704c27b4200ed6e80a76f3976988c4688b2))
+* **rust:** hash the verified compiler only after its files change ([#637](https://github.com/dedalus-labs/bsmr/issues/637)) ([74bfb67](https://github.com/dedalus-labs/bsmr/commit/74bfb67048a5ed772dc62056019151d567fe4d68))
+
+## [0.0.19](https://github.com/dedalus-labs/bsmr/compare/v0.0.18...v0.0.19) (2026-12-03)
+
+
+### Features
+
+* **cache:** restore local cache hits as read-only hard links ([#630](https://github.com/dedalus-labs/bsmr/issues/630)) ([597a029](https://github.com/dedalus-labs/bsmr/commit/597a02974bb442ee2f1f1a89e68c35ac1a13c49a))
+* **rust:** link Cargo's -fuse-ld choice with the pinned linker ([#625](https://github.com/dedalus-labs/bsmr/issues/625)) ([73ce503](https://github.com/dedalus-labs/bsmr/commit/73ce503fe81ec58f53a75abf07bd003dbdbbf439))
+* **toolchains:** pin one linker per kind of link ([#622](https://github.com/dedalus-labs/bsmr/issues/622)) ([9b88969](https://github.com/dedalus-labs/bsmr/commit/9b8896909ab232704ea4f20983ec3fe601765d2f))
+
+
+### Bug Fixes
+
+* **cache:** layer the local action cache under remote-enabled executors ([#613](https://github.com/dedalus-labs/bsmr/issues/613)) ([0587ef7](https://github.com/dedalus-labs/bsmr/commit/0587ef767c3061fbbc56c14ff008090864bc5862))
+* **cache:** record remote results in the local action cache without their bytes ([#623](https://github.com/dedalus-labs/bsmr/issues/623)) ([ee808cb](https://github.com/dedalus-labs/bsmr/commit/ee808cb80c3e3ef270f536387a95479ded929424))
+* **go:** build the SDK archive on the invoking command's daemon ([#631](https://github.com/dedalus-labs/bsmr/issues/631)) ([5671d13](https://github.com/dedalus-labs/bsmr/commit/5671d1342d0929ef591c9eb90d5b13f60160b912))
+* **re:** size HTTP/2 windows for remote cache downloads ([#645](https://github.com/dedalus-labs/bsmr/issues/645)) ([d5bfed1](https://github.com/dedalus-labs/bsmr/commit/d5bfed1bccb1260153c946926f490c1df824c57f))
+* **re:** upload outputs from their content-hash path ([#621](https://github.com/dedalus-labs/bsmr/issues/621)) ([1f42aab](https://github.com/dedalus-labs/bsmr/commit/1f42aab4a4262c6d67157e2bf1097509e5734020))
+
+
+### Performance Improvements
+
+* **daemon:** collect shared state after the daemon starts serving ([#636](https://github.com/dedalus-labs/bsmr/issues/636)) ([810fe5d](https://github.com/dedalus-labs/bsmr/commit/810fe5da82324efd2fcfb3dad40626b191a23f2b))
+* **go:** share synchronized module graphs across checkouts ([#617](https://github.com/dedalus-labs/bsmr/issues/617)) ([9d851a9](https://github.com/dedalus-labs/bsmr/commit/9d851a9d40b217a92374d485342fa6113aa18ec0))
+
 ## [0.0.18](https://github.com/dedalus-labs/bsmr/compare/v0.0.17...v0.0.18) (2026-12-02)
 
 

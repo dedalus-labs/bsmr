@@ -21,6 +21,7 @@ use sha2::Sha256;
 
 use super::checksum::Checksum;
 use crate::cas_digest::CasDigestConfig;
+use crate::cas_digest::DigestAlgorithmFamily;
 use crate::file_ops::metadata::FileDigest;
 use crate::file_ops::metadata::TrackedFileDigest;
 
@@ -100,6 +101,7 @@ pub fn import(
         temporary.as_file(),
         checksum,
         digest_config,
+        GoModule::CheckDirhash,
     )?;
     temporary
         .as_file()
@@ -128,7 +130,15 @@ pub fn restore(
     }
     fs::copy(cache, destination).map_err(|error| io_error("restore", cache, error))?;
     let copied = File::open(destination).map_err(|error| io_error("open", destination, error))?;
-    match verify(destination, &copied, checksum, digest_config) {
+    // Import checked the module's h1 dirhash before publishing; recomputing it unzips and
+    // rehashes every file. The digest pass below still binds the restored bytes to their digest.
+    match verify(
+        destination,
+        &copied,
+        checksum,
+        digest_config,
+        GoModule::TrustImportDirhash,
+    ) {
         Ok(digest) => Ok(Some(digest)),
         Err(error) => {
             fs::remove_file(destination)
@@ -140,17 +150,27 @@ pub fn restore(
     }
 }
 
-/// Recomputes both the action digest and every declared checksum from disk.
+/// Whether a Go module archive's h1 dirhash is recomputed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GoModule {
+    CheckDirhash,
+    TrustImportDirhash,
+}
+
+/// Recomputes the action digest and the declared checksums from disk in one pass.
 fn verify(
     path: &Path,
     mut input: &File,
     checksum: &Checksum,
     digest_config: CasDigestConfig,
+    go_module: GoModule,
 ) -> bsmr_error::Result<TrackedFileDigest> {
     input
         .rewind()
         .map_err(|error| io_error("seek", path, error))?;
-    if let Some(expected_h1) = checksum.go_h1() {
+    if let Some(expected_h1) = checksum.go_h1()
+        && go_module == GoModule::CheckDirhash
+    {
         let bytes = fs::read(path).map_err(|error| io_error("read", path, error))?;
         let obtained = crate::go_modules::hash_zip(&bytes)?;
         if obtained != expected_h1 {
@@ -166,11 +186,14 @@ fn verify(
         return Ok(TrackedFileDigest::new(digester.finalize(), digest_config));
     }
     let mut digester = FileDigest::digester(digest_config);
+    // The action digest already hashes these bytes with SHA-256; a SHA-256 checksum reuses it.
+    let shared_sha256 = digester.algorithm() == DigestAlgorithmFamily::Sha256;
     let mut sha1 = checksum
         .sha1()
         .map(|_| Box::new(Sha1::new()) as Box<dyn DynDigest>);
     let mut sha256 = checksum
         .sha256()
+        .filter(|_| !shared_sha256)
         .map(|_| Box::new(Sha256::new()) as Box<dyn DynDigest>);
     let mut input = BufReader::new(input);
     let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
@@ -188,8 +211,12 @@ fn verify(
         }
     }
     validate(path, checksum.sha1(), sha1)?;
-    validate(path, checksum.sha256(), sha256)?;
-    Ok(TrackedFileDigest::new(digester.finalize(), digest_config))
+    let digest = digester.finalize();
+    match (checksum.sha256(), shared_sha256) {
+        (Some(expected), true) => compare(path, expected, digest.raw_digest().to_string())?,
+        _ => validate(path, checksum.sha256(), sha256)?,
+    }
+    Ok(TrackedFileDigest::new(digest, digest_config))
 }
 
 /// Compares one optional checksum without creating an unchecked cache mode.
@@ -203,7 +230,11 @@ fn validate(
         (None, None) => return Ok(()),
         _ => unreachable!("checksum validators mirror declared checksums"),
     };
-    let obtained = hex::encode(validator.finalize());
+    compare(path, expected, hex::encode(validator.finalize()))
+}
+
+/// Rejects bytes whose hex digest differs from the declared checksum.
+fn compare(path: &Path, expected: &str, obtained: String) -> bsmr_error::Result<()> {
     if obtained != expected {
         return Err(HttpCacheError::Checksum {
             path: path.to_owned(),

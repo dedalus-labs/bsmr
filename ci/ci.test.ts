@@ -432,3 +432,10 @@ test("docs deploy only from a trusted main build", () => {
 		"id-token": "write",
 	});
 });
+
+test("native jobs install pinned uv once through the repository action", () => {
+	for (const job of [jobs.rust_self_host, jobs.rust_macos]) {
+		const installers = job.steps.filter((step) => "uses" in step && step.uses.includes("uv"));
+		assert.deepEqual(installers.map((step) => "uses" in step && step.uses), ["./.github/actions/ci/uv"]);
+	}
+});

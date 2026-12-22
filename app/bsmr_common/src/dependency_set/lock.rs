@@ -21,8 +21,38 @@ use super::sha256_prefixed;
 use super::tag_version;
 use super::validate_dependency_name;
 use super::validate_git_object;
+use super::validate_interface_name;
 use super::validate_managed_version;
 use super::validate_sha256_digest;
+
+/// A ratcheted durable-state provider window recorded in `bsmr.lock`.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LockedContract {
+    /// Component that provides the interface.
+    pub component: String,
+    /// Interface name.
+    pub interface: String,
+    /// Inclusive lower bound recorded in the lock.
+    pub min: u32,
+    /// Inclusive upper bound recorded in the lock.
+    pub max: u32,
+}
+
+impl LockedContract {
+    /// Validates names and window bounds on a locked ratcheted contract.
+    fn validate(&self) -> Result<(), DependencySetError> {
+        validate_dependency_name(&self.component)?;
+        validate_interface_name(&self.interface)?;
+        if self.min > self.max {
+            return Err(DependencySetError::InvalidLock(format!(
+                "ratcheted contract `{}` on `{}` has `min` ({}) > `max` ({})",
+                self.interface, self.component, self.min, self.max
+            )));
+        }
+        Ok(())
+    }
+}
 
 /// One execution-host archive for a pinned third-party release binary.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -266,21 +296,51 @@ pub struct DependencyLock {
     /// Locked dependencies sorted by `name`.
     #[serde(default)]
     pub deps: Vec<LockedDependency>,
+    /// Locked ratcheted durable-state contract windows sorted by `(component, interface)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<LockedContract>,
 }
 
 impl DependencyLock {
     /// Builds a canonical lock from resolved dependencies.
-    pub fn new(mut deps: Vec<LockedDependency>) -> Result<Self, DependencySetError> {
+    pub fn new(deps: Vec<LockedDependency>) -> Result<Self, DependencySetError> {
+        Self::with_contracts(deps, Vec::new())
+    }
+
+    /// Builds a canonical lock from resolved dependencies and ratcheted contracts.
+    pub fn with_contracts(
+        mut deps: Vec<LockedDependency>,
+        mut contracts: Vec<LockedContract>,
+    ) -> Result<Self, DependencySetError> {
         for dep in &mut deps {
             dep.canonicalize();
         }
         deps.sort_by(|a, b| a.name().cmp(b.name()));
+        contracts.sort_by(|a, b| {
+            a.component
+                .cmp(&b.component)
+                .then_with(|| a.interface.cmp(&b.interface))
+        });
         let lock = Self {
             schema: SCHEMA_VERSION,
             deps,
+            contracts,
         };
         lock.validate()?;
         Ok(lock)
+    }
+
+    /// Parses, validates, and canonicalizes lockfile TOML text.
+    pub fn parse(text: &str) -> Result<Self, DependencySetError> {
+        let lock: Self =
+            toml::from_str(text).map_err(|err| DependencySetError::InvalidLock(err.to_string()))?;
+        if lock.schema != SCHEMA_VERSION {
+            return Err(DependencySetError::InvalidLock(format!(
+                "unsupported schema version {}; expected {SCHEMA_VERSION}",
+                lock.schema
+            )));
+        }
+        Self::with_contracts(lock.deps, lock.contracts)
     }
 
     /// Reads, validates, and canonicalizes `path`.
@@ -290,15 +350,7 @@ impl DependencyLock {
             path: path.display().to_string(),
             message: err.to_string(),
         })?;
-        let lock: Self = toml::from_str(&text)
-            .map_err(|err| DependencySetError::InvalidLock(err.to_string()))?;
-        if lock.schema != SCHEMA_VERSION {
-            return Err(DependencySetError::InvalidLock(format!(
-                "unsupported schema version {}; expected {SCHEMA_VERSION}",
-                lock.schema
-            )));
-        }
-        Self::new(lock.deps)
+        Self::parse(&text)
     }
 
     /// Rejects invalid names, Git objects, and duplicate entries.
@@ -313,7 +365,25 @@ impl DependencyLock {
                 )));
             }
         }
+        let mut seen_contracts = BTreeSet::new();
+        for contract in &self.contracts {
+            contract.validate()?;
+            if !seen_contracts.insert((contract.component.as_str(), contract.interface.as_str())) {
+                return Err(DependencySetError::InvalidLock(format!(
+                    "duplicate ratcheted contract `{}` on `{}`",
+                    contract.interface, contract.component
+                )));
+            }
+        }
         Ok(())
+    }
+
+    /// Looks up a locked ratcheted contract by component and interface name.
+    #[must_use]
+    pub fn contract(&self, component: &str, interface: &str) -> Option<&LockedContract> {
+        self.contracts
+            .iter()
+            .find(|c| c.component == component && c.interface == interface)
     }
 
     /// Looks up a locked dependency by name.

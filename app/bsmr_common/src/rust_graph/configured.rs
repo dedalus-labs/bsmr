@@ -33,9 +33,9 @@ use super::unsupported;
 
 /// Whether the selected executor isolates code that runs inside the compiler.
 #[derive(Clone, Copy)]
-pub(super) enum CodeExecution {
+pub(super) enum CodeExecution<'a> {
     /// Compilation may not execute code supplied by a package.
-    CompilerOnly,
+    CompilerOnly(&'a str),
     /// Every action and test runs inside a verified declared-input sandbox.
     DeclaredInputs,
     /// Per-action isolation is available while test binaries execute on the host.
@@ -47,7 +47,7 @@ pub(super) fn render(
     bytes: &[u8],
     root: &Path,
     toolchain: &str,
-    execution: CodeExecution,
+    execution: CodeExecution<'_>,
 ) -> Result<String, RustGraphError> {
     let graph = Graph::parse(bytes)?;
     if graph.roots.is_empty() {
@@ -106,7 +106,7 @@ struct Renderer<'a> {
     /// Pinned compiler distribution used by every emitted rule.
     toolchain: &'a str,
     /// Verified execution policy captured before analysis reuse.
-    execution: CodeExecution,
+    execution: CodeExecution<'a>,
     /// Whether emitted rules opt into per-action declared-input isolation.
     pub(super) isolate_actions: bool,
 }
@@ -379,14 +379,16 @@ impl Unit {
     }
 
     /// Admit only compiler modes whose execution requirements are represented natively.
-    fn rule(&self, execution: CodeExecution) -> Result<&'static str, RustGraphError> {
+    fn rule(&self, execution: CodeExecution<'_>) -> Result<&'static str, RustGraphError> {
         let macro_target = self.target.kind == ["proc-macro"];
         let script = self.target.kind == ["custom-build"];
-        if self.needs_isolation() && matches!(execution, CodeExecution::CompilerOnly) {
-            return Err(unsupported(
-                &self.package_name,
-                "package code or configured linking requires a verified declared-input executor (supported on Linux with `--sandbox` or the namespace runtime; on macOS, build with `cargo`)",
-            ));
+        if self.needs_isolation()
+            && let CodeExecution::CompilerOnly(reason) = execution
+        {
+            return Err(RustGraphError::IsolationRequired {
+                package: self.package_name.clone(),
+                reason: reason.to_owned(),
+            });
         }
         let library = libraries::is_library(&self.target.kind) || macro_target;
         let integration = self.target.kind == ["test"] && matches!(self.mode, Mode::Test);
@@ -507,7 +509,7 @@ mod tests {
             GRAPH,
             Path::new("/workspace"),
             "root//:rust",
-            CodeExecution::CompilerOnly,
+            CodeExecution::CompilerOnly("no sandbox"),
         )
         .unwrap();
         assert!(rules.contains("literal_env ="));
@@ -523,7 +525,7 @@ mod tests {
                 GRAPH,
                 Path::new("/other"),
                 "root//:rust",
-                CodeExecution::CompilerOnly
+                CodeExecution::CompilerOnly("no sandbox")
             )
             .is_err()
         );
@@ -538,7 +540,7 @@ mod tests {
                     &serde_json::to_vec(&graph).unwrap(),
                     Path::new("/workspace"),
                     "root//:rust",
-                    CodeExecution::CompilerOnly,
+                    CodeExecution::CompilerOnly("no sandbox"),
                 )
                 .is_err()
             );
@@ -553,20 +555,13 @@ mod tests {
         graph["units"][0]["target"]["kind"] = serde_json::json!(["proc-macro"]);
         graph["units"][0]["target"]["crate_types"] = serde_json::json!(["proc-macro"]);
         let bytes = serde_json::to_vec(&graph).unwrap();
-        let render = |execution| {
-            render(
-                &bytes,
-                Path::new("/workspace"),
-                "root//:rust",
-                execution,
-            )
-        };
-        assert!(
-            render(CodeExecution::CompilerOnly)
-                .unwrap_err()
-                .to_string()
-                .contains("verified declared-input executor")
-        );
+        let render = |execution| render(&bytes, Path::new("/workspace"), "root//:rust", execution);
+        let reason = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted";
+        let refusal = render(CodeExecution::CompilerOnly(reason))
+            .unwrap_err()
+            .to_string();
+        assert!(refusal.contains("verified declared-input executor"));
+        assert!(refusal.contains(reason));
         assert!(
             render(CodeExecution::DeclaredInputs)
                 .unwrap()
@@ -583,7 +578,7 @@ mod tests {
             &serde_json::to_vec(&graph).unwrap(),
             Path::new("/workspace"),
             "root//:rust",
-            CodeExecution::CompilerOnly,
+            CodeExecution::CompilerOnly("no sandbox"),
         )
         .unwrap();
         assert!(pinned.contains("pinned_linker = pinned_linker_label(\"root//\", \"wild\")"));
@@ -600,7 +595,7 @@ mod tests {
             let bytes = serde_json::to_vec(&graph).unwrap();
             let render =
                 |execution| render(&bytes, Path::new("/workspace"), "root//:rust", execution);
-            assert!(render(CodeExecution::CompilerOnly).is_err());
+            assert!(render(CodeExecution::CompilerOnly("no sandbox")).is_err());
             assert!(render(CodeExecution::DeclaredInputs).is_ok());
         }
     }

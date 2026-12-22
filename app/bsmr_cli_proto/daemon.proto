@@ -529,8 +529,23 @@ message BuildRequest {
   // Set by `bsmr run` when extra args are passed without `--` separator.
   bool run_args_missing_separator = 13;
 
-  // Explicit, experimental capture of successful file outputs.
-  string snapshot_filename = 14;
+  reserved 14;
+
+  // Emit a receipt (`bsmr.receipt`) from successful build targets.
+  optional BuildReceiptOptions receipt_options = 15;
+}
+
+message BuildReceiptOptions {
+  // Destination path for the immutable receipt JSON file.
+  string output_filename = 1;
+  // Builder principal or runner identity.
+  string builder_identity = 2;
+  // Build workflow name or identifier.
+  string workflow = 3;
+  // 1-based execution run attempt.
+  uint64 run_attempt = 4;
+  // Optional link to the build execution log.
+  optional string build_url = 5;
 }
 
 message TestSessionOptions {

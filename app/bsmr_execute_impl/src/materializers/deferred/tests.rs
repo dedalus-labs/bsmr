@@ -647,7 +647,6 @@ mod state_machine {
             let local_cache = || ArtifactMaterializationMethod::LocalCache {
                 cache: cache.dupe(),
                 pin: pin.dupe(),
-                digest_config,
             };
 
             dm.testing_declare_with_method(&path, value.dupe(), local_cache());

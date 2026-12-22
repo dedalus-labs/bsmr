@@ -20,6 +20,7 @@
 #![feature(used_with_arg)]
 
 pub mod argv;
+pub mod buf_workspace;
 pub mod build_count;
 pub mod buildfiles;
 pub mod cas_digest;

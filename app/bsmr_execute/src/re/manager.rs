@@ -44,6 +44,7 @@ use futures::FutureExt;
 use prost::Message;
 use remote_execution as RE;
 use remote_execution::ActionResultResponse;
+use remote_execution::GetDigestsTtlResponse;
 use remote_execution::InlinedBlobWithDigest;
 use remote_execution::NamedDigest;
 use remote_execution::NamedDigestWithPermissions;
@@ -103,6 +104,8 @@ pub struct RemoteExecutionConfig {
     pub output_path: AbsNormPathBuf,
     /// Whether Bsmr is running in paranoid mode.
     pub is_paranoid_mode: bool,
+    /// Digest function every CAS download is verified against while it streams.
+    pub digest_config: DigestConfig,
 }
 
 impl RemoteExecutionConfig {
@@ -207,6 +210,7 @@ impl ReConnectionManager {
         logs_dir_path: Option<AbsNormPathBuf>,
         output_path: AbsNormPathBuf,
         is_paranoid_mode: bool,
+        digest_config: DigestConfig,
     ) -> Self {
         Self {
             data: RwLock::new(Weak::new()),
@@ -217,6 +221,7 @@ impl ReConnectionManager {
                 logs_dir_path,
                 output_path,
                 is_paranoid_mode,
+                digest_config,
             },
         }
     }
@@ -509,6 +514,18 @@ impl ManagedRemoteExecutionClient {
             .get()
             .await?
             .get_digest_expirations(digests, self.use_case.metadata(None))
+            .await
+    }
+
+    /// Returns each digest's remaining CAS lifetime in seconds; zero means the CAS lacks the blob.
+    pub async fn get_digests_ttl(
+        &self,
+        digests: Vec<TDigest>,
+    ) -> bsmr_error::Result<GetDigestsTtlResponse> {
+        self.lock()?
+            .get()
+            .await?
+            .get_digests_ttl(digests, self.use_case.metadata(None))
             .await
     }
 

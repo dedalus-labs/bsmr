@@ -17,7 +17,7 @@ import { osvAuditAction } from "./osv-audit.ts";
 import { verifySha256Action } from "./verify-sha256.ts";
 import { typescriptCache } from "./typescript/cache.ts";
 import { buildEnvironment, macRustPrelude, macRustSteps } from "./runner/build.ts";
-import { setupUv } from "./uv.ts";
+import { installUv } from "./uv.ts";
 import ociTools from "../prelude/oci/tools.json" with { type: "json" };
 import { ociCache } from "./oci/cache.ts";
 
@@ -403,11 +403,11 @@ export const ci = workflow({
 			env: rustEnvironment,
 			steps: [
 				...buildEngine(saveRustCache),
-				setupUv,
+				uses(installUv, { with: {} }),
 				{
-					name: "Verify materializer presence checks",
+					name: "Verify materializer behavior",
 					env: { BSMR_BINARY: "target/debug/bsmr" },
-					run: command({ file: "uv", args: ["run", "--python", "3.12", "--with", "pytest==9.0.2", "pytest", "-q", "test/materializer/test_presence.py"] }),
+					run: command({ file: "uv", args: ["run", "--python", "3.12", "--with", "pytest==9.0.2", "pytest", "-q", "test/materializer/test_presence.py", "test/materializer/test_copy.py"] }),
 				},
 				{
 					name: "Verify shared user stores",
@@ -435,7 +435,6 @@ export const ci = workflow({
 					run: command({ file: "python3", args: ["test/init/first_run.py", "target/debug/bsmr"] }),
 				},
 				setupNode,
-				setupUv,
 				{
 					name: "Verify native architecture",
 					run: command({ file: "node", args: ["-e", "require('node:assert/strict').equal(process.arch, process.argv[1])", expr<string>("matrix.architecture")] }),
@@ -446,7 +445,7 @@ export const ci = workflow({
 				},
 				{
 					name: "Install stable Rust test toolchain",
-					run: command({ file: "rustup", args: ["toolchain", "install", "1.97.1", "--profile", "minimal", "--no-self-update"] }),
+					run: command({ file: "rustup", args: ["toolchain", "install", "1.97.1", "1.100.1", "--profile", "minimal", "--no-self-update"] }),
 				},
 				{
 					name: "Verify stable Rust feature gates",
@@ -520,7 +519,7 @@ export const ci = workflow({
 				},
 				{
 					name: "Verify external Rust dependencies",
-					run: command({ file: "node", args: ["test/rust/dependencies.ts", "target/debug/bsmr", "1.98.0"] }),
+					run: command({ file: "node", args: ["test/rust/dependencies.ts", "target/debug/bsmr", "1.100.1"] }),
 				},
 				{
 					name: "Verify pinned Git sources",
@@ -535,6 +534,46 @@ export const ci = workflow({
 				{
 					name: "Verify native Go build",
 					run: command({ file: "node", args: ["test/native-go-build.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify pinned protobuf tools",
+					run: command({ file: "node", args: ["test/protobuf/toolchain.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify protobuf libraries",
+					run: command({ file: "node", args: ["test/protobuf/library.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify generated Go and Connect-Go code",
+					run: command({ file: "node", args: ["test/protobuf/go.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify generated TypeScript code",
+					run: command({ file: "node", args: ["test/protobuf/es.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify native protobuf import",
+					run: command({ file: "node", args: ["test/protobuf/native.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify generated TypeScript in a pnpm package",
+					run: command({ file: "node", args: ["test/protobuf/web.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify generated Go in a Go module",
+					run: command({ file: "node", args: ["test/protobuf/go-module.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify committed Go code beside an unbuildable protobuf workspace",
+					run: command({ file: "node", args: ["test/protobuf/committed.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify protobuf lint and breaking checks",
+					run: command({ file: "node", args: ["test/protobuf/checks.ts", "target/debug/bsmr"] }),
+				},
+				{
+					name: "Verify the Connect microservices example",
+					run: command({ file: "node", args: ["test/protobuf/example.ts", "target/debug/bsmr"] }),
 				},
 				...installImg.map((step) => ({ ...step, if: eq(expr<string>("matrix.architecture"), "x64") })),
 				uses(ociCache, {
