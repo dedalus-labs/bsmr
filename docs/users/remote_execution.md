@@ -108,6 +108,13 @@ An action-cache entry can outlive its blobs in the remote CAS.
 If Bessemer needs an evicted blob and cannot reuse it locally, the download fails with a not-found error.
 An output file that the build never materializes does not trigger that download.
 
+### Verify blobs on the server
+
+Configure the server to check that every uploaded blob matches its digest, so a corrupt upload is
+rejected when it is written rather than served to other machines. The example
+[nativelink.json](https://github.com/dedalus-labs/bsmr/blob/main/examples/remote_execution/nativelink/nativelink.json)
+wraps its CAS in a NativeLink `verify` store with `verify_size` and `verify_hash` enabled.
+
 ## Client configuration in `.bsmr`
 
 Configure the REAPI client under `[bsmr_re_client]` in the project root `.bsmr`. Bessemer reads `[bsmr_re_client]` when the daemon starts. After changing these keys, run `bsmr kill` so the next build reconnects with the updated settings.
