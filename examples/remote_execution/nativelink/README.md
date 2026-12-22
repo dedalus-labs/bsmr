@@ -36,18 +36,18 @@ One Linux machine runs NativeLink as the shared cache and worker. Other machines
 
 ### Start the server
 
-On the Linux machine, stop any NativeLink server that is already running. Then run these commands from this directory:
+On the Linux machine, stop any NativeLink server that is already running. Then run these commands from this directory. Replace `192.0.2.10` with the machine's address on your private network:
 
 ```console
-sed 's/127.0.0.1:50051/0.0.0.0:50051/' nativelink.json > remote.json
+sed 's/127.0.0.1:50051/192.0.2.10:50051/' nativelink.json > remote.json
 nativelink remote.json
 ```
 
-The server is ready when it logs `Ready, listening on 0.0.0.0:50051`. The worker API stays on `127.0.0.1:50061`.
+The server is ready when it logs `Ready, listening on 192.0.2.10:50051`. The worker API stays on `127.0.0.1:50061`.
 
 ### Point a client at it
 
-On the client, set `address` in this directory's `.bsmr` to the server's address on your private network:
+On the client, set `address` in this directory's `.bsmr` to the same address:
 
 ```ini
 [bsmr_re_client]
@@ -61,7 +61,7 @@ Build:
 bsmr build //tests:tests
 ```
 
-When the server's action cache is empty, the summary is:
+On a client with no local results, when the server's action cache is empty, the summary is:
 
 ```text
 Commands: 4 (cached: 0, remote: 3, local: 1)
