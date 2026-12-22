@@ -242,7 +242,6 @@ impl HasCommandExecutor for CommandExecutorFactory {
                 Arc::new(LocalActionCacheChecker {
                     artifact_fs: artifact_fs.clone(),
                     materializer: self.materializer.dupe(),
-                    incremental_db_state: self.incremental_db_state.dupe(),
                     blocking_executor: self.blocking_executor.dupe(),
                     cache: cache.dupe(),
                     remote_cas,

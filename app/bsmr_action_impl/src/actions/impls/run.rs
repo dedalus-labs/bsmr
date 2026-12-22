@@ -1622,6 +1622,7 @@ impl Action for RunAction {
                 .allow_cache_upload
                 .unwrap_or_else(|| ctx.run_action_knobs().default_allow_cache_upload);
         let allow_local_cache_upload = !self.inner.always_run
+            && !self.inner.no_outputs_cleanup
             && self
                 .inner
                 .allow_local_cache_upload
