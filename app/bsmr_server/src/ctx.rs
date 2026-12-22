@@ -151,6 +151,10 @@ use crate::profile_patterns::FileWritingProfileEventListener;
 use crate::profiling_manager::StarlarkProfilingManager;
 use crate::snapshot::SnapshotCollector;
 
+/// Bytes of stored local cache blobs re-verified after each command, which keeps scrubbing
+/// bounded and off the build path.
+const LOCAL_CACHE_SCRUB_BYTES_PER_COMMAND: u64 = 256 * 1024 * 1024;
+
 #[derive(Debug, bsmr_error::Error)]
 #[bsmr(tag = Environment)]
 enum DaemonCommunicationError {
@@ -498,6 +502,21 @@ impl<'a> ServerCommandContext<'a> {
         self.starlark_profiling_manager.finalize()?;
         self.heartbeat_guard_handle.take().unwrap().finalize().await;
         let daemon = self.base_context.daemon.dupe();
+        daemon.local_action_cache.finish_publications().await;
+        let scrubber = daemon.dupe();
+        tokio::spawn(async move {
+            let scrub = scrubber
+                .blocking_executor
+                .execute_io_inline(|| {
+                    scrubber
+                        .local_action_cache
+                        .scrub(LOCAL_CACHE_SCRUB_BYTES_PER_COMMAND, scrubber.digest_config)
+                })
+                .await;
+            if let Err(error) = scrub {
+                tracing::warn!("local action cache scrub failed: {error:#}");
+            }
+        });
         let maintenance_failure = daemon
             .maintenance_failure
             .lock()

@@ -469,6 +469,8 @@ def process_genrule(
         prefer_local = prefer_local,
         weight = value_or(ctx.attrs.weight, 1),
         allow_cache_upload = cacheable,
+        # `cacheable` states the author's intent; only remote uploads also require a local run.
+        allow_local_cache_upload = value_or(ctx.attrs.cacheable, True),
         allow_offline_output_cache = ctx.attrs.allow_offline_output_cache,
         category = category,
         identifier = identifier,

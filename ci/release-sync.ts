@@ -78,6 +78,15 @@ export async function commitReleaseMetadata(exec: ScriptExec, branch: string): P
 	return true;
 }
 
+/**
+ * Start the release gate on the release branch. Pushes made with the workflow token
+ * start no workflows, so the gate's pull_request trigger never fires on release pull
+ * requests; a workflow dispatch is the one event that token can start.
+ */
+export async function dispatchReleaseGate(exec: ScriptExec, branch: string): Promise<void> {
+	await exec("gh", ["workflow", "run", "release-gate.yml", "--ref", branch]);
+}
+
 export const releaseSyncAction = action({
 	name: "Synchronize release version",
 	description: "Synchronize derived versions and push the reviewed release branch.",
@@ -93,6 +102,7 @@ export const releaseSyncAction = action({
 		consumeReleaseOverride(input.workspace);
 		const committed = await commitReleaseMetadata(exec, input.branch);
 		log.info(committed ? "Committed synchronized release metadata" : "Release metadata already synchronized");
+		await dispatchReleaseGate(exec, input.branch);
 		return {};
 	},
 });

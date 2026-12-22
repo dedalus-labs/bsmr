@@ -705,6 +705,37 @@ pub fn disk_space_stats<P: AsRef<AbsPath>>(path: P) -> bsmr_error::Result<DiskSp
     disk_space_stats_impl(path.as_ref())
 }
 
+/// Linux reports a filesystem by magic number; these are the ones Bessemer distinguishes.
+#[cfg(target_os = "linux")]
+const LINUX_FILESYSTEMS: &[(nix::sys::statfs::FsType, &str)] = &[
+    (nix::sys::statfs::BTRFS_SUPER_MAGIC, "btrfs"),
+    (nix::sys::statfs::EXT4_SUPER_MAGIC, "ext4"),
+    (nix::sys::statfs::XFS_SUPER_MAGIC, "xfs"),
+];
+
+/// Names the filesystem that holds `path`, such as `apfs`, `btrfs` or `ext4`.
+///
+/// An unrecognized Linux filesystem is named by its hexadecimal magic number.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn filesystem_name<P: AsRef<AbsPath>>(path: P) -> bsmr_error::Result<String> {
+    let path = path.as_ref();
+    let _guard = IoCounterKey::Stat.guard();
+    let stat = nix::sys::statfs::statfs(path.as_path()).map_err(|errno| {
+        IoError::new_with_path("statfs", path, io::Error::from(errno)).categorize_internal()
+    })?;
+    #[cfg(target_os = "macos")]
+    let name = stat.filesystem_type_name().to_owned();
+    #[cfg(target_os = "linux")]
+    let name = {
+        let kind = stat.filesystem_type();
+        match LINUX_FILESYSTEMS.iter().find(|(magic, _)| *magic == kind) {
+            Some((_, name)) => (*name).to_owned(),
+            None => format!("{:#x}", kind.0),
+        }
+    };
+    Ok(name)
+}
+
 pub struct FileWriteGuard {
     file: File,
     _guard: IoCounterGuard,

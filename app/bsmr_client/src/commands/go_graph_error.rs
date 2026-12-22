@@ -49,6 +49,10 @@ pub(crate) enum GoGraphError {
         kind: &'static str,
         path: String,
     },
+    #[error(
+        "Go source `{path}` in generated directory `{directory:?}` is not an output of a generator target; move it out of the directory"
+    )]
+    UnownedGeneratedSource { directory: PathBuf, path: String },
     #[error("internal Go graph invariant failed for package `{0}`")]
     MissingNode(String),
     #[error("Go package graph contains a cycle involving: {0}")]

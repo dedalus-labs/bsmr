@@ -1,3 +1,9 @@
+# ===----------------------------------------------------------------------===
+# Upstream-Source: facebook/buck2@1560aca2002865cd73d7cafb22c705cfb640b2bc
+# Modifications Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+# SPDX-License-Identifier: Apache-2.0
+# ===----------------------------------------------------------------------===
+
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 #
 # This source code is dual-licensed under either the MIT license found in the
@@ -10,35 +16,20 @@ load("@prelude//utils:source_listing.bzl", "SourceListingInfo")
 
 def _impl(ctx: AnalysisContext) -> list[Provider]:
     files = {}
-
-    parts = ["pub(crate) const DATA: &[crate::BundledFile] = &["]
+    listing = []
     for path, art in ctx.attrs.source_listing[SourceListingInfo].sources.items():
-        exec_bit_rel_path = "includes/" + path + "/__exec_bit.txt"
-        data_rel_path = "includes/" + path + "/__data"
+        files["includes/" + path + "/__data"] = art
+        listing.extend([path, art])
 
-        # In the future, this can be extended to additionally compress the data
-        exec_bit = ctx.actions.declare_output("processed/" + path + "/__exec_bit.txt", has_content_based_path = False)
-        ctx.actions.run(
-            cmd_args(
-                ctx.attrs._processor[RunInfo],
-                art,
-                exec_bit.as_output(),
-            ),
-            category = "process_source_file",
-            identifier = "process " + path,
-        )
-        files[exec_bit_rel_path] = exec_bit
-        files[data_rel_path] = art
-
-        parts.append("crate::BundledFile {")
-        parts.append('  path: "' + path + '",')
-        parts.append('  contents: include_bytes!("' + data_rel_path + '"),')
-        parts.append('  is_executable: include!("' + exec_bit_rel_path + '"),')
-        parts.append("},")
-
-    parts.append("];")
-
-    contents = ctx.actions.write("contents.rs", cmd_args(parts, delimiter = "\n"), with_inputs = True, has_content_based_path = False)
+    # One action reads every executable bit. A process per file costs thousands of
+    # spawns on each fresh daemon, and the result depends only on the listed sources.
+    listing_file = ctx.actions.write("listing.txt", listing, with_inputs = True, has_content_based_path = False)
+    contents = ctx.actions.declare_output("contents.rs", has_content_based_path = False)
+    ctx.actions.run(
+        cmd_args(ctx.attrs._processor[RunInfo], listing_file, contents.as_output()),
+        category = "bundle_cell",
+        allow_local_cache_upload = True,
+    )
     files["contents.rs"] = contents
 
     out = ctx.actions.symlinked_dir("out", files, has_content_based_path = False)

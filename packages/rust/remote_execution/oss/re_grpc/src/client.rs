@@ -97,6 +97,8 @@ use tonic::metadata::MetadataValue;
 use tonic::service::Interceptor;
 use tonic::transport::Channel;
 
+use crate::credential_helper::CredentialHelper;
+use crate::credential_helper::Credentials;
 use crate::error::*;
 use crate::metadata::*;
 use crate::pool::ChannelConfig;
@@ -256,10 +258,15 @@ impl REClientBuilder {
         let capabilities_channel = create_channel(&channel_config, capabilities_address)
             .context("Error creating Capabilities channel")?;
 
-        let interceptor = InjectHeadersInterceptor::new(&opts.http_headers)?;
+        let headers = RequestHeaders {
+            fixed: InjectHeadersInterceptor::new(&opts.http_headers)?,
+            helper: opts.credential_helper.as_deref().map(CredentialHelper::new),
+        };
 
-        let mut capabilities_client =
-            CapabilitiesClient::with_interceptor(capabilities_channel, interceptor.dupe());
+        let mut capabilities_client = CapabilitiesClient::with_interceptor(
+            capabilities_channel,
+            headers.interceptor(capabilities_address).await?,
+        );
 
         if let Some(max_decoding_message_size) = opts.max_decoding_message_size {
             capabilities_client =
@@ -335,7 +342,7 @@ impl REClientBuilder {
             bystream_compressor,
             pool,
             max_decoding_msg_size,
-            interceptor,
+            headers,
             cas_address,
             engine_address,
             action_cache_address,
@@ -395,6 +402,7 @@ impl REClientBuilder {
 #[derive(Clone, Dupe)]
 struct InjectHeadersInterceptor {
     headers: Arc<Vec<(MetadataKey<metadata::Ascii>, MetadataValue<metadata::Ascii>)>>,
+    credentials: Option<Arc<Credentials>>,
 }
 
 impl InjectHeadersInterceptor {
@@ -421,6 +429,28 @@ impl InjectHeadersInterceptor {
 
         Ok(Self {
             headers: Arc::new(headers),
+            credentials: None,
+        })
+    }
+}
+
+/// The `http_headers` every request carries, plus the credential helper's current headers.
+struct RequestHeaders {
+    fixed: InjectHeadersInterceptor,
+    helper: Option<CredentialHelper>,
+}
+
+impl RequestHeaders {
+    /// Returns the interceptor for one request to `address`, running the helper when its
+    /// credentials are due.
+    async fn interceptor(&self, address: &str) -> anyhow::Result<InjectHeadersInterceptor> {
+        let Some(helper) = &self.helper else {
+            return Ok(self.fixed.dupe());
+        };
+        let uri = substitute_env_vars(address).context("Invalid address")?;
+        Ok(InjectHeadersInterceptor {
+            headers: self.fixed.headers.dupe(),
+            credentials: Some(helper.get(&uri).await?),
         })
     }
 }
@@ -432,6 +462,9 @@ impl Interceptor for InjectHeadersInterceptor {
     ) -> Result<tonic::Request<()>, tonic::Status> {
         for (k, v) in self.headers.iter() {
             request.metadata_mut().insert(k.clone(), v.clone());
+        }
+        for (k, v) in self.credentials.iter().flat_map(|c| c.headers.iter()) {
+            request.metadata_mut().append(k.clone(), v.clone());
         }
         Ok(request)
     }
@@ -481,7 +514,7 @@ pub struct REClient {
     find_missing_cache: Mutex<FindMissingCache>,
     bystream_compressor: Option<Compressor>,
     max_decoding_msg_size: usize,
-    interceptor: InjectHeadersInterceptor,
+    headers: RequestHeaders,
     cas_address: String,
     engine_address: Option<String>,
     action_cache_address: String,
@@ -632,7 +665,7 @@ impl REClient {
         bystream_compressor: Option<Compressor>,
         pool: ChannelPool,
         max_decoding_msg_size: usize,
-        interceptor: InjectHeadersInterceptor,
+        headers: RequestHeaders,
         cas_address: String,
         engine_address: Option<String>,
         action_cache_address: String,
@@ -649,7 +682,7 @@ impl REClient {
             }),
             bystream_compressor,
             max_decoding_msg_size,
-            interceptor,
+            headers,
             cas_address,
             engine_address,
             action_cache_address,
@@ -1061,19 +1094,18 @@ impl REClient {
 
     async fn cas_client(&self) -> anyhow::Result<ContentAddressableStorageClient<GrpcService>> {
         let channel = self.pool.get(&self.cas_address).await?;
+        let interceptor = self.headers.interceptor(&self.cas_address).await?;
         Ok(
-            ContentAddressableStorageClient::new(InterceptedService::new(
-                channel,
-                self.interceptor.dupe(),
-            ))
-            .max_decoding_message_size(self.max_decoding_msg_size),
+            ContentAddressableStorageClient::new(InterceptedService::new(channel, interceptor))
+                .max_decoding_message_size(self.max_decoding_msg_size),
         )
     }
 
     async fn bytestream_client(&self) -> anyhow::Result<ByteStreamClient<GrpcService>> {
         let channel = self.pool.get(&self.cas_address).await?;
+        let interceptor = self.headers.interceptor(&self.cas_address).await?;
         Ok(
-            ByteStreamClient::new(InterceptedService::new(channel, self.interceptor.dupe()))
+            ByteStreamClient::new(InterceptedService::new(channel, interceptor))
                 .max_decoding_message_size(self.max_decoding_msg_size),
         )
     }
@@ -1086,17 +1118,19 @@ impl REClient {
             )
         })?;
         let channel = self.pool.get(engine_address).await?;
+        let interceptor = self.headers.interceptor(engine_address).await?;
         Ok(ExecutionClient::new(InterceptedService::new(
             channel,
-            self.interceptor.dupe(),
+            interceptor,
         )))
     }
 
     async fn action_cache_client(&self) -> anyhow::Result<ActionCacheClient<GrpcService>> {
         let channel = self.pool.get(&self.action_cache_address).await?;
+        let interceptor = self.headers.interceptor(&self.action_cache_address).await?;
         Ok(ActionCacheClient::new(InterceptedService::new(
             channel,
-            self.interceptor.dupe(),
+            interceptor,
         )))
     }
 
@@ -1293,6 +1327,18 @@ fn convert_t_action_result2(t_action_result: TActionResult2) -> anyhow::Result<A
     Ok(action_result)
 }
 
+/// Bytes read from a ByteStream before they are hashed and written.
+const STREAM_CHUNK_BYTES: usize = 256 * 1024;
+
+/// Fails when the hashed bytes of a downloaded blob do not match the digest that was requested.
+fn verify_blob(digest: &TDigest, hasher: Box<dyn BlobHasher>) -> anyhow::Result<()> {
+    let obtained = hasher.finish();
+    if obtained != digest.hash {
+        anyhow::bail!("CAS returned bytes for `{digest}` that hash to `{obtained}`");
+    }
+    Ok(())
+}
+
 async fn download_impl<Byt, BytRet, Cas>(
     instance_name: &InstanceName,
     request: DownloadRequest,
@@ -1367,6 +1413,7 @@ where
         .with_context(|| format!("Failed to read {resource_name} from Bytestream service"))
     };
 
+    let blob_hasher = request.blob_hasher;
     let inlined_digests = request.inlined_digests.unwrap_or_default();
     let file_digests = request.file_digests.unwrap_or_default();
 
@@ -1420,6 +1467,11 @@ where
         for r in resp.responses.into_iter() {
             let digest = tdigest_from(r.digest.context("Response digest not found.")?);
             check_status(r.status.unwrap_or_default())?;
+            if let Some(blob_hasher) = &blob_hasher {
+                let mut hasher = blob_hasher();
+                hasher.update(&r.data);
+                verify_blob(&digest, hasher)?;
+            }
             batched_blobs_response.insert(digest, r.data);
         }
     }
@@ -1442,6 +1494,11 @@ where
                 let mut accum = vec![];
                 let mut reader = bystream_fut(digest.clone()).await?;
                 tokio::io::copy(&mut reader, &mut accum).await?;
+                if let Some(blob_hasher) = &blob_hasher {
+                    let mut hasher = blob_hasher();
+                    hasher.update(&accum);
+                    verify_blob(&digest, hasher)?;
+                }
                 Ok(accum)
             })
             .await?
@@ -1483,11 +1540,25 @@ where
                     .with_context(|| format!("Error writing: {}", req.named_digest.digest))?;
             } else {
                 let mut reader = bystream_fut(req.named_digest.digest.clone()).await?;
-                tokio::io::copy(&mut reader, &mut file)
-                    .await
-                    .with_context(|| {
+                let mut hasher = blob_hasher.as_ref().map(|blob_hasher| blob_hasher());
+                let mut chunk = vec![0_u8; STREAM_CHUNK_BYTES];
+                loop {
+                    let length = reader.read(&mut chunk).await.with_context(|| {
+                        format!("Error reading chunk of: {}", req.named_digest.digest)
+                    })?;
+                    if length == 0 {
+                        break;
+                    }
+                    if let Some(hasher) = &mut hasher {
+                        hasher.update(&chunk[..length]);
+                    }
+                    file.write_all(&chunk[..length]).await.with_context(|| {
                         format!("Error writing chunk of: {}", req.named_digest.digest)
                     })?;
+                }
+                if let Some(hasher) = hasher {
+                    verify_blob(&req.named_digest.digest, hasher)?;
+                }
             }
             file.flush().await.context("Error flushing")?;
             anyhow::Ok(())

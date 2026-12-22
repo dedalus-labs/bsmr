@@ -32,6 +32,7 @@ use bsmr_common::liveliness_observer::LivelinessObserver;
 use bsmr_core::configuration::compatibility::IncompatiblePlatformReason;
 use bsmr_core::configuration::compatibility::MaybeCompatible;
 use bsmr_core::pattern::pattern::Modifiers;
+use bsmr_core::provider::id::ProviderId;
 use bsmr_core::provider::label::ConfiguredProvidersLabel;
 use bsmr_core::provider::label::ProvidersLabel;
 use bsmr_core::target::configured_target_label::ConfiguredTargetLabel;
@@ -111,6 +112,7 @@ pub struct ConfiguredBuildTargetResultGen<T> {
     pub outputs: Vec<Timed<T>>,
     pub run_info: Option<OwnedFrozenValueTyped<FrozenRunInfo>>,
     pub target_rule_type_name: Option<String>,
+    pub is_oci_image: bool,
     pub graph_properties: Option<bsmr_error::Result<MaybeCompatible<GraphPropertiesValues>>>,
     pub errors: Vec<Timed<bsmr_error::Error>>,
 }
@@ -271,6 +273,7 @@ impl BuildTargetResultBuilder {
             ConfiguredBuildEventVariant::Prepared {
                 run_info,
                 target_rule_type_name,
+                is_oci_image,
             } => {
                 self.res
                     .entry(label.dupe())
@@ -278,6 +281,7 @@ impl BuildTargetResultBuilder {
                         outputs: Vec::new(),
                         run_info,
                         target_rule_type_name: Some(target_rule_type_name),
+                        is_oci_image,
                         graph_properties: None,
                         errors: Vec::new(),
                     }));
@@ -345,6 +349,7 @@ impl BuildTargetResultBuilder {
                         outputs: Vec::new(),
                         run_info: None,
                         target_rule_type_name: None,
+                        is_oci_image: false,
                         graph_properties: None,
                         errors: Vec::new(),
                     }))
@@ -417,6 +422,7 @@ impl BuildTargetResultBuilder {
                         outputs,
                         run_info: result.run_info.dupe(),
                         target_rule_type_name: result.target_rule_type_name.clone(),
+                        is_oci_image: result.is_oci_image,
                         graph_properties: result.graph_properties.clone(),
                         errors: result.errors.clone(),
                     }
@@ -501,6 +507,7 @@ pub enum ConfiguredBuildEventVariant {
     Prepared {
         run_info: Option<OwnedFrozenValueTyped<FrozenRunInfo>>,
         target_rule_type_name: String,
+        is_oci_image: bool,
     },
     Execution(ConfiguredBuildEventExecutionVariant),
     GraphProperties {
@@ -633,15 +640,27 @@ async fn build_configured_label_inner<'a>(
     let target_rule_type_name =
         get_target_rule_type_name(&mut ctx.get(), providers_label.target()).await?;
 
-    let run_info = if opts.return_run_args {
-        ctx.get()
+    let (run_info, is_oci_image) = if opts.return_run_args || opts.collect_action_digests {
+        let providers = ctx
+            .get()
             .get_providers(&providers_label)
             .await?
-            .require_compatible()?
-            .value
-            .maybe_map(|c| c.as_ref().builtin_provider_value::<FrozenRunInfo>())
+            .require_compatible()?;
+        let is_oci_image = opts.collect_action_digests
+            && providers
+                .provider_collection()
+                .iter_providers()
+                .any(|(id, _)| is_oci_image_provider(id));
+        let run_info = if opts.return_run_args {
+            providers
+                .value
+                .maybe_map(|c| c.as_ref().builtin_provider_value::<FrozenRunInfo>())
+        } else {
+            None
+        };
+        (run_info, is_oci_image)
     } else {
-        None
+        (None, false)
     };
     if let Some(signals) = ctx
         .get()
@@ -750,6 +769,7 @@ async fn build_configured_label_inner<'a>(
         variant: ConfiguredBuildEventVariant::Prepared {
             run_info,
             target_rule_type_name,
+            is_oci_image,
         },
     });
 
@@ -800,6 +820,14 @@ async fn build_configured_label_inner<'a>(
     }
 
     Ok(())
+}
+
+/// Returns whether `id` is the prelude `OciImageInfo` provider (`prelude//oci:providers.bzl`).
+fn is_oci_image_provider(id: &ProviderId) -> bool {
+    id.name() == "OciImageInfo"
+        && id.path.as_ref().is_some_and(|path| {
+            path.cell().as_str() == "prelude" && path.path().as_str() == "oci/providers.bzl"
+        })
 }
 
 /// Collects canonical digests for the actions that directly produced a provider's artifacts.

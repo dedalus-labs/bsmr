@@ -1,0 +1,26 @@
+//===----------------------------------------------------------------------===//
+// Copyright (c) 2026 Dedalus Labs, Inc. and its contributors
+// SPDX-License-Identifier: Apache-2.0
+//===----------------------------------------------------------------------===//
+
+// Defines the greeter service's interface.
+
+syntax = "proto3";
+
+package shop.greeter.v1;
+
+option go_package = "example.com/shop/gen/shop/greeter/v1;greeterv1";
+
+// GreeterService welcomes a customer.
+service GreeterService {
+  // Greet returns a greeting that names today's featured item.
+  rpc Greet(GreetRequest) returns (GreetResponse);
+}
+
+message GreetRequest {
+  string name = 1;
+}
+
+message GreetResponse {
+  string greeting = 1;
+}

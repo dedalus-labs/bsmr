@@ -24,8 +24,10 @@ use super::validate_blob_path;
 use crate::digest_config::DigestConfig;
 
 mod collection;
+mod scrub;
 
 pub use collection::LocalCacheCollection;
+pub use scrub::LocalCacheScrub;
 
 /// Counts the action roots and CAS blobs visible to a local cache scan.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

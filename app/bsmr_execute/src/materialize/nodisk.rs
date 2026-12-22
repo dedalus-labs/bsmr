@@ -80,7 +80,6 @@ impl Materializer for NoDiskMaterializer {
         &self,
         _cache: Arc<crate::execute::local_cache::LocalActionCache>,
         _pin: Arc<crate::execute::local_cache::LocalActionPin>,
-        _digest_config: crate::digest_config::DigestConfig,
         _artifacts: Vec<DeclareArtifactPayload>,
     ) -> bsmr_error::Result<()> {
         Ok(())

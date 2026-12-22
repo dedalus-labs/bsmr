@@ -48,6 +48,9 @@ enum BsmrCliError {
     )]
     #[bsmr(tag = NoBsmrRoot)]
     NoBsmrRoot(AbsWorkingDir),
+    #[error("Project file `{0}` is not a regular file.")]
+    #[bsmr(tag = Input)]
+    NonRegularProjectFile(AbsNormPathBuf),
 }
 
 #[derive(Clone, Allocative)]
@@ -76,9 +79,11 @@ impl InvocationRoots {
 
 /// Finds the project root.
 ///
-/// The nearest `.bsmr` is both config and root marker, unless an enclosing
-/// `.bsmr` declares that directory as a cell and the nested `.bsmr` does not
-/// explicitly declare `[project] root = .`.
+/// Walks upward from `from` and stops at the user's home directory or the first
+/// `.bsmr` that declares `[project] root = .`: that directory bounds discovery,
+/// so no ancestor above it is inspected or parsed. A `.bsmr` without that
+/// marker stays a candidate that an enclosing `.bsmr` can declare as a cell.
+/// Every `.bsmr` inspected during discovery must be a regular file.
 fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>> {
     let home_dir = dirs::home_dir();
     let mut cargo = false;
@@ -90,8 +95,19 @@ fn get_roots(from: &AbsWorkingDir) -> bsmr_error::Result<Option<InvocationRoots>
         }
         let project_file = curr.join(FileName::unchecked_new(".bsmr"));
         cargo |= fs_util::try_exists(curr.join(FileName::unchecked_new("Cargo.toml")))?;
-        if fs_util::try_exists(&project_file)? {
-            candidates.push((curr.to_owned(), read_project_file(&project_file, curr)?));
+        // Check with `lstat` before opening so a FIFO, device, directory, or symlink
+        // cannot hang or redirect discovery.
+        let Some(metadata) = fs_util::symlink_metadata_if_exists(&project_file)? else {
+            continue;
+        };
+        if !metadata.file_type().is_file() {
+            return Err(BsmrCliError::NonRegularProjectFile(project_file).into());
+        }
+        let config = read_project_file(&project_file, curr)?;
+        let is_root = has_project_marker(&config);
+        candidates.push((curr.to_owned(), config));
+        if is_root {
+            break;
         }
     }
     for (index, (curr, config)) in candidates.iter().enumerate() {
@@ -315,6 +331,210 @@ mod tests {
         let result = find_invocation_roots(&AbsWorkingDir::unchecked_new(project));
 
         assert!(result.is_err());
+        Ok(())
+    }
+
+    /// Runs `f` on a worker thread with a timeout so opening `fifo` fails instead of hanging.
+    #[cfg(unix)]
+    fn run_without_hanging<T: Send + 'static>(
+        fifo: &AbsNormPath,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            tx.send(f()).expect("the receiver outlives the worker");
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(result) => {
+                handle.join().expect("the worker finished");
+                result
+            }
+            Err(_) => {
+                // Opening and closing the write end releases the reader blocked in open.
+                drop(nix::fcntl::open(
+                    fifo.as_path(),
+                    nix::fcntl::OFlag::O_WRONLY | nix::fcntl::OFlag::O_NONBLOCK,
+                    nix::sys::stat::Mode::empty(),
+                ));
+                drop(handle.join());
+                panic!(
+                    "discovery hung attempting to open FIFO `{}`",
+                    fifo.as_path().display()
+                );
+            }
+        }
+    }
+
+    /// Asserts that `result` failed with `NonRegularProjectFile` naming `expected_path`.
+    fn assert_non_regular_error(
+        result: bsmr_error::Result<InvocationRoots>,
+        expected_path: &AbsNormPath,
+    ) {
+        let error = result
+            .err()
+            .expect("a non-regular project file must be refused");
+        assert!(
+            error.has_tag(bsmr_error::ErrorTag::Input),
+            "expected Input error tag, got: {error}"
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains(&expected_path.to_string()),
+            "error must name `{expected_path}`: {message}"
+        );
+        assert!(
+            message.contains("not a regular file"),
+            "error must explain non-regular file: {message}"
+        );
+    }
+
+    /// A checkout declaring `[project] root = .` stays its own root even when an ancestor
+    /// `.bsmr` declares it as a cell.
+    #[test]
+    fn project_marker_stays_root_under_enclosing_cell_declaration() -> bsmr_error::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let parent = AbsNormPathBuf::new(temp.path().canonicalize()?)?;
+        let checkout = parent.join(FileName::unchecked_new("checkout"));
+        let nested = checkout.join(FileName::unchecked_new("nested"));
+        fs_util::create_dir_all(&nested)?;
+        fs_util::write(
+            parent.join(FileName::unchecked_new(".bsmr")),
+            "[cells]\nroot = .\nchild = checkout\n",
+        )?;
+        fs_util::write(
+            checkout.join(FileName::unchecked_new(".bsmr")),
+            "[project]\nroot = .\n",
+        )?;
+
+        let roots = find_invocation_roots(&AbsWorkingDir::unchecked_new(nested))?;
+
+        assert_eq!(roots.project_root.root(), &*checkout);
+        assert_eq!(
+            roots.cwd,
+            ProjectRelativePathBuf::unchecked_new("nested".to_owned())
+        );
+        Ok(())
+    }
+
+    /// `[project] root = .` stops discovery immediately so ancestor `.bsmr` files are never
+    /// opened, even when an ancestor `.bsmr` is a FIFO and a nested cell has its own `.bsmr`.
+    #[cfg(unix)]
+    #[test]
+    fn project_marker_never_opens_ancestor_project_file() -> bsmr_error::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let parent = AbsNormPathBuf::new(temp.path().canonicalize()?)?;
+        let parent_fifo = parent.join(FileName::unchecked_new(".bsmr"));
+        nix::unistd::mkfifo(
+            parent_fifo.as_path(),
+            nix::sys::stat::Mode::from_bits_truncate(0o600),
+        )?;
+
+        let checkout = parent.join(FileName::unchecked_new("checkout"));
+        let cell = checkout.join(FileName::unchecked_new("cell"));
+        fs_util::create_dir_all(&cell)?;
+        fs_util::write(
+            checkout.join(FileName::unchecked_new(".bsmr")),
+            "[project]\nroot = .\n[cells]\nroot = .\nsub = cell\n",
+        )?;
+        fs_util::write(
+            cell.join(FileName::unchecked_new(".bsmr")),
+            "[cell]\nname = sub\n",
+        )?;
+
+        let checkout_wd = AbsWorkingDir::unchecked_new(checkout.clone());
+        let roots = run_without_hanging(&parent_fifo, move || find_invocation_roots(&checkout_wd))?;
+        assert_eq!(roots.project_root.root(), &*checkout);
+        assert_eq!(
+            roots.cwd,
+            ProjectRelativePathBuf::unchecked_new(String::new())
+        );
+
+        let cell_wd = AbsWorkingDir::unchecked_new(cell);
+        let cell_roots =
+            run_without_hanging(&parent_fifo, move || find_invocation_roots(&cell_wd))?;
+        assert_eq!(cell_roots.project_root.root(), &*checkout);
+        assert_eq!(
+            cell_roots.cwd,
+            ProjectRelativePathBuf::unchecked_new("cell".to_owned())
+        );
+        Ok(())
+    }
+
+    /// Non-regular `.bsmr` entries (FIFO, symlink to a FIFO, or symlink to a device) are
+    /// rejected via `lstat` with a typed error naming the path instead of being opened.
+    #[cfg(unix)]
+    #[test]
+    fn non_regular_project_file_is_refused() -> bsmr_error::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let base = AbsNormPathBuf::new(temp.path().canonicalize()?)?;
+        let isolation = FileNameBuf::try_from("v2".to_owned())?;
+
+        // Direct FIFO as `.bsmr`.
+        let fifo_dir = base.join(FileName::unchecked_new("fifo_dir"));
+        fs_util::create_dir_all(&fifo_dir)?;
+        let fifo_bsmr = fifo_dir.join(FileName::unchecked_new(".bsmr"));
+        nix::unistd::mkfifo(
+            fifo_bsmr.as_path(),
+            nix::sys::stat::Mode::from_bits_truncate(0o600),
+        )?;
+        let fifo_wd = AbsWorkingDir::unchecked_new(fifo_dir);
+        let iso = isolation.clone();
+        let fifo_wd_paths = fifo_wd.clone();
+        let fifo_paths = run_without_hanging(&fifo_bsmr, move || {
+            get_invocation_paths_result(&fifo_wd_paths, iso)
+        });
+        assert!(matches!(fifo_paths, InvocationPathsResult::OtherError(_)));
+        assert_non_regular_error(
+            run_without_hanging(&fifo_bsmr, move || find_invocation_roots(&fifo_wd)),
+            &fifo_bsmr,
+        );
+
+        // Symlink to a FIFO as `.bsmr`.
+        let symlink_fifo_dir = base.join(FileName::unchecked_new("symlink_fifo_dir"));
+        fs_util::create_dir_all(&symlink_fifo_dir)?;
+        let symlink_fifo_bsmr = symlink_fifo_dir.join(FileName::unchecked_new(".bsmr"));
+        std::os::unix::fs::symlink(fifo_bsmr.as_path(), symlink_fifo_bsmr.as_path())?;
+        let symlink_fifo_wd = AbsWorkingDir::unchecked_new(symlink_fifo_dir);
+        let iso = isolation.clone();
+        let symlink_wd_paths = symlink_fifo_wd.clone();
+        let symlink_paths = run_without_hanging(&fifo_bsmr, move || {
+            get_invocation_paths_result(&symlink_wd_paths, iso)
+        });
+        assert!(matches!(
+            symlink_paths,
+            InvocationPathsResult::OtherError(_)
+        ));
+        assert_non_regular_error(
+            run_without_hanging(&fifo_bsmr, move || find_invocation_roots(&symlink_fifo_wd)),
+            &symlink_fifo_bsmr,
+        );
+
+        // Symlink to a character device as `.bsmr`.
+        let device_dir = base.join(FileName::unchecked_new("device_dir"));
+        fs_util::create_dir_all(&device_dir)?;
+        let device_bsmr = device_dir.join(FileName::unchecked_new(".bsmr"));
+        std::os::unix::fs::symlink("/dev/null", device_bsmr.as_path())?;
+        let device_wd = AbsWorkingDir::unchecked_new(device_dir);
+        assert!(matches!(
+            get_invocation_paths_result(&device_wd, isolation),
+            InvocationPathsResult::OtherError(_)
+        ));
+        assert_non_regular_error(find_invocation_roots(&device_wd), &device_bsmr);
+        Ok(())
+    }
+
+    /// A directory named `.bsmr` is not a regular file and is refused with a typed error.
+    #[test]
+    fn directory_project_file_is_refused() -> bsmr_error::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let project = AbsNormPathBuf::new(temp.path().canonicalize()?)?;
+        let dir_bsmr = project.join(FileName::unchecked_new(".bsmr"));
+        fs_util::create_dir_all(&dir_bsmr)?;
+
+        assert_non_regular_error(
+            find_invocation_roots(&AbsWorkingDir::unchecked_new(project)),
+            &dir_bsmr,
+        );
         Ok(())
     }
 }
