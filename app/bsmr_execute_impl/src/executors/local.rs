@@ -1957,10 +1957,11 @@ fn unshare_recursive(path: &bsmr_fs::paths::abs_norm_path::AbsNormPath) -> bsmr_
     {
         use std::os::unix::fs::MetadataExt;
         if meta.file_type().is_file() && meta.nlink() > 1 {
-            let mut private = path.as_path().as_os_str().to_owned();
-            private.push(".unshare");
-            std::fs::copy(path.as_path(), &private)
-                .and_then(|_| std::fs::rename(&private, path.as_path()))
+            tempfile::NamedTempFile::new_in(path.parent().expect("output has a parent"))
+                .and_then(|private| {
+                    std::fs::copy(path.as_path(), private.path())?;
+                    private.persist(path.as_path()).map_err(|error| error.error)
+                })
                 .map_err(|error| {
                     bsmr_fs::error::IoError::new_with_path("unshare output", path, error)
                 })
