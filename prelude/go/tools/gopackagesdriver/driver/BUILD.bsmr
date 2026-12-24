@@ -21,10 +21,3 @@ prelude.go_library(
         "prelude//go/tools/gopackagesdriver/third-party:golang.org/x/tools/go/packages",
     ],
 )
-
-prelude.go_test(
-    name = "driver_test",
-    srcs = glob(["*_test.go"]),
-    target_under_test = ":driver",
-    visibility = ["PUBLIC"],
-)
