@@ -355,8 +355,8 @@ try {
 	writeFileSync(join(tools, "go.mod"), readFileSync(join(tools, "go.mod"), "utf8") + `\ntoolchain go${version}\n`);
 	await run(executable, ["go", "sync"], { ...options, cwd: tools });
 	// The tool prints its debug.BuildInfo, which must match `go build -trimpath` for the same
-	// vendored graph, less VCS stamps and DefaultGODEBUG that Bessemer does not record. The
-	// generated toolchain builds with GOEXPERIMENT=none, which suffixes the runtime version.
+	// vendored graph, less VCS stamps and DefaultGODEBUG that Bessemer does not record. Go
+	// suffixes the runtime version when experiments differ from the SDK's defaults.
 	const buildInfo = (greeting: string) => `path\texample.com/greeter/cmd/greet
 mod\texample.com/greeter\tv1.0.0\t
 dep\texample.com/greeting\t${greeting}\t
@@ -365,7 +365,6 @@ build\t-compiler=gc
 build\t-trimpath=true
 build\tCGO_ENABLED=0
 build\tGOARCH=${arch}
-build\tGOEXPERIMENT=none
 build\tGOOS=${os}
 build\t${arch === "arm64" ? "GOARM64=v8.0" : "GOAMD64=v1"}
 `;
@@ -373,7 +372,7 @@ build\t${arch === "arm64" ? "GOARM64=v8.0" : "GOAMD64=v1"}
 		const { stdout } = await run(executable, ["run", "//tools/vendor/example.com/greeter/cmd/greet:bin", "--console", "none"], options);
 		const [subject, runtime, ...info] = stdout.split("\n");
 		assert.equal(subject, "greeter");
-		assert.match(runtime ?? "", new RegExp(`^go\tgo${version.replaceAll(".", "\\.")}(?!\\d)`));
+		assert.equal(runtime, `go\tgo${version}`);
 		assert.equal(info.join("\n"), buildInfo(greeting));
 	};
 	await greet("v0.3.0");
