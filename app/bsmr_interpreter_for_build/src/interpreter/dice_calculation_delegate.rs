@@ -243,6 +243,27 @@ fn excluded_from_checkout(path: &str) -> bool {
     })
 }
 
+/// Renders the checkout source filegroup for one native or Go-manifest package listing.
+fn render_checkout_files(listing: &PackageListing) -> bsmr_error::Result<String> {
+    let files: Vec<_> = listing
+        .files()
+        .files()
+        .filter(|file| !excluded_from_checkout(file.as_str()))
+        .map(|file| file.as_str())
+        .collect();
+    let directories: Vec<_> = listing
+        .empty_directories()
+        .filter(|path| !excluded_from_checkout(path.as_str()))
+        .map(|path| path.as_str())
+        .collect();
+    Ok(format!(
+        "load(\"@prelude//rust:checkout.bzl\", \"checkout_files\")\n\
+         checkout_files(name = \"__bsmr_checkout_sources\", srcs = {}, directories = {}, visibility = [\"PUBLIC\"])\n",
+        serde_json::to_string(&files)?,
+        serde_json::to_string(&directories)?,
+    ))
+}
+
 /// Parsed build file and evaluation metadata produced before Starlark execution.
 pub(super) struct PreparedBuildFile {
     /// Path of the build file or native manifest defining the package.
@@ -364,6 +385,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                     })?
                     .to_string();
                 source.push('\n');
+                source.push_str(&render_checkout_files(listing)?);
                 source.push_str(
                     &bsmr_common::native_toolchains::render(self.ctx, package, listing).await?,
                 );
@@ -383,24 +405,7 @@ impl<'c, 'd: 'c> DiceCalculationDelegate<'c, 'd> {
                     self.prepare_generated_build_file(&build_file_path, source)
                         .await?
                 } else {
-                    let mut source = String::new();
-                    let files: Vec<_> = listing
-                        .files()
-                        .files()
-                        .filter(|file| !excluded_from_checkout(file.as_str()))
-                        .map(|file| file.as_str())
-                        .collect();
-                    let directories: Vec<_> = listing
-                        .empty_directories()
-                        .filter(|path| !excluded_from_checkout(path.as_str()))
-                        .map(|path| path.as_str())
-                        .collect();
-                    source.push_str(&format!(
-                        "load(\"@prelude//rust:checkout.bzl\", \"checkout_files\")\n\
-                         checkout_files(name = \"__bsmr_checkout_sources\", srcs = {}, directories = {}, visibility = [\"PUBLIC\"])\n",
-                        serde_json::to_string(&files)?,
-                        serde_json::to_string(&directories)?,
-                    ));
+                    let mut source = render_checkout_files(listing)?;
                     if listing
                         .get_file(PackageRelativePath::new("package.json")?)
                         .is_some()
