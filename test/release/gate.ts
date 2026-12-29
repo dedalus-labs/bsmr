@@ -7,6 +7,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { appendFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,20 +22,29 @@ const releaseAsset = "bsmr-x86_64-unknown-linux-gnu.tar.xz";
 const nativelinkPort = 50071;
 const rounds = 3;
 const buildTimeoutMs = 45 * 60_000;
-/** Relative budgets from the release gate policy. */
+/** Relative budgets from the release gate policy. No absolute floor widens them. */
 const timeBudget = 1.15;
 const bytesBudget = 1.1;
-/** Sub-second scenarios and empty downloads vary by more than any ratio, so a regression must also exceed these. */
-const timeFloorSeconds = 2;
-const bytesFloor = 16 * 1024 * 1024;
 /** `ActionExecutionKind` values in `app/bsmr_data/data.proto` that ran a command instead of reusing a result. */
 const executedKinds = new Set([1, 2, 8, 11]);
+/** `ActionExecutionKind` values restored from the remote action cache, directly or through a dep file key. */
+const remoteHitKinds = new Set([3, 9]);
 const scenarios = ["cold", "hot", "remote-hit", "restart"] as const;
 
 type Scenario = (typeof scenarios)[number];
-type Metrics = Readonly<{ seconds: number; executed: number; remoteLookups: number; downloadBytes: number }>;
+type Metrics = Readonly<{ seconds: number; executed: number; remoteHits: number; remoteLookups: number; downloadBytes: number }>;
 type Subject = Readonly<{ label: "release" | "candidate"; bsmr: string; source: string }>;
 type Samples = Map<string, Metrics[]>;
+type Snapshot = Readonly<Record<string, unknown>>;
+/** The parts of a `bsmr log show` line the gate reads. */
+type LogLine = Readonly<{
+	Event?: { data?: {
+		SpanEnd?: { data?: { ActionExecution?: { execution_kind: number } } };
+		Instant?: { data?: { Snapshot?: Snapshot } };
+	} };
+	/** The command's result, which ends every complete log. */
+	Result?: object;
+}>;
 
 /**
  * Run one command with a binary under test in its own isolation and local cache.
@@ -54,14 +64,32 @@ async function bsmr(subject: Subject, cache: string, args: readonly string[]): P
 }
 
 /**
- * Collect executed actions and remote traffic from the last command's event log.
+ * Return how much a cumulative daemon counter grew between a command's first and last snapshots.
  *
- * Snapshot counters are cumulative for the daemon, so the command's share is its last
- * snapshot minus its first.
+ * @param label - Binary the command ran, for failure messages.
+ * @param snapshots - The command's snapshots, oldest first.
+ * @param name - Counter field in `Snapshot`.
+ * @returns The growth, which is zero only when the log records it.
+ * @throws When the log cannot prove the growth: too few snapshots, or a counter that is missing, invalid or falling.
+ */
+function growth(label: string, snapshots: readonly Snapshot[], name: string): number {
+	if (snapshots.length < 2) throw new Error(`${label}: the event log has ${snapshots.length} snapshots, but ${name} needs two`);
+	const values = snapshots.map((snapshot) => snapshot[name] as number);
+	for (const [index, value] of values.entries()) {
+		if (!Number.isSafeInteger(value) || value < (values[index - 1] ?? 0)) {
+			throw new Error(`${label}: the event log has an invalid ${name} sequence: ${values.map(String).join(", ")}`);
+		}
+	}
+	return values.at(-1)! - values[0]!;
+}
+
+/**
+ * Collect executed actions, remote cache hits and remote traffic from the last command's event log.
  *
  * @param subject - Binary whose last command is read.
  * @param cache - Local action cache directory the command used.
- * @returns Actions executed, remote action cache lookups and remote bytes downloaded.
+ * @returns Actions executed or restored remotely, remote action cache lookups and remote bytes downloaded.
+ * @throws When the log is incomplete or a counter cannot be trusted.
  */
 async function eventCounts(subject: Subject, cache: string): Promise<Omit<Metrics, "seconds">> {
 	const child = spawn(subject.bsmr, ["--isolation-dir", `gate-${subject.label}`, "log", "show"], {
@@ -70,28 +98,30 @@ async function eventCounts(subject: Subject, cache: string): Promise<Omit<Metric
 		stdio: ["ignore", "pipe", "inherit"],
 	});
 	const exited = new Promise<number | null>((done) => child.once("exit", done));
-	let executed = 0;
-	const snapshots: Array<Readonly<{ lookups: number; bytes: number }>> = [];
-	const visit = (value: unknown): void => {
-		if (value === null || typeof value !== "object") return;
-		for (const [key, inner] of Object.entries(value)) {
-			if (key === "ActionExecution" && executedKinds.has((inner as { execution_kind?: number }).execution_kind ?? 0)) executed += 1;
-			if (key === "Snapshot") {
-				// Proto3 JSON omits zero counters.
-				const snapshot = inner as { re_action_cache_started?: number; re_download_bytes?: number };
-				snapshots.push({ lookups: snapshot.re_action_cache_started ?? 0, bytes: snapshot.re_download_bytes ?? 0 });
-			}
-			visit(inner);
-		}
-	};
+	let [executed, remoteHits] = [0, 0];
+	const snapshots: Snapshot[] = [];
+	let complete = false;
 	for await (const line of createInterface({ input: child.stdout })) {
-		if (line.startsWith("{")) visit(JSON.parse(line));
+		if (!line.startsWith("{")) continue;
+		const entry = JSON.parse(line) as LogLine;
+		complete ||= entry.Result !== undefined;
+		const data = entry.Event?.data;
+		const kind = data?.SpanEnd?.data?.ActionExecution?.execution_kind;
+		if (kind !== undefined && executedKinds.has(kind)) executed += 1;
+		if (kind !== undefined && remoteHitKinds.has(kind)) remoteHits += 1;
+		const snapshot = data?.Instant?.data?.Snapshot;
+		if (snapshot !== undefined) snapshots.push(snapshot);
 	}
 	const code = await exited;
 	if (code !== 0) throw new Error(`${subject.label}: bsmr log show exited with ${String(code)}`);
-	const [first, last] = [snapshots[0], snapshots.at(-1)];
-	if (first === undefined || last === undefined) throw new Error(`${subject.label}: the event log has no snapshot`);
-	return { executed, remoteLookups: last.lookups - first.lookups, downloadBytes: last.bytes - first.bytes };
+	// `log show` reads a truncated log without an error, which would hide the last counters.
+	if (!complete) throw new Error(`${subject.label}: the event log ends before the command's result`);
+	return {
+		executed,
+		remoteHits,
+		remoteLookups: growth(subject.label, snapshots, "re_action_cache_started"),
+		downloadBytes: growth(subject.label, snapshots, "re_download_bytes"),
+	};
 }
 
 /**
@@ -154,6 +184,7 @@ function nativelinkConfig(data: string): string {
 async function round(subject: Subject, nativelink: string, root: string, samples: Samples): Promise<void> {
 	const data = join(root, "nativelink");
 	const server = spawnServer(nativelink, [nativelinkConfig(data)], "nativelink");
+	const exited = once(server.child, "exit");
 	const remote = `grpc://127.0.0.1:${nativelinkPort}`;
 	const build = [
 		"build", "//:bsmr",
@@ -185,6 +216,8 @@ async function round(subject: Subject, nativelink: string, root: string, samples
 		throw new Error(`${error instanceof Error ? error.message : String(error)}\n--- nativelink logs ---\n${server.logs()}`);
 	} finally {
 		server.child.kill("SIGTERM");
+		// The next round listens on the same port.
+		await exited;
 		rmSync(root, { recursive: true, force: true });
 	}
 }
@@ -234,21 +267,24 @@ function median(values: readonly number[]): number {
 function judge(samples: Samples, tag: string): Readonly<{ table: string; violations: string[] }> {
 	const violations: string[] = [];
 	const rows = [`| Scenario | Metric | ${tag} | Candidate | Verdict |`, "| --- | --- | --- | --- | --- |"];
-	const mib = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MiB`;
 	for (const scenario of scenarios) {
-		const of = (label: string, metric: keyof Metrics) => median(samples.get(`${label}/${scenario}`)!.map((sample) => sample[metric]));
+		const all = (label: string, metric: keyof Metrics) => samples.get(`${label}/${scenario}`)!.map((sample) => sample[metric]);
+		const of = (label: string, metric: keyof Metrics) => median(all(label, metric));
 		const checks: Array<[string, number, number, string, boolean]> = [];
 		const [releaseTime, candidateTime] = [of("release", "seconds"), of("candidate", "seconds")];
-		checks.push(["time", releaseTime, candidateTime, "s",
-			candidateTime > releaseTime * timeBudget && candidateTime - releaseTime > timeFloorSeconds]);
+		checks.push(["time", releaseTime, candidateTime, "s", candidateTime > releaseTime * timeBudget]);
 		const [releaseBytes, candidateBytes] = [of("release", "downloadBytes"), of("candidate", "downloadBytes")];
-		checks.push(["downloaded", releaseBytes, candidateBytes, "bytes",
-			candidateBytes > releaseBytes * bytesBudget && candidateBytes - releaseBytes > bytesFloor]);
+		checks.push(["downloaded", releaseBytes, candidateBytes, "B", candidateBytes > releaseBytes * bytesBudget]);
 		checks.push(["executed", of("release", "executed"), of("candidate", "executed"), "", false]);
-		const candidateLookups = of("candidate", "remoteLookups");
-		checks.push(["remote lookups", of("release", "remoteLookups"), candidateLookups, "", scenario === "restart" && candidateLookups > 0]);
+		// A median would hide one bad run, so these two rows show each binary's worst run.
+		const [releaseHits, candidateHits] = [Math.min(...all("release", "remoteHits")), Math.min(...all("candidate", "remoteHits"))];
+		checks.push(["fewest remote hits", releaseHits, candidateHits, "",
+			scenario === "remote-hit" && Math.min(releaseHits, candidateHits) === 0]);
+		const candidateLookups = Math.max(...all("candidate", "remoteLookups"));
+		checks.push(["most remote lookups", Math.max(...all("release", "remoteLookups")), candidateLookups, "",
+			scenario === "restart" && candidateLookups > 0]);
 		for (const [metric, release, candidate, unit, failed] of checks) {
-			const show = (value: number) => (unit === "bytes" ? mib(value) : unit === "s" ? `${value.toFixed(1)} s` : String(value));
+			const show = (value: number) => (unit === "s" ? `${value.toFixed(3)} s` : `${value.toLocaleString("en-US")} ${unit}`.trim());
 			rows.push(`| ${scenario} | ${metric} | ${show(release)} | ${show(candidate)} | ${failed ? "**over budget**" : "ok"} |`);
 			if (failed) violations.push(`${scenario} ${metric}: ${show(candidate)} against ${show(release)}`);
 		}

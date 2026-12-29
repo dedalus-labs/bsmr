@@ -10,6 +10,7 @@ import {
 } from "@dedalus-labs/hollywood";
 
 import { nativelinkSha256, nativelinkUrl } from "./remote-execution.ts";
+import { installUv } from "./uv.ts";
 import { verifySha256Action } from "./verify-sha256.ts";
 
 const trustedCiRun = expr<boolean>(
@@ -19,7 +20,7 @@ const trustedCiRun = expr<boolean>(
 const gateRequested = expr<boolean>(
 	"github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--')",
 );
-const gatePaths = [".github/workflows/release-gate.yml", "ci/release-gate.ts", "test/release/**"] as const;
+const gatePaths = [".github/workflows/release-gate.yml", "ci/release-gate.ts", "test/fixtures/release-gate/**", "test/release/**"] as const;
 const runnerTemp = expr<string>("runner.temp");
 const nativelinkArchivePath = format("{0}/nativelink.tar.gz", runnerTemp);
 const nativelinkBinPath = format("{0}/nativelink", runnerTemp);
@@ -84,6 +85,12 @@ export const releaseGate = workflow({
 				{
 					name: "Extract NativeLink",
 					run: command({ file: "tar", args: ["-xzf", nativelinkArchivePath, "-C", runnerTemp] }),
+				},
+				uses(installUv, { name: "Set up uv" }),
+				{
+					name: "Check what the gate rejects",
+					env: { BSMR_BINARY: "tools/release/bsmr", NATIVELINK_BINARY: nativelinkBinPath },
+					run: command({ file: "uvx", args: ["pytest@9.0.2", "-q", "test/release/test_gate.py"] }),
 				},
 				{
 					name: "Compare with the last release",

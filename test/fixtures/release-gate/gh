@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Serve the archive named by GATE_RELEASE_ARCHIVE as the last published release."""
+
+import hashlib
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+archive = Path(os.environ["GATE_RELEASE_ARCHIVE"])
+if sys.argv[1:3] == ["release", "view"]:
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    asset = {"name": archive.name, "digest": f"sha256:{digest}"}
+    print(json.dumps({"tagName": "v0.0.0", "assets": [asset]}))
+elif sys.argv[1:3] == ["release", "download"]:
+    root = Path(sys.argv[sys.argv.index("--dir") + 1])
+    root.mkdir(parents=True)
+    shutil.copy(archive, root)
+else:
+    sys.exit(f"unexpected gh command: {sys.argv[1:]}")
