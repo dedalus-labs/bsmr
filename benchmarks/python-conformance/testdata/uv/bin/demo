@@ -1,3 +1,0 @@
-#!/tmp/uv/python
-from demo import main
-main()

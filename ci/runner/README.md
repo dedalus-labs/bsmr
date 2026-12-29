@@ -85,14 +85,11 @@ The existing Linux and release workflows retain their own platform contracts.
 ## Verification
 
 ```console
-node --test ci/runner/*.test.ts
 pnpm run ci check
 ```
 
-Tests cover authorization, exact source/definition ownership, lost dispatch
-responses, incomplete inventories, queue saturation, assignment during
-cancellation, real payload results, and cleanup. These tests simulate GitHub's
-external state. Connected runner receipts are a separate rollout requirement.
+This checks types and generated workflows. It does not run the runner
+lifecycle. Connected runner receipts are a separate rollout requirement.
 
 See [GitHub runner groups](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access)
 and [hosted Mac specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).

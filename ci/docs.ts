@@ -18,7 +18,6 @@ const uploadPagesArtifactAction =
 
 const docsPaths = [
 	".github/workflows/docs.yml",
-	"ci/docs.test.ts",
 	"ci/docs.ts",
 	"docs/**",
 	"mkdocs.yml",
