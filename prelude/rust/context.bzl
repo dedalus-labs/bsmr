@@ -191,7 +191,7 @@ def _linker(ctx: AnalysisContext, linker_info: LinkerInfo, binary: bool = False)
 # (small - ~15ms per invocation) perf hit but only applies when generating
 # specifically requested clippy diagnostics.
 def _clippy_wrapper(ctx: AnalysisContext, toolchain_info: RustToolchainInfo) -> cmd_args:
-    clippy_driver = cmd_args(toolchain_info.clippy_driver)
+    clippy_driver = cmd_args(toolchain_info.clippy_driver, delimiter = " ")
     rustc_print_sysroot = cmd_args(toolchain_info.compiler, "--print=sysroot", delimiter = " ")
     uses_custom_target = toolchain_info.rust_target_path != None
     if toolchain_info.rustc_target_triple:
@@ -222,7 +222,7 @@ def _clippy_wrapper(ctx: AnalysisContext, toolchain_info: RustToolchainInfo) -> 
             + []
             + [
                 cmd_args(rustc_print_sysroot, format = 'FOR /F "tokens=* USEBACKQ" %%F IN (`{}`) DO (set SYSROOT=%%F)') if not skip_setting_sysroot else "",
-                cmd_args(clippy_driver, format = "{} %*"),
+                cmd_args(clippy_driver, "%*", delimiter = " "),
             ],
             allow_args = True,
             has_content_based_path = True,
@@ -248,7 +248,7 @@ def _clippy_wrapper(ctx: AnalysisContext, toolchain_info: RustToolchainInfo) -> 
             )
             + ([] if skip_setting_sysroot else [cmd_args(rustc_print_sysroot, format = "export SYSROOT=$({})")])
             + [
-                cmd_args(clippy_driver, format = '{} "$@"\n'),
+                cmd_args("exec", clippy_driver, '"$@"', delimiter = " "),
             ],
             is_executable = True,
             allow_args = True,
