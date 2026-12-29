@@ -476,6 +476,10 @@ export const ci = workflow({
 					run: command({ file: "node", args: ["test/rust/selection.ts", "target/debug/bsmr"] }),
 				},
 				{
+					name: "Verify required-features pattern filtering",
+					run: command({ file: "node", args: ["test/rust/required_features.ts", "target/debug/bsmr"] }),
+				},
+				{
 					name: "Verify joint Cargo selections",
 					run: command({ file: "python3", args: ["test/rust/roots.py", "target/debug/bsmr"] }),
 				},
