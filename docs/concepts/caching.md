@@ -89,7 +89,9 @@ copies bytes without attempting a clone or link. This preflight does not change 
 restoration, and a failed clone or link is never retried as a copy. Writing to a clone or a copy
 never changes the stored object. A hard-linked
 output shares the stored object's inode, so it is read-only, and restoring it
-moves no bytes. Before an action marked `no_outputs_cleanup` rewrites its
+moves no bytes. The first hard-linked restoration of an executable is an exception.
+It copies the stored object into a separate read-only executable object, which later
+restorations link while it remains cached. Before an action marked `no_outputs_cleanup` rewrites its
 outputs in place, Bessemer replaces each linked output with a private writable
 copy. Set `BSMR_LOCAL_CACHE_MATERIALIZATION` to `copy`, `reflink` or `hardlink`
 to choose the method yourself. A clone or link the filesystem refuses fails the
