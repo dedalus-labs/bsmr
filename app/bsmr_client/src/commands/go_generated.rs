@@ -12,6 +12,7 @@
 //! The Go command then reports those packages like any other.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -154,9 +155,10 @@ fn build(
 
 /// Builds the Go generator targets of `module` and lists the files each one wrote.
 ///
-/// A target that does not build is returned by label with its failure. Its packages are then
-/// whatever the module holds on disk, so a module that commits its generated code, or imports
-/// none of it, still synchronizes. Each target builds alone so that one failure hides no other.
+/// A target that does not build is returned by label with its failure. The packages below its
+/// `out` directory are then whatever the module holds on disk, so a module that commits its
+/// generated code, or imports none of it, still synchronizes. Each target builds alone so that
+/// one failure hides no other.
 pub(crate) fn materialize(
     module: &Path,
     cell_root: &Path,
@@ -166,11 +168,13 @@ pub(crate) fn materialize(
 ) -> bsmr_error::Result<(Vec<GeneratedTree>, Vec<String>)> {
     let mut trees = Vec::new();
     let mut unavailable = Vec::new();
+    let mut incomplete = BTreeSet::new();
     for (label, out) in discover(module, cell_root, cell_name)? {
         let directory = match build(&label, module, config_args, isolation)? {
             Ok(directory) => directory,
             Err(failure) => {
                 unavailable.push(format!("`{label}`: {failure}"));
+                incomplete.insert(out);
                 continue;
             }
         };
@@ -183,6 +187,9 @@ pub(crate) fn materialize(
             files,
         });
     }
+    // A directory is generated only when every generator that writes it built. With one missing,
+    // the files the module commits there are its sources, and no part of it is overlaid.
+    trees.retain(|tree| !incomplete.contains(&tree.out));
     // One path has one writer. An overlay would otherwise keep whichever file it saw last.
     let mut writers = BTreeMap::new();
     for tree in &trees {
@@ -210,6 +217,17 @@ pub(super) fn explain(error: GoCommandError, unavailable: &[String]) -> GoComman
         list: error.to_string(),
         unavailable: unavailable.join("\n"),
     }
+}
+
+/// Names the generator targets that did not build after a synchronization that held without them.
+pub(super) fn report(unavailable: &[String]) -> bsmr_error::Result<()> {
+    if unavailable.is_empty() {
+        return Ok(());
+    }
+    bsmr_client_ctx::eprintln!(
+        "These generator targets did not build, so the Go packages in their output directories come from the files the module commits there:\n{}",
+        unavailable.join("\n")
+    )
 }
 
 /// Writes the `go list -overlay` file that places every generated file at its module path.

@@ -178,12 +178,3 @@ def protobuf_tools():
                 native.http_archive(name = "{}-{}".format(name, file), sha256 = sha256, size_bytes = size, strip_prefix = "package", urls = [_NPM.format(package, file)])
             _node_plugin(name = name, entry = catalog.entry, node = ":protobuf-node-" + release.node, packages = packages, visibility = ["PUBLIC"])
         _default(tool, catalog)
-
-def pinned_protobuf_tool(tool: str, version: str | None) -> str:
-    """Names the pinned release of `tool`: `version` when given, otherwise the default."""
-    if version == None:
-        return "toolchains//:" + tool
-    versions = (BINARIES.get(tool) or NODE_PLUGINS[tool]).versions
-    if version not in versions:
-        fail("{} {} is not a pinned version; choose one of {}".format(tool, version, sorted(versions)))
-    return "toolchains//:{}-{}".format(tool, version)
